@@ -1,0 +1,53 @@
+[package]
+name = "infraplot"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Self-hosted server, IP and asset inventory with live project maps"
+
+[dependencies]
+aes-gcm = { version = "0.10", features = ["stream"] }
+argon2 = { version = "0.5", features = ["std"] }
+axum = { version = "0.8.9", features = ["macros"] }
+bytes = "1.12.2"
+chrono = { version = "0.4.46", default-features = false, features = ["serde", "clock"] }
+clap = { version = "4.6.10", features = ["derive", "env"] }
+csv = "1.4.0"
+data-encoding = "2.11.1"
+getrandom = "0.4.4"
+hex = "0.4.3"
+hmac = "0.12"
+mime_guess = "2.0.5"
+qrcode = { version = "0.15.0", default-features = false, features = ["svg"] }
+rust-embed = "8.14.0"
+rust_xlsxwriter = "0.107.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha1 = "0.10"
+sha2 = "0.10"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "chrono", "json", "migrate", "macros"] }
+thiserror = "2.0.24"
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time", "io-util", "process", "fs"] }
+tower-http = { version = "0.7.1", features = ["trace", "compression-gzip", "limit"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+ts-rs = { version = "12.0.1", features = ["uuid-impl", "chrono-impl", "serde-json-impl"] }
+uuid = { version = "1.30.0", features = ["v7", "serde"] }
+
+[profile.dev]
+debug = "line-tables-only"
+
+# Argon2 is unusably slow without optimisation, which would dominate test time.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+strip = true
+
+[dev-dependencies]
+futures-util = "0.3.34"
+http-body-util = "0.1.5"
+tower = { version = "0.5.3", features = ["util"] }

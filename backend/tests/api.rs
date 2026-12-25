@@ -1,0 +1,379 @@
+//! Accounts, sessions, projects and permissions, tested through the HTTP API.
+
+mod common;
+
+use axum::{
+    body::Body,
+    http::{Request, StatusCode, header},
+};
+use common::{App, PASSWORD, id};
+use infraplot::{TwoFactorPolicy, two_factor::code_at, users};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+
+#[sqlx::test]
+async fn one_time_password_must_be_changed_first(db: PgPool) {
+    let app = App::new(db, TwoFactorPolicy::Optional);
+    let one_time = users::create_first_admin(&app.db, "a@example.com", "A").await.unwrap();
+    let session = app.login("A@example.com ", &one_time).await;
+    assert!(session.cookie.starts_with("__Host-infraplot="));
+    app.get(&session.cookie, "/projects")
+        .await
+        .expect_error(StatusCode::FORBIDDEN, "password_change_required");
+
+    let weak = json!({ "current_password": one_time, "new_password": "short" });
+    let error = app.call(&session.cookie, "POST", "/auth/password", weak).await;
+    let error = error.expect_error(StatusCode::UNPROCESSABLE_ENTITY, "invalid");
+    assert_eq!(error["field"], "new_password");
+
+    let good = json!({ "current_password": one_time, "new_password": PASSWORD });
+    app.call(&session.cookie, "POST", "/auth/password", good).await.expect(StatusCode::NO_CONTENT);
+    app.get(&session.cookie, "/projects").await.expect(StatusCode::OK);
+    app.login("a@example.com", &one_time).await.expect(StatusCode::UNAUTHORIZED);
+}
+
+#[sqlx::test]
+async fn changing_the_password_signs_out_other_devices(db: PgPool) {
+    let app = App::new(db, TwoFactorPolicy::Optional);
+    let first = app.admin().await;
+    let second = app.login("boss@example.com", PASSWORD).await.cookie;
+    let change = json!({ "current_password": PASSWORD, "new_password": "Mat-khau-khac-2026" });
+    app.call(&second, "POST", "/auth/password", change).await.expect(StatusCode::NO_CONTENT);
+    app.get(&first, "/auth/me").await.expect(StatusCode::UNAUTHORIZED);
+    app.get(&second, "/auth/me").await.expect(StatusCode::OK);
+    app.call(&second, "POST", "/auth/logout", Value::Null).await.expect(StatusCode::NO_CONTENT);
+    app.get(&second, "/auth/me").await.expect(StatusCode::UNAUTHORIZED);
+}
+
+#[sqlx::test]
+async fn expired_and_idle_sessions_are_rejected(db: PgPool) {
+    let app = App::new(db, TwoFactorPolicy::Optional);
+    for change in ["expires_at = now()", "last_seen_at = now() - interval '9 hours'"] {
+        sqlx::query("DELETE FROM users").execute(&app.db).await.unwrap();
+        let cookie = app.admin().await;
+        app.get(&cookie, "/auth/me").await.expect(StatusCode::OK);
+        let sql = format!("UPDATE sessions SET {change}");
+        sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&app.db).await.unwrap();
+        app.get(&cookie, "/auth/me").await.expect(StatusCode::UNAUTHORIZED);
+    }
+}
+
+#[sqlx::test]
+async fn parallel_password_guesses_are_limited(db: PgPool) {
+    let app = App::new(db, TwoFactorPolicy::Optional);
+    app.admin().await;
+    let guesses = (0..12).map(|_| app.login("boss@example.com", "sai"));
+    let replies = futures_util::future::join_all(guesses).await;
+    let checked = replies.iter().filter(|r| r.status == StatusCode::UNAUTHORIZED).count();
+    assert!(checked <= 5, "{checked} guesses were checked");
+    for _ in 0..6 {
+        app.login("boss@example.com", "sai").await;
+    }
+    app.login("boss@example.com", PASSWORD)
+        .await
+        .expect_error(StatusCode::TOO_MANY_REQUESTS, "too_many_attempts");
+
+    // Someone else's failures must not lock the owner out at another address.
+    let request = Request::post("/api/v1/auth/login")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-forwarded-for", "1.1.1.1, 10.0.0.9")
+        .body(Body::from(json!({ "email": "boss@example.com", "password": PASSWORD }).to_string()));
+    app.send(request.unwrap()).await.expect(StatusCode::OK);
+}
+
+#[sqlx::test]
+async fn unknown_and_wrong_logins_look_the_same(db: PgPool) {
+    let app = App::new(db, TwoFactorPolicy::Optional);
+    app.admin().await;
+    let wrong = app.login("boss@example.com", "sai").await;
+    let unknown = app.login("nobody@example.com", "sai").await;
+    assert_eq!((wrong.status, wrong.body), (unknown.status, unknown.body));
+}
+
+#[sqlx::test]
+async fn cross_site_requests_are_rejected(db: PgPool) {
+    let app = App::new(db, TwoFactorPolicy::Optional);
+    let cookie = app.admin().await;
+    for (name, value, allowed) in [
+        ("sec-fetch-site", "cross-site", false),
+        ("sec-fetch-site", "same-site", false),
+        ("sec-fetch-site", "same-origin", true),
+        ("origin", "https://evil.example", false),
+        ("origin", "https://infraplot.local", true),
+    ] {
+        let request = Request::post("/api/v1/projects")
+            .header(header::HOST, "infraplot.local")
+            .header(header::COOKIE, &cookie)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(name, value)
+            .body(Body::from(json!({ "code": value, "name": "x", "description": "" }).to_string()));
+        let status = app.send(request.unwrap()).await.status;
+        let expected = if allowed { StatusCode::CREATED } else { StatusCode::FORBIDDEN };
+        assert_eq!(status, expected, "{name}: {value}");
+    }
+}
+
+/// The promise of phase 0: a project team cannot see anything of another project.
+#[sqlx::test]
+async fn project_teams_only_see_their_own_projects(db: PgPool) {
+    let app = App::new(db, TwoFactorPolicy::Optional);
+    let admin = app.admin().await;
+    let (dev_id, dev) = app.account(&admin, "dev@example.com", "project").await;
+    let (_, hr) = app.account(&admin, "hr@example.com", "hr").await;
+    let mine = app.project(&admin, "MINE").await;
+    let other = app.project(&admin, "OTHER").await;
+    let members = format!("/projects/{}/members", id(&mine));
+    app.call(&admin, "PUT", &members, json!({ "user_ids": [dev_id] }))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+
+    let list = app.get(&dev, "/projects").await.expect(StatusCode::OK);
+    assert_eq!(list.as_array().unwrap().iter().map(id).collect::<Vec<_>>(), [id(&mine)]);
+    assert_eq!(app.get(&hr, "/projects").await.expect(StatusCode::OK), json!([]));
+    app.get(&dev, &format!("/projects/{}", id(&mine))).await.expect(StatusCode::OK);
+
+    // A hidden project must be indistinguishable from one that does not exist.
+    let missing = "00000000-0000-0000-0000-000000000000";
+    for suffix in ["", "/members"] {
+        let hidden = app.get(&dev, &format!("/projects/{}{suffix}", id(&other))).await;
+        let absent = app.get(&dev, &format!("/projects/{missing}{suffix}")).await;
+        assert_eq!((hidden.status, &hidden.body), (absent.status, &absent.body));
+        hidden.expect_error(StatusCode::NOT_FOUND, "not_found");
+    }
+
+    // Removing the member takes effect on the next request.
+    app.call(&admin, "PUT", &members, json!({ "user_ids": [] }))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    app.get(&dev, &format!("/projects/{}", id(&mine))).await.expect(StatusCode::NOT_FOUND);
+}
+
+/// Every route, checked for every role. New routes belong in this table.
+#[sqlx::test]
+async fn every_route_enforces_its_role(db: PgPool) {
+    let app = App::new(db, TwoFactorPolicy::Optional);
+    let admin = app.admin().await;
+    let project = app.project(&admin, "P").await;
+    let mut cookies = vec![("admin", admin.clone())];
+    for role in ["it", "project", "hr", "employee"] {
+        let (_, cookie) = app.account(&admin, &format!("{role}@example.com"), role).await;
+        cookies.push((role, cookie));
+    }
+    let user = "/users/00000000-0000-0000-0000-000000000000";
+    let account = json!({ "name": "x", "role": "it", "active": true, "version": 1 });
+    let update =
+        json!({ "code": "P", "name": "P", "description": "", "archived": false, "version": 0 });
+    let project_path = format!("/projects/{}", id(&project));
+    let member_path = format!("{project_path}/members");
+    let routes: [(&str, &str, Value, &[&str]); 11] = [
+        ("GET", "/users", Value::Null, &["admin"]),
+        ("POST", "/users", json!({ "email": "bad", "name": "x", "role": "it" }), &["admin"]),
+        ("PATCH", user, account, &["admin"]),
+        ("POST", &format!("{user}/reset-password"), Value::Null, &["admin"]),
+        ("POST", &format!("{user}/reset-2fa"), Value::Null, &["admin"]),
+        ("GET", "/audit", Value::Null, &["admin"]),
+        ("GET", "/directory", Value::Null, &["admin", "it"]),
+        (
+            "POST",
+            "/projects",
+            json!({ "code": "", "name": "", "description": "" }),
+            &["admin", "it"],
+        ),
+        ("PATCH", &project_path, update, &["admin", "it"]),
+        ("PUT", &member_path, json!({ "user_ids": [] }), &["admin", "it"]),
+        ("GET", "/projects", Value::Null, &["admin", "it", "project", "hr", "employee"]),
+    ];
+    for (method, path, body, allowed) in routes {
+        app.call("", method, path, body.clone()).await.expect(StatusCode::UNAUTHORIZED);
+        for (role, cookie) in &cookies {
+            let status = app.call(cookie, method, path, body.clone()).await.status;
+            let denied = status == StatusCode::FORBIDDEN;
+            assert_eq!(!denied, allowed.contains(role), "{role} {method} {path}: {status}");
+            assert!(!status.is_server_error(), "{role} {method} {path}: {status}");
+        }
+    }
+}
+
+#[sqlx::test]
+async fn two_factor_guards_the_whole_session(db: PgPool) {
+    let app = App::new(db, TwoFactorPolicy::Staff);
+    let cookie = app.admin().await;
+    app.get(&cookie, "/projects")
+        .await
+        .expect_error(StatusCode::FORBIDDEN, "two_factor_setup_required");
+
+    let wrong = json!({ "current_password": "sai" });
+    app.call(&cookie, "POST", "/auth/2fa/setup", wrong)
+        .await
+        .expect(StatusCode::UNPROCESSABLE_ENTITY);
+    let password = json!({ "current_password": PASSWORD });
+    let setup = app.call(&cookie, "POST", "/auth/2fa/setup", password).await.expect(StatusCode::OK);
+    let secret =
+        data_encoding::BASE32_NOPAD.decode(setup["secret"].as_str().unwrap().as_bytes()).unwrap();
+    let code = |offset| code_at(&secret, chrono::Utc::now().timestamp() / 30 + offset);
+    let used = code(0);
+    let enabled = app
+        .call(&cookie, "POST", "/auth/2fa/enable", json!({ "code": used }))
+        .await
+        .expect(StatusCode::OK);
+    app.get(&cookie, "/projects").await.expect(StatusCode::OK);
+
+    // A new session with only the password can reach nothing that matters.
+    let session = app.login("boss@example.com", PASSWORD).await;
+    assert_eq!(session.body["next_step"], "enter_code");
+    let session = session.cookie;
+    let change = json!({ "current_password": PASSWORD, "new_password": "Mat-khau-khac-2026" });
+    for (method, path, body) in [
+        ("GET", "/projects", Value::Null),
+        ("POST", "/auth/password", change),
+        ("POST", "/auth/2fa/disable", json!({ "current_password": PASSWORD })),
+        ("POST", "/auth/2fa/setup", json!({ "current_password": PASSWORD })),
+    ] {
+        app.call(&session, method, path, body)
+            .await
+            .expect_error(StatusCode::UNAUTHORIZED, "two_factor_required");
+    }
+
+    // The code used for enabling cannot be replayed; the next one works.
+    let verify = |cookie: String, code: String| {
+        let app = &app;
+        async move { app.call(&cookie, "POST", "/auth/2fa/verify", json!({ "code": code })).await }
+    };
+    verify(session.clone(), used).await.expect(StatusCode::UNPROCESSABLE_ENTITY);
+    verify(session.clone(), code(1)).await.expect(StatusCode::NO_CONTENT);
+    app.get(&session, "/projects").await.expect(StatusCode::OK);
+
+    // A recovery code works exactly once.
+    let recovery = enabled["codes"][0].as_str().unwrap().to_uppercase();
+    let session = app.login("boss@example.com", PASSWORD).await.cookie;
+    verify(session, recovery.clone()).await.expect(StatusCode::NO_CONTENT);
+    let session = app.login("boss@example.com", PASSWORD).await.cookie;
+    verify(session.clone(), recovery).await.expect(StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Guessing stops after five wrong codes, even from a fresh session.
+    for _ in 0..4 {
+        verify(session.clone(), "000000".into()).await.expect(StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let session = app.login("boss@example.com", PASSWORD).await.cookie;
+    verify(session, "000000".into())
+        .await
+        .expect_error(StatusCode::TOO_MANY_REQUESTS, "too_many_attempts");
+
+    let stored: Vec<u8> =
+        sqlx::query_scalar("SELECT totp_secret FROM users").fetch_one(&app.db).await.unwrap();
+    assert!(!stored.windows(secret.len()).any(|window| window == secret), "stored in plain text");
+}
+
+#[sqlx::test]
+async fn locking_an_account_ends_its_sessions(db: PgPool) {
+    let app = App::new(db, TwoFactorPolicy::Optional);
+    let admin = app.admin().await;
+    let (dev_id, dev) = app.account(&admin, "dev@example.com", "project").await;
+    let lock = json!({ "name": "Dev", "role": "project", "active": false, "version": 1 });
+    let path = format!("/users/{dev_id}");
+    app.call(&admin, "PATCH", &path, lock.clone()).await.expect(StatusCode::OK);
+    app.get(&dev, "/auth/me").await.expect(StatusCode::UNAUTHORIZED);
+    app.login("dev@example.com", PASSWORD).await.expect(StatusCode::UNAUTHORIZED);
+    // The version was already used.
+    app.call(&admin, "PATCH", &path, lock).await.expect_error(StatusCode::CONFLICT, "stale");
+}
+
+#[sqlx::test]
+async fn two_admins_cannot_remove_each_other(db: PgPool) {
+    let app = App::new(db, TwoFactorPolicy::Optional);
+    let first = app.admin().await;
+    let (second_id, second) = app.account(&first, "two@example.com", "admin").await;
+    let first_id =
+        app.get(&first, "/auth/me").await.body["user"]["id"].as_str().unwrap().to_owned();
+    let demote = json!({ "name": "x", "role": "it", "active": true, "version": 1 });
+    let (path_a, path_b) = (format!("/users/{second_id}"), format!("/users/{first_id}"));
+    tokio::join!(
+        app.call(&first, "PATCH", &path_a, demote.clone()),
+        app.call(&second, "PATCH", &path_b, demote),
+    );
+    let admins: i64 = sqlx::query_scalar("SELECT count(*) FROM users WHERE role = 'admin'")
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(admins, 1);
+}
+
+#[sqlx::test]
+async fn projects_reject_duplicates_and_stale_edits(db: PgPool) {
+    let app = App::new(db, TwoFactorPolicy::Optional);
+    let admin = app.admin().await;
+    let project = app.project(&admin, "Web").await;
+    let duplicate = json!({ "code": " web ", "name": "x", "description": "" });
+    let error = app.call(&admin, "POST", "/projects", duplicate).await;
+    assert_eq!(error.expect(StatusCode::UNPROCESSABLE_ENTITY)["field"], "code");
+
+    let path = format!("/projects/{}", id(&project));
+    let edit = |name| json!({ "code": "Web", "name": name, "description": "", "archived": false, "version": 1 });
+    let (a, b) = tokio::join!(
+        app.call(&admin, "PATCH", &path, edit("A")),
+        app.call(&admin, "PATCH", &path, edit("B")),
+    );
+    let mut statuses = [a.status, b.status];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::OK, StatusCode::CONFLICT]);
+}
+
+#[sqlx::test]
+async fn history_is_complete_and_cannot_be_rewritten(db: PgPool) {
+    let app = App::new(db, TwoFactorPolicy::Optional);
+    let admin = app.admin().await;
+    app.project(&admin, "P").await;
+    let page = app.get(&admin, "/audit").await.expect(StatusCode::OK);
+    let actions: Vec<_> =
+        page["entries"].as_array().unwrap().iter().map(|e| e["action"].as_str().unwrap()).collect();
+    assert_eq!(actions, ["create", "change_password", "login", "create"]);
+    assert_eq!(page["entries"][0]["actor_email"], "boss@example.com");
+    assert_eq!(page["entries"][3]["actor_email"], "system");
+    assert!(!page.to_string().contains("argon2"));
+    for sql in ["DELETE FROM audit_log", "UPDATE audit_log SET action = 'x'", "TRUNCATE audit_log"]
+    {
+        assert!(sqlx::query(sql).execute(&app.db).await.is_err(), "{sql}");
+    }
+}
+
+#[sqlx::test]
+async fn bad_input_is_a_client_error(db: PgPool) {
+    let app = App::new(db, TwoFactorPolicy::Optional);
+    let admin = app.admin().await;
+    for body in [json!({}), json!({ "code": "a\u{0}b", "name": "x", "description": "" }), json!([])]
+    {
+        let status = app.call(&admin, "POST", "/projects", body).await.status;
+        assert!(status.is_client_error(), "{status}");
+    }
+    app.get(&admin, "/nope").await.expect_error(StatusCode::NOT_FOUND, "not_found");
+    app.call(&admin, "DELETE", "/projects", Value::Null)
+        .await
+        .expect_error(StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed");
+}
+
+#[sqlx::test]
+async fn people_can_end_their_own_sessions(db: PgPool) {
+    let app = App::new(db, TwoFactorPolicy::Optional);
+    let admin = app.admin().await;
+    let (id, first) = app.account(&admin, "it@example.com", "it").await;
+    let second = app.login("it@example.com", PASSWORD).await.cookie;
+    let list = app.get(&second, "/auth/sessions").await.expect(StatusCode::OK);
+    let list = list.as_array().unwrap();
+    assert_eq!((list.len(), &list[0]["current"]), (2, &json!(true)));
+    let path = format!("/auth/sessions/{}", list[1]["id"].as_str().unwrap());
+    // Someone else's session is left alone.
+    app.call(&admin, "DELETE", &path, Value::Null).await.expect(StatusCode::NO_CONTENT);
+    app.get(&first, "/auth/me").await.expect(StatusCode::OK);
+    app.call(&second, "DELETE", &path, Value::Null).await.expect(StatusCode::NO_CONTENT);
+    app.get(&first, "/auth/me").await.expect(StatusCode::UNAUTHORIZED);
+
+    let project = app.project(&admin, "P1").await;
+    let path = format!("/users/{id}/projects");
+    let body = json!({ "project_ids": [project["id"]] });
+    app.call(&second, "PUT", &path, body.clone()).await.expect(StatusCode::FORBIDDEN);
+    app.call(&admin, "PUT", &path, body).await.expect(StatusCode::NO_CONTENT);
+    let users = app.get(&admin, "/users").await.expect(StatusCode::OK);
+    let user = users.as_array().unwrap().iter().find(|user| user["id"] == json!(id)).unwrap();
+    assert_eq!(user["project_ids"], json!([project["id"]]));
+    assert!(user["last_login_at"].is_string());
+}

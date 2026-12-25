@@ -1,0 +1,251 @@
+/* Additions to the design's components for screens the prototype did not cover. */
+@layer base {
+  :root {
+    color-scheme: light;
+  }
+  body {
+    background: var(--color-background);
+    color: var(--color-text);
+    font: 13px/20px var(--font-sans);
+    accent-color: var(--color-accent);
+  }
+}
+
+@layer components {
+  .app .btn.btn--danger {
+    color: var(--color-error);
+  }
+  .app a.btn:hover {
+    color: inherit;
+  }
+  .app .btn.btn--primary:hover {
+    color: var(--color-on-accent);
+    background: color-mix(in srgb, var(--color-accent) 88%, var(--color-text));
+  }
+  .app a.link:hover {
+    color: var(--color-accent);
+    text-decoration: underline;
+  }
+  .input[aria-invalid="true"] {
+    border-color: var(--color-error);
+  }
+  .input::placeholder {
+    color: var(--color-text-muted);
+    opacity: 0.8;
+  }
+  .table td,
+  .table th {
+    vertical-align: middle;
+  }
+  .table--auto {
+    table-layout: auto;
+  }
+  .table--wrap td,
+  .table--wrap th {
+    white-space: normal;
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+  .table tbody tr[data-href] {
+    cursor: pointer;
+  }
+  .form-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
+    gap: 14px 20px;
+    align-items: start;
+  }
+  .popover {
+    position: absolute;
+    z-index: 12;
+    padding: var(--space-6);
+    background: var(--color-surface);
+    border: 1px solid var(--color-border-strong);
+    border-radius: var(--radius);
+  }
+  .notice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-8) var(--space-12);
+    padding: 10px 14px;
+    background: var(--color-subtle);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+  }
+  .notice--error {
+    border-color: var(--color-error);
+    color: var(--color-error);
+  }
+
+  /* Native dialogs keep focus inside and close with Escape. */
+  dialog.sheet {
+    width: 520px;
+    max-width: calc(100vw - 32px);
+    max-height: calc(100dvh - 96px);
+    margin: 72px auto auto;
+    padding: var(--space-20) var(--space-24);
+    overflow: auto;
+    background: var(--color-surface);
+    color: var(--color-text);
+    border: 1px solid var(--color-border-strong);
+    border-radius: 8px;
+  }
+  dialog.sheet--wide {
+    width: 680px;
+  }
+  dialog.sheet::backdrop {
+    background: rgb(16 20 24 / 0.45);
+  }
+
+  .toast {
+    position: fixed;
+    z-index: 40;
+    max-width: calc(100vw - 32px);
+  }
+  .timeline {
+    display: grid;
+    grid-template-columns: 116px minmax(0, 1fr);
+    gap: 0 12px;
+  }
+  .timeline > * {
+    padding: 7px 0;
+    border-bottom: 1px solid var(--color-border);
+    overflow-wrap: anywhere;
+  }
+
+  /* Sign-in screens use a larger size than the rest of the app. */
+  .auth {
+    align-items: center;
+    justify-content: center;
+    padding: var(--space-24);
+    font-size: 14px;
+    line-height: 22px;
+  }
+  .auth .input {
+    height: 42px;
+    padding: 0 var(--space-12);
+  }
+  .auth .btn {
+    height: 42px;
+  }
+  .otp-input.otp-input {
+    height: 56px !important;
+    font: 500 26px/1 var(--font-mono) !important;
+    letter-spacing: 14px;
+    text-align: center;
+  }
+  .otp-input.otp-input--text {
+    font-size: 18px !important;
+    letter-spacing: 2px;
+  }
+
+  @media (max-width: 760px) {
+    .quick-panel {
+      padding-bottom: 48px;
+    }
+  }
+  @media print {
+    .no-print,
+    .topbar,
+    .sidebar {
+      display: none !important;
+    }
+    .app,
+    body {
+      background: #fff;
+      color: #000;
+    }
+  }
+}
+
+/* React Flow draws its own wrappers; our blocks fill them. */
+@layer components {
+  .react-flow__node:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+    border-radius: var(--radius);
+  }
+  .react-flow__attribution {
+    padding: 2px 6px;
+    font-size: 10px;
+    background: var(--color-surface);
+    color: var(--color-text-muted);
+  }
+  .react-flow__resize-control.handle {
+    width: 9px;
+    height: 9px;
+    background: var(--color-surface);
+    border: 1px solid var(--color-accent);
+    border-radius: 2px;
+  }
+  .react-flow__resize-control.line {
+    border-color: var(--color-accent);
+  }
+  .is-linking .react-flow__node {
+    cursor: crosshair;
+  }
+}
+
+/* QR stickers, sized for A4 sheets of 3 by 8. */
+@layer components {
+  .labels {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+    gap: 8px;
+  }
+  .label {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 92px;
+    padding: 6px 8px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    break-inside: avoid;
+  }
+  .label img {
+    background: #fff;
+  }
+  @media print {
+    @page {
+      margin: 8mm;
+    }
+    .labels {
+      grid-template-columns: repeat(3, 1fr);
+      gap: 2mm;
+    }
+    .label {
+      height: 32mm;
+    }
+    .app .panel {
+      border: 0;
+      padding: 0;
+    }
+  }
+}
+
+/* Report builder */
+@layer components {
+  .report-list {
+    width: 224px;
+  }
+  .report-column {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 0;
+    border-bottom: 1px solid var(--color-border);
+  }
+  .app .title-input {
+    min-width: 200px;
+    height: 34px;
+    font-size: 17px;
+    font-weight: 600;
+  }
+  @media (max-width: 760px) {
+    .report-list {
+      width: auto;
+    }
+  }
+}

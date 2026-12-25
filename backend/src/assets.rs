@@ -1,0 +1,624 @@
+//! Computers and other devices: who holds them, handing over, returning and stock-taking.
+
+use axum::{
+    Json, Router,
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode, header},
+    response::IntoResponse,
+    routing::{get, post, put},
+};
+use chrono::{DateTime, NaiveDate, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sqlx::PgConnection;
+use ts_rs::TS;
+use uuid::Uuid;
+
+use crate::{
+    AppState, audit,
+    auth::{Permission, User},
+    crud::{self, Edit, Table},
+    directory::{CatalogKind, check_catalog, check_contact},
+    error::{ApiError, ApiResult, Body, text},
+    ipam::{self, AssignedIp, IpOwner},
+    table,
+};
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/assets", get(list).post(create))
+        .route("/assets/{id}", get(read).patch(change))
+        .route("/assets/{id}/hand-over", post(hand_over_route))
+        .route("/assets/{id}/return", post(take_back))
+        .route("/assets/{id}/ips", put(set_ips))
+        .route("/assets/{id}/qr", get(qr))
+        .route("/my/assets", get(mine))
+        .route("/my/assets/{id}/confirm", post(confirm))
+        .route("/inventories", get(inventories).post(start_inventory))
+        .route("/inventories/{id}", get(inventory))
+        .route("/inventories/{id}/items/{asset}", put(check_item))
+        .route("/inventories/{id}/close", post(close_inventory))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, sqlx::Type, TS)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+#[ts(export, export_to = "types.ts")]
+pub enum AssetStatus {
+    InStock,
+    InUse,
+    Repair,
+    Lost,
+    Retired,
+}
+
+#[derive(Serialize, sqlx::FromRow, TS)]
+#[ts(export, export_to = "types.ts")]
+pub struct AssetRow {
+    id: Uuid,
+    tag: String,
+    type_id: Uuid,
+    #[serde(rename = "type")]
+    #[sqlx(rename = "type")]
+    kind: String,
+    model: String,
+    serial: String,
+    status: AssetStatus,
+    holder_id: Option<Uuid>,
+    holder: Option<String>,
+    department: Option<String>,
+    location_id: Option<Uuid>,
+    location: Option<String>,
+    purchased_on: Option<NaiveDate>,
+    #[ts(type = "number | null")]
+    price: Option<i64>,
+    supplier: String,
+    warranty_until: Option<NaiveDate>,
+    note: String,
+    version: i32,
+    updated_at: DateTime<Utc>,
+}
+
+#[derive(Serialize, Deserialize, TS)]
+#[ts(export, export_to = "types.ts")]
+pub struct AssetInput {
+    pub tag: String,
+    pub type_id: Uuid,
+    pub model: String,
+    pub serial: String,
+    pub status: AssetStatus,
+    pub location_id: Option<Uuid>,
+    pub purchased_on: Option<NaiveDate>,
+    #[ts(type = "number | null")]
+    pub price: Option<i64>,
+    pub supplier: String,
+    pub warranty_until: Option<NaiveDate>,
+    pub note: String,
+}
+
+const TABLE: Table = table!(
+    "asset",
+    "assets",
+    "tag, type_id, model, serial, status, location_id, purchased_on, price, supplier,
+     warranty_until, note",
+    "",
+    ("tag", "Mã tài sản hoặc serial này đã tồn tại.")
+);
+
+async fn list(user: User, State(state): State<AppState>) -> ApiResult<Json<Vec<AssetRow>>> {
+    user.require(Permission::AssetsView)?;
+    let assets =
+        sqlx::query_as("SELECT * FROM asset_rows ORDER BY lower(tag)").fetch_all(&state.db).await?;
+    Ok(Json(assets))
+}
+
+#[derive(Serialize, sqlx::FromRow, TS)]
+#[ts(export, export_to = "types.ts")]
+pub struct Assignment {
+    id: Uuid,
+    contact: String,
+    note: String,
+    assigned_by: String,
+    assigned_at: DateTime<Utc>,
+    confirmed_at: Option<DateTime<Utc>>,
+    returned_by: Option<String>,
+    returned_at: Option<DateTime<Utc>>,
+    return_note: String,
+}
+
+#[derive(Serialize, TS)]
+#[ts(export, export_to = "types.ts")]
+pub struct AssetDetail {
+    asset: AssetRow,
+    ips: Vec<AssignedIp>,
+    assignments: Vec<Assignment>,
+}
+
+async fn read(
+    user: User,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<AssetDetail>> {
+    user.require(Permission::AssetsView)?;
+    let mut db = state.db.acquire().await?;
+    let asset = sqlx::query_as("SELECT * FROM asset_rows WHERE id = $1")
+        .bind(id)
+        .fetch_one(&mut *db)
+        .await?;
+    let assignments = sqlx::query_as(
+        "SELECT a.*, c.name AS contact FROM asset_assignments a
+         JOIN contacts c ON c.id = a.contact_id
+         WHERE a.asset_id = $1 ORDER BY a.assigned_at DESC",
+    )
+    .bind(id)
+    .fetch_all(&mut *db)
+    .await?;
+    let ips = ipam::assigned(&mut db, IpOwner::Asset(id)).await?;
+    Ok(Json(AssetDetail { asset, ips, assignments }))
+}
+
+fn version_of(row: &Value) -> i32 {
+    row["version"].as_i64().unwrap_or_default() as i32
+}
+
+pub async fn save(
+    db: &mut PgConnection,
+    user: &User,
+    existing: Option<(Uuid, i32)>,
+    mut input: AssetInput,
+) -> ApiResult<(Uuid, i32)> {
+    user.require(Permission::AssetsEdit)?;
+    input.tag = text("tag", &input.tag, 1, 100)?;
+    input.model = text("model", &input.model, 0, 200)?;
+    input.serial = text("serial", &input.serial, 0, 200)?;
+    input.supplier = text("supplier", &input.supplier, 0, 200)?;
+    input.note = text("note", &input.note, 0, 5000)?;
+    if input.price.is_some_and(|price| price < 0) {
+        return Err(ApiError::invalid("price", "Giá không được âm."));
+    }
+    check_catalog(db, "type_id", CatalogKind::AssetType, input.type_id).await?;
+    if let Some(location) = input.location_id {
+        check_catalog(db, "location_id", CatalogKind::Location, location).await?;
+    }
+    let before = match existing {
+        Some((id, version)) => Some((id, crud::lock(db, &TABLE, id, version).await?)),
+        None => None,
+    };
+    // Only handing over and returning move a device in or out of use.
+    let was_in_use = before.as_ref().is_some_and(|(_, row)| row["status"] == "in_use");
+    if was_in_use != (input.status == AssetStatus::InUse) {
+        let message = "Hãy dùng Bàn giao hoặc Thu hồi để đổi trạng thái đang sử dụng.";
+        return Err(ApiError::invalid("status", message));
+    }
+    let (id, after, action, detail) = match before {
+        Some((id, before)) => {
+            let after = crud::update(db, &TABLE, id, &input).await?;
+            sqlx::query("UPDATE assets SET updated_at = now() WHERE id = $1")
+                .bind(id)
+                .execute(&mut *db)
+                .await?;
+            let detail = json!({ "before": before, "after": after });
+            (id, after, "update", detail)
+        }
+        None => {
+            let id = Uuid::now_v7();
+            let row = crud::insert(db, &TABLE, id, &input).await?;
+            (id, row.clone(), "create", row)
+        }
+    };
+    audit::record(db, Some(user), action, "asset", id, detail).await?;
+    Ok((id, version_of(&after)))
+}
+
+#[derive(Serialize, TS)]
+#[ts(export, export_to = "types.ts")]
+pub struct SavedAsset {
+    id: Uuid,
+}
+
+async fn create(
+    user: User,
+    State(state): State<AppState>,
+    Body(input): Body<AssetInput>,
+) -> ApiResult<(StatusCode, Json<SavedAsset>)> {
+    let mut tx = state.db.begin().await?;
+    let (id, _) = save(&mut tx, &user, None, input).await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(SavedAsset { id })))
+}
+
+async fn change(
+    user: User,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Body(input): Body<Edit<AssetInput>>,
+) -> ApiResult<StatusCode> {
+    let mut tx = state.db.begin().await?;
+    save(&mut tx, &user, Some((id, input.version)), input.data).await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn hand_over(
+    db: &mut PgConnection,
+    user: &User,
+    id: Uuid,
+    version: i32,
+    contact: Uuid,
+    note: &str,
+) -> ApiResult<()> {
+    user.require(Permission::AssetsEdit)?;
+    let note = text("note", note, 0, 5000)?;
+    let before = crud::lock(db, &TABLE, id, version).await?;
+    if before["status"] != "in_stock" {
+        return Err(ApiError::invalid("contact_id", "Chỉ bàn giao được thiết bị đang trong kho."));
+    }
+    check_contact(db, "contact_id", contact).await?;
+    sqlx::query(
+        "UPDATE assets SET status = 'in_use', holder_id = $2, version = version + 1,
+                updated_at = now() WHERE id = $1",
+    )
+    .bind(id)
+    .bind(contact)
+    .execute(&mut *db)
+    .await?;
+    let holder: String = sqlx::query_scalar(
+        "INSERT INTO asset_assignments (id, asset_id, contact_id, note, assigned_by)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING (SELECT name FROM contacts WHERE id = contact_id)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(id)
+    .bind(contact)
+    .bind(&note)
+    .bind(&user.email)
+    .fetch_one(&mut *db)
+    .await?;
+    let detail = json!({ "tag": before["tag"], "holder": holder, "note": note });
+    audit::record(db, Some(user), "hand_over", "asset", id, detail).await
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export, export_to = "types.ts")]
+pub struct HandOver {
+    contact_id: Uuid,
+    note: String,
+    version: i32,
+}
+
+async fn hand_over_route(
+    user: User,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Body(input): Body<HandOver>,
+) -> ApiResult<StatusCode> {
+    let mut tx = state.db.begin().await?;
+    hand_over(&mut tx, &user, id, input.version, input.contact_id, &input.note).await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export, export_to = "types.ts")]
+pub struct Return {
+    /// Where the device goes: stock, repair, lost or retired.
+    status: AssetStatus,
+    note: String,
+    version: i32,
+}
+
+async fn take_back(
+    user: User,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Body(input): Body<Return>,
+) -> ApiResult<StatusCode> {
+    user.require(Permission::AssetsEdit)?;
+    let note = text("note", &input.note, 0, 5000)?;
+    let mut tx = state.db.begin().await?;
+    let before = crud::lock(&mut tx, &TABLE, id, input.version).await?;
+    if before["status"] != "in_use" || input.status == AssetStatus::InUse {
+        return Err(ApiError::invalid("status", "Chỉ thu hồi được thiết bị đang có người giữ."));
+    }
+    sqlx::query(
+        "UPDATE assets SET status = $2, holder_id = NULL, version = version + 1,
+                updated_at = now() WHERE id = $1",
+    )
+    .bind(id)
+    .bind(input.status)
+    .execute(&mut *tx)
+    .await?;
+    let holder: String = sqlx::query_scalar(
+        "UPDATE asset_assignments SET returned_at = now(), returned_by = $2, return_note = $3
+         WHERE asset_id = $1 AND returned_at IS NULL
+         RETURNING (SELECT name FROM contacts WHERE id = contact_id)",
+    )
+    .bind(id)
+    .bind(&user.email)
+    .bind(&note)
+    .fetch_one(&mut *tx)
+    .await?;
+    let detail =
+        json!({ "tag": before["tag"], "holder": holder, "status": input.status, "note": note });
+    audit::record(&mut tx, Some(&user), "return", "asset", id, detail).await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn set_ips(
+    user: User,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Body(mut ips): Body<Vec<AssignedIp>>,
+) -> ApiResult<StatusCode> {
+    user.require(Permission::AssetsView)?;
+    user.require(Permission::NetworksEdit)?;
+    // "Main address" only means something for servers.
+    ips.iter_mut().for_each(|ip| ip.is_primary = false);
+    let mut tx = state.db.begin().await?;
+    let tag: String = sqlx::query_scalar("SELECT tag FROM assets WHERE id = $1 FOR UPDATE")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    ipam::assign(&mut tx, &user, IpOwner::Asset(id), &ips).await?;
+    let addresses: Vec<_> = ips.iter().map(|ip| &ip.address).collect();
+    let detail = json!({ "tag": tag, "ips": addresses });
+    audit::record(&mut tx, Some(&user), "set_ips", "asset", id, detail).await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// QR code that opens the asset's page, for printed labels.
+async fn qr(
+    user: User,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> ApiResult<impl IntoResponse> {
+    user.require(Permission::AssetsView)?;
+    sqlx::query("SELECT 1 FROM assets WHERE id = $1").bind(id).fetch_one(&state.db).await?;
+    let host = headers.get(header::HOST).and_then(|value| value.to_str().ok()).unwrap_or_default();
+    let scheme = if state.secure_cookies { "https" } else { "http" };
+    let svg = qrcode::QrCode::new(format!("{scheme}://{host}/assets/{id}"))
+        .map_err(|error| ApiError::internal(error.to_string()))?
+        .render::<qrcode::render::svg::Color>()
+        .build();
+    Ok(([(header::CONTENT_TYPE, "image/svg+xml")], svg))
+}
+
+#[derive(Serialize, sqlx::FromRow, TS)]
+#[ts(export, export_to = "types.ts")]
+pub struct MyAsset {
+    assignment_id: Uuid,
+    tag: String,
+    #[serde(rename = "type")]
+    #[sqlx(rename = "type")]
+    kind: String,
+    model: String,
+    serial: String,
+    assigned_at: DateTime<Utc>,
+    confirmed_at: Option<DateTime<Utc>>,
+}
+
+/// Devices handed to the contact that has the signed-in user's email.
+async fn mine(user: User, State(state): State<AppState>) -> ApiResult<Json<Vec<MyAsset>>> {
+    let assets = sqlx::query_as(
+        "SELECT x.id AS assignment_id, a.tag, a.type, a.model, a.serial, x.assigned_at,
+                x.confirmed_at
+         FROM asset_assignments x JOIN asset_rows a ON a.id = x.asset_id
+         JOIN contacts c ON c.id = x.contact_id
+         WHERE x.returned_at IS NULL AND c.email = $1 ORDER BY a.tag",
+    )
+    .bind(&user.email)
+    .fetch_all(&state.db)
+    .await?;
+    Ok(Json(assets))
+}
+
+async fn confirm(
+    user: User,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<StatusCode> {
+    let mut tx = state.db.begin().await?;
+    let asset: Uuid = sqlx::query_scalar(
+        "UPDATE asset_assignments x SET confirmed_at = coalesce(x.confirmed_at, now())
+         FROM contacts c WHERE x.id = $1 AND c.id = x.contact_id AND c.email = $2
+           AND x.returned_at IS NULL RETURNING x.asset_id",
+    )
+    .bind(id)
+    .bind(&user.email)
+    .fetch_one(&mut *tx)
+    .await?;
+    audit::record(&mut tx, Some(&user), "confirm", "asset", asset, json!({})).await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Serialize, sqlx::FromRow, TS)]
+#[ts(export, export_to = "types.ts")]
+pub struct InventorySummary {
+    id: Uuid,
+    name: String,
+    created_by: String,
+    created_at: DateTime<Utc>,
+    closed_at: Option<DateTime<Utc>>,
+    #[ts(type = "number")]
+    total: i64,
+    #[ts(type = "number")]
+    checked: i64,
+    #[ts(type = "number")]
+    problems: i64,
+}
+
+async fn inventories(
+    user: User,
+    State(state): State<AppState>,
+) -> ApiResult<Json<Vec<InventorySummary>>> {
+    user.require(Permission::AssetsView)?;
+    let rows = sqlx::query_as(
+        "SELECT v.*, count(i.asset_id) AS total,
+                count(*) FILTER (WHERE i.result <> 'pending') AS checked,
+                count(*) FILTER (WHERE i.result IN ('missing', 'mismatch')) AS problems
+         FROM inventories v LEFT JOIN inventory_items i ON i.inventory_id = v.id
+         GROUP BY v.id ORDER BY v.created_at DESC",
+    )
+    .fetch_all(&state.db)
+    .await?;
+    Ok(Json(rows))
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export, export_to = "types.ts")]
+pub struct NewInventory {
+    name: String,
+    /// Check only one location. Everything when missing.
+    location_id: Option<Uuid>,
+}
+
+async fn start_inventory(
+    user: User,
+    State(state): State<AppState>,
+    Body(input): Body<NewInventory>,
+) -> ApiResult<(StatusCode, Json<SavedAsset>)> {
+    user.require(Permission::AssetsEdit)?;
+    let name = text("name", &input.name, 1, 200)?;
+    let id = Uuid::now_v7();
+    let mut tx = state.db.begin().await?;
+    sqlx::query("INSERT INTO inventories (id, name, created_by) VALUES ($1, $2, $3)")
+        .bind(id)
+        .bind(&name)
+        .bind(&user.email)
+        .execute(&mut *tx)
+        .await?;
+    let added = sqlx::query(
+        "INSERT INTO inventory_items (inventory_id, asset_id)
+         SELECT $1, id FROM assets
+         WHERE status NOT IN ('retired', 'lost') AND ($2::uuid IS NULL OR location_id = $2)",
+    )
+    .bind(id)
+    .bind(input.location_id)
+    .execute(&mut *tx)
+    .await?;
+    if added.rows_affected() == 0 {
+        return Err(ApiError::invalid("location_id", "Không có thiết bị nào để kiểm kê."));
+    }
+    let detail = json!({ "name": name, "items": added.rows_affected() });
+    audit::record(&mut tx, Some(&user), "create", "inventory", id, detail).await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(SavedAsset { id })))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, sqlx::Type, TS)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+#[ts(export, export_to = "types.ts")]
+pub enum CheckResult {
+    Pending,
+    Found,
+    Missing,
+    /// Present, but the holder, location or details differ.
+    Mismatch,
+}
+
+#[derive(Serialize, sqlx::FromRow, TS)]
+#[ts(export, export_to = "types.ts")]
+pub struct InventoryItem {
+    asset_id: Uuid,
+    tag: String,
+    #[serde(rename = "type")]
+    #[sqlx(rename = "type")]
+    kind: String,
+    model: String,
+    holder: Option<String>,
+    location: Option<String>,
+    result: CheckResult,
+    note: String,
+    checked_by: Option<String>,
+}
+
+async fn inventory(
+    user: User,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<Vec<InventoryItem>>> {
+    user.require(Permission::AssetsView)?;
+    sqlx::query("SELECT 1 FROM inventories WHERE id = $1").bind(id).fetch_one(&state.db).await?;
+    let items = sqlx::query_as(
+        "SELECT i.asset_id, a.tag, a.type, a.model, a.holder, a.location, i.result, i.note,
+                i.checked_by
+         FROM inventory_items i JOIN asset_rows a ON a.id = i.asset_id
+         WHERE i.inventory_id = $1 ORDER BY lower(a.tag)",
+    )
+    .bind(id)
+    .fetch_all(&state.db)
+    .await?;
+    Ok(Json(items))
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export, export_to = "types.ts")]
+pub struct ItemCheck {
+    result: CheckResult,
+    note: String,
+}
+
+async fn check_item(
+    user: User,
+    State(state): State<AppState>,
+    Path((id, asset)): Path<(Uuid, Uuid)>,
+    Body(input): Body<ItemCheck>,
+) -> ApiResult<StatusCode> {
+    user.require(Permission::AssetsEdit)?;
+    let note = text("note", &input.note, 0, 1000)?;
+    let mut tx = state.db.begin().await?;
+    lock_open(&mut tx, id).await?;
+    let updated = sqlx::query(
+        "UPDATE inventory_items SET result = $3, note = $4, checked_by = $5, checked_at = now()
+         WHERE inventory_id = $1 AND asset_id = $2",
+    )
+    .bind(id)
+    .bind(asset)
+    .bind(input.result)
+    .bind(note)
+    .bind(&user.email)
+    .execute(&mut *tx)
+    .await?;
+    if updated.rows_affected() == 0 {
+        return Err(ApiError::NotFound);
+    }
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Results of a closed stock-take can no longer change.
+async fn lock_open(db: &mut PgConnection, id: Uuid) -> ApiResult<String> {
+    let (name, closed): (String, bool) = sqlx::query_as(
+        "SELECT name, closed_at IS NOT NULL FROM inventories WHERE id = $1 FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_one(db)
+    .await?;
+    if closed {
+        Err(ApiError::invalid("result", "Đợt kiểm kê đã đóng."))
+    } else {
+        Ok(name)
+    }
+}
+
+async fn close_inventory(
+    user: User,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<StatusCode> {
+    user.require(Permission::AssetsEdit)?;
+    let mut tx = state.db.begin().await?;
+    let name = lock_open(&mut tx, id).await?;
+    sqlx::query("UPDATE inventories SET closed_at = now() WHERE id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    audit::record(&mut tx, Some(&user), "close", "inventory", id, json!({ "name": name })).await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}

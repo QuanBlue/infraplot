@@ -1,0 +1,7 @@
+# Database for development and tests only.
+name: infraplot-dev
+services:
+  db:
+    image: postgres:17-alpine
+    environment: { POSTGRES_USER: infraplot, POSTGRES_DB: infraplot, POSTGRES_PASSWORD: dev }
+    ports: ["127.0.0.1:55432:5432"]

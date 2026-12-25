@@ -1,0 +1,218 @@
+/* Movement explains what changed: things enter, connect and settle. Nothing loops except
+   small signs of live state, and everything stops when the system asks for less motion. */
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@keyframes slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+}
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+@keyframes grow-x {
+  from {
+    transform: scaleX(0);
+  }
+}
+@keyframes breathe {
+  50% {
+    opacity: 0.45;
+  }
+}
+@keyframes ping {
+  to {
+    transform: scale(2.6);
+    opacity: 0;
+  }
+}
+@keyframes flow {
+  to {
+    stroke-dashoffset: -20;
+  }
+}
+@keyframes shake {
+  25% {
+    transform: translateX(-4px);
+  }
+  75% {
+    transform: translateX(4px);
+  }
+}
+@keyframes toast {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 16px);
+  }
+}
+
+@layer components {
+  .btn,
+  .input,
+  .nav-link,
+  .list-item,
+  .tab,
+  .ip-cell,
+  .map-item {
+    transition:
+      background-color 0.14s ease,
+      border-color 0.14s ease,
+      color 0.14s ease,
+      transform 0.14s ease;
+  }
+  .btn:not(:disabled):active,
+  .ip-cell:active {
+    transform: scale(0.97);
+  }
+  .sidebar {
+    transition: width 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .nav-link:hover .icon {
+    transform: translateY(-1px);
+  }
+  .nav-link .icon,
+  .chevron {
+    transition: transform 0.18s ease;
+  }
+
+  /* A page enters once per navigation. */
+  .enter > * {
+    animation: rise 0.32s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  }
+  .enter > :nth-child(2) {
+    animation-delay: 0.05s;
+  }
+  .enter > :nth-child(3) {
+    animation-delay: 0.1s;
+  }
+  .table tbody tr,
+  .list-in > * {
+    animation: fade 0.24s ease backwards;
+    animation-delay: calc(min(var(--i, 0), 14) * 18ms);
+  }
+  .quick-panel {
+    animation: slide-in 0.24s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  }
+  .swap {
+    animation: rise 0.2s ease backwards;
+  }
+  dialog.sheet[open] {
+    animation: rise 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  dialog.sheet[open]::backdrop {
+    animation: fade 0.2s ease;
+  }
+  .popover,
+  .user-menu {
+    animation: rise 0.16s ease;
+  }
+  .toast {
+    animation: toast 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .field-error {
+    animation: shake 0.24s ease;
+  }
+  .meter i {
+    transform-origin: left;
+    animation: grow-x 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+    animation-delay: calc(var(--i, 0) * 50ms);
+    transition: width 0.4s ease;
+  }
+  .ip-cell {
+    animation: pop 0.22s ease backwards;
+    animation-delay: calc(var(--i, 0) * 1.6ms);
+  }
+  .ip-cell:hover {
+    border-color: var(--color-accent);
+  }
+  .skeleton {
+    animation: breathe 1.4s ease-in-out infinite;
+    animation-delay: calc(var(--i, 0) * 70ms);
+  }
+
+  /* The underline that glides between tabs. */
+  .tabs {
+    position: relative;
+  }
+  .tab-line {
+    position: absolute;
+    left: 0;
+    bottom: -1px;
+    height: 2px;
+    background: var(--color-accent);
+    transition:
+      transform 0.26s cubic-bezier(0.2, 0.8, 0.2, 1),
+      width 0.26s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .app .tab.is-active {
+    border-color: transparent;
+  }
+
+  /* A running server is alive; shown only where one server is in focus. */
+  .status--live i {
+    position: relative;
+  }
+  .status--live i::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: currentColor;
+    animation: ping 1.8s ease-out infinite;
+  }
+}
+
+/* Switching between light and dark spreads from the button that was pressed. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after,
+  ::view-transition-group(*) {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@keyframes draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@layer components {
+  .map-pop {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: pop 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+    animation-delay: calc(min(var(--i, 0), 20) * 35ms);
+  }
+  .map-draw {
+    stroke-dasharray: 1;
+    animation: draw 0.6s ease-out backwards;
+    animation-delay: calc(0.25s + min(var(--i, 0), 20) * 45ms);
+  }
+}

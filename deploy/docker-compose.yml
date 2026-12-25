@@ -1,0 +1,59 @@
+name: infra-plot
+
+services:
+  app:
+    image: infra-plot:${INFRAPLOT_VERSION:-latest}
+    build: ..
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://infraplot:${POSTGRES_PASSWORD:?run ./setup.sh first}@db/infraplot
+      INFRAPLOT_KEY_FILE: /run/secrets/infraplot_key
+      INFRAPLOT_TRUST_PROXY: "true"
+      INFRAPLOT_REQUIRE_2FA: ${INFRAPLOT_REQUIRE_2FA:-staff}
+      INFRAPLOT_BACKUP_DIR: /backups
+      INFRAPLOT_BACKUP_KEY_FILE: /run/secrets/backup_key
+      INFRAPLOT_BACKUP_HOUR: ${INFRAPLOT_BACKUP_HOUR:-19}
+    secrets: [infraplot_key, backup_key]
+    volumes: ["backups:/backups"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: infraplot
+      POSTGRES_DB: infraplot
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run ./setup.sh first}
+    volumes: ["db:/var/lib/postgresql/data"]
+    healthcheck:
+      # TCP, because the first-run setup server only listens on the socket.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "infraplot"]
+      interval: 5s
+      retries: 20
+
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [app]
+    ports: ["${HTTP_PORT:-80}:80", "${HTTPS_PORT:-443}:443"]
+    environment:
+      INFRAPLOT_DOMAIN: ${INFRAPLOT_DOMAIN:?run ./setup.sh first}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+
+secrets:
+  infraplot_key:
+    file: ./secrets/infraplot.key
+  backup_key:
+    file: ./secrets/backup.key
+
+volumes:
+  db:
+  backups:
+  caddy:

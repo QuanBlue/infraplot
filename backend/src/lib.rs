@@ -1,0 +1,95 @@
+pub mod assets;
+pub mod attachments;
+pub mod audit;
+pub mod auth;
+pub mod backup;
+pub mod crud;
+pub mod crypto;
+pub mod demo;
+pub mod directory;
+pub mod error;
+pub mod groups;
+pub mod import;
+pub mod ipam;
+pub mod maps;
+pub mod projects;
+pub mod reports;
+pub mod search;
+pub mod secrets;
+pub mod security;
+pub mod servers;
+pub mod tokens;
+pub mod two_factor;
+pub mod users;
+pub mod web;
+
+use axum::{Json, Router, extract::State, middleware, routing::get};
+use crypto::Cipher;
+use error::{ApiError, ApiResult};
+use sqlx::PgPool;
+use tower_http::{compression::CompressionLayer, limit::RequestBodyLimitLayer, trace::TraceLayer};
+
+pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum TwoFactorPolicy {
+    Optional,
+    /// Required for administrators and IT.
+    Staff,
+    Everyone,
+}
+
+#[derive(Clone)]
+pub struct AppState {
+    pub db: PgPool,
+    /// Send the session cookie over HTTPS only. Off only for local development.
+    pub secure_cookies: bool,
+    /// Read the client address from X-Forwarded-For. Only safe behind our own proxy.
+    pub trust_proxy: bool,
+    /// Who must turn on two-factor authentication.
+    pub require_two_factor: TwoFactorPolicy,
+    pub cipher: Cipher,
+    /// Missing when backups are not set up.
+    pub backup: Option<backup::Config>,
+}
+
+pub fn router(state: AppState) -> Router {
+    let api = Router::new()
+        .route("/health", get(health))
+        .merge(auth::routes())
+        .merge(two_factor::routes())
+        .merge(users::routes())
+        .merge(projects::routes())
+        .merge(audit::routes())
+        .merge(groups::routes())
+        .merge(tokens::routes())
+        .merge(directory::routes())
+        .merge(ipam::routes())
+        .merge(servers::routes())
+        .merge(import::routes())
+        .merge(maps::routes())
+        .merge(assets::routes())
+        .merge(reports::routes())
+        .merge(secrets::routes())
+        .merge(search::routes())
+        .merge(backup::routes())
+        .fallback(|| async { ApiError::NotFound })
+        .method_not_allowed_fallback(|| async { ApiError::MethodNotAllowed })
+        .layer(RequestBodyLimitLayer::new(2 * 1024 * 1024))
+        // Files have their own, larger limit.
+        .merge(attachments::routes())
+        .layer(middleware::from_fn(security::same_origin_only));
+
+    Router::new()
+        .nest("/api/v1", api)
+        .fallback(web::serve)
+        .layer(middleware::from_fn_with_state(state.clone(), security::response_headers))
+        .layer(CompressionLayer::new())
+        .layer(TraceLayer::new_for_http())
+        .with_state(state)
+}
+
+async fn health(State(state): State<AppState>) -> ApiResult<Json<serde_json::Value>> {
+    sqlx::query("SELECT 1").execute(&state.db).await?;
+    Ok(Json(serde_json::json!({ "status": "ok" })))
+}

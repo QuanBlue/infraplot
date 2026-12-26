@@ -1,5 +1,6 @@
 import { toCanvas } from "html-to-image";
 import { saveFile } from "../api/client";
+import { getLang, tx } from "./i18n";
 import type { Box } from "./map";
 
 const MARGIN = 40;
@@ -27,7 +28,7 @@ async function draw(viewport: HTMLElement, box: Box, title: string) {
   canvas.width = map.width;
   canvas.height = map.height + HEADER * scale;
   const context = canvas.getContext("2d");
-  if (!context) throw new Error("Trình duyệt không tạo được ảnh.");
+  if (!context) throw new Error(tx("Trình duyệt không tạo được ảnh.", "The browser could not create an image."));
   context.fillStyle = color("surface");
   context.fillRect(0, 0, canvas.width, canvas.height);
   context.scale(scale, scale);
@@ -36,7 +37,8 @@ async function draw(viewport: HTMLElement, box: Box, title: string) {
   context.fillText(title, MARGIN, 30);
   context.fillStyle = color("text-muted");
   context.font = `12px ${style.fontFamily}`;
-  context.fillText(`Xuất ngày ${new Date().toLocaleDateString("vi-VN")}`, MARGIN, 50);
+  const today = new Date().toLocaleDateString(getLang() === "en" ? "en-US" : "vi-VN");
+  context.fillText(tx(`Xuất ngày ${today}`, `Exported on ${today}`), MARGIN, 50);
   context.setTransform(1, 0, 0, 1, 0, 0);
   context.drawImage(map, 0, HEADER * scale);
   return { canvas, width, height: height + HEADER };
@@ -44,7 +46,11 @@ async function draw(viewport: HTMLElement, box: Box, title: string) {
 
 const toBlob = (canvas: HTMLCanvasElement, type: string) =>
   new Promise<Blob>((resolve, reject) =>
-    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("Trình duyệt không tạo được ảnh."))), type, 0.95),
+    canvas.toBlob(
+      (blob) => (blob ? resolve(blob) : reject(new Error(tx("Trình duyệt không tạo được ảnh.", "The browser could not create an image.")))),
+      type,
+      0.95,
+    ),
   );
 
 export async function exportMap(viewport: HTMLElement, box: Box, title: string, format: "png" | "pdf") {

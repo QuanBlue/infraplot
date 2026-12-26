@@ -5,16 +5,20 @@ import { api } from "../api/client";
 import type { Me, NextStep, RecoveryCodes, TwoFactorSetup } from "../api/types";
 import { Logo } from "../components/Icon";
 import { signOut } from "../components/Shell";
-import { Button, Field, Form, Secret, useField } from "../components/ui";
+import { Button, Field, Form, LangSwitch, OtpField, Secret, useField } from "../components/ui";
+import { useT } from "../lib/i18n";
 
 function Card({ title, note, children, wide }: { title: string; note?: string; children: ReactNode; wide?: boolean }) {
   return (
     <div className="app auth">
-      <main className={`panel enter flex w-full flex-col gap-5 p-8 ${wide ? "max-w-[560px]" : "max-w-[432px]"}`}>
-        <Link to="/" className="flex items-center gap-2.5 font-semibold">
-          <Logo size={24} />
-          InfraPlot
-        </Link>
+      <main className={`panel flex w-full flex-col gap-5 p-8 ${wide ? "max-w-[560px]" : "max-w-[432px]"}`}>
+        <div className="flex items-center justify-between gap-2">
+          <Link to="/" className="flex items-center gap-2.5 font-semibold">
+            <Logo size={24} />
+            InfraPlot
+          </Link>
+          <LangSwitch />
+        </div>
         <div>
           <h1 className="!text-2xl !leading-8">{title}</h1>
           {note && <p className="text-muted">{note}</p>}
@@ -31,38 +35,42 @@ export const useReloadMe = () => {
 };
 
 export function Login() {
+  const t = useT();
   const client = useQueryClient();
   return (
-    <Card title="Đăng nhập" note="Dùng email công ty và mật khẩu được cấp.">
+    <Card title={t("Đăng nhập", "Sign in")} note={t("Dùng email công ty và mật khẩu được cấp.", "Use your company email and assigned password.")}>
       <Form
-        submit="Tiếp tục"
+        submit={t("Tiếp tục", "Continue")}
         onSubmit={async (values) => client.setQueryData(["me"], await api<Me>("POST", "/auth/login", values))}
       >
         <Field label="Email" name="email" type="email" autoComplete="username" required autoFocus />
-        <Field label="Mật khẩu" name="password" type="password" autoComplete="current-password" required />
+        <Field label={t("Mật khẩu", "Password")} name="password" type="password" autoComplete="current-password" required />
       </Form>
-      <p className="text-muted">Quên mật khẩu? Nhờ quản trị viên cấp lại mật khẩu dùng một lần.</p>
+      <p className="text-muted">
+        {t("Quên mật khẩu? Nhờ quản trị viên cấp lại mật khẩu dùng một lần.", "Forgot your password? Ask an administrator for a one-time password.")}
+      </p>
     </Card>
   );
 }
 
 export function ChangePasswordForm({ onDone, actions }: { onDone: () => unknown; actions?: ReactNode }) {
+  const t = useT();
   return (
     <Form
-      submit="Đổi mật khẩu"
+      submit={t("Đổi mật khẩu", "Change password")}
       actions={actions}
       onSubmit={async (values) => {
         await api("POST", "/auth/password", values);
         await onDone();
       }}
     >
-      <Field label="Mật khẩu hiện tại" name="current_password" type="password" autoComplete="current-password" required />
+      <Field label={t("Mật khẩu hiện tại", "Current password")} name="current_password" type="password" autoComplete="current-password" required />
       <Field
-        label="Mật khẩu mới"
+        label={t("Mật khẩu mới", "New password")}
         name="new_password"
         type="password"
         autoComplete="new-password"
-        hint="Ít nhất 12 ký tự, có chữ hoa, chữ thường và chữ số."
+        hint={t("Ít nhất 12 ký tự, có chữ hoa, chữ thường và chữ số.", "At least 12 characters with uppercase, lowercase, and a number.")}
         required
       />
     </Form>
@@ -70,23 +78,23 @@ export function ChangePasswordForm({ onDone, actions }: { onDone: () => unknown;
 }
 
 function CodeField({ backup }: { backup?: boolean }) {
+  const t = useT();
   const field = useField("code");
+  if (!backup) {
+    return <OtpField key="otp" label={t("Mã 6 số trong ứng dụng xác thực", "6-digit code from authenticator app")} />;
+  }
   return (
     <div className="form-field">
-      <label htmlFor={field.id}>{backup ? "Mã khôi phục" : "Mã 6 số trong ứng dụng xác thực"}</label>
+      <label htmlFor={field.id}>{t("Mã khôi phục", "Recovery code")}</label>
       <input
-        key={String(backup)}
+        key="backup"
         {...field.props}
-        className={`input otp-input ${backup ? "otp-input--text" : ""}`}
-        inputMode={backup ? "text" : "numeric"}
+        className="input otp-input otp-input--text"
+        inputMode="text"
         autoComplete="one-time-code"
-        maxLength={backup ? 40 : 7}
+        maxLength={40}
         required
         autoFocus
-        onInput={(event) => {
-          // Nothing else to fill in, so six digits are enough to continue.
-          if (!backup && /^\d{6}$/.test(event.currentTarget.value)) event.currentTarget.form?.requestSubmit();
-        }}
       />
       {field.note}
     </div>
@@ -94,6 +102,7 @@ function CodeField({ backup }: { backup?: boolean }) {
 }
 
 export function TwoFactorForm({ onDone }: { onDone: () => unknown }) {
+  const t = useT();
   const [setup, setSetup] = useState<TwoFactorSetup | null>(null);
   const [codes, setCodes] = useState<string[] | null>(null);
 
@@ -101,12 +110,20 @@ export function TwoFactorForm({ onDone }: { onDone: () => unknown }) {
     return (
       <div className="swap flex flex-col gap-4">
         <p>
-          Lưu các mã khôi phục này ở nơi an toàn. Mỗi mã dùng được một lần khi bạn mất điện thoại, và{" "}
-          <b>chúng sẽ không hiện lại</b>.
+          {t(
+            <>
+              Lưu các mã khôi phục này ở nơi an toàn. Mỗi mã dùng được một lần khi bạn mất điện thoại, và{" "}
+              <b>chúng sẽ không hiện lại</b>.
+            </>,
+            <>
+              Save these recovery codes in a safe place. Each code works once if you lose your phone, and{" "}
+              <b>they will not be shown again</b>.
+            </>,
+          )}
         </p>
         <Secret value={codes.join("\n")} />
         <Button variant="primary" onClick={onDone}>
-          Tôi đã lưu các mã
+          {t("Tôi đã lưu các mã", "I've saved these codes")}
         </Button>
       </div>
     );
@@ -114,12 +131,12 @@ export function TwoFactorForm({ onDone }: { onDone: () => unknown }) {
   if (!setup) {
     return (
       <Form
-        submit="Tiếp tục"
+        submit={t("Tiếp tục", "Continue")}
         onSubmit={async (values) => setSetup(await api<TwoFactorSetup>("POST", "/auth/2fa/setup", values))}
       >
         <Field
           key="password"
-          label="Nhập lại mật khẩu"
+          label={t("Nhập lại mật khẩu", "Re-enter password")}
           name="current_password"
           type="password"
           autoComplete="current-password"
@@ -130,21 +147,26 @@ export function TwoFactorForm({ onDone }: { onDone: () => unknown }) {
   }
   return (
     <div className="swap flex flex-col gap-4">
-      <p>Quét mã bằng ứng dụng xác thực như Google Authenticator hoặc Aegis, rồi nhập mã 6 số.</p>
+      <p>
+        {t(
+          "Quét mã bằng ứng dụng xác thực như Google Authenticator hoặc Aegis, rồi nhập mã 6 số.",
+          "Scan the QR code with an authenticator app such as Google Authenticator or Aegis, then enter the 6-digit code.",
+        )}
+      </p>
       <div className="flex flex-wrap items-start gap-6">
         <img
-          alt="Mã QR để thêm InfraPlot vào ứng dụng xác thực"
+          alt={t("Mã QR để thêm InfraPlot vào ứng dụng xác thực", "QR code to add InfraPlot to your authenticator app")}
           className="size-46 rounded-[3px] border border-border bg-white"
           src={`data:image/svg+xml;utf8,${encodeURIComponent(setup.qr_svg)}`}
         />
         <details className="min-w-0 flex-1">
-          <summary className="cursor-pointer text-muted">Không quét được?</summary>
-          <p className="py-2">Nhập khóa này vào ứng dụng:</p>
+          <summary className="cursor-pointer text-muted">{t("Không quét được?", "Can't scan?")}</summary>
+          <p className="py-2">{t("Nhập khóa này vào ứng dụng:", "Enter this key in your app:")}</p>
           <Secret value={setup.secret} />
         </details>
       </div>
       <Form
-        submit="Bật xác thực hai lớp"
+        submit={t("Bật xác thực hai lớp", "Enable two-factor authentication")}
         onSubmit={async (values) => setCodes((await api<RecoveryCodes>("POST", "/auth/2fa/enable", values)).codes)}
       >
         <CodeField />
@@ -154,19 +176,20 @@ export function TwoFactorForm({ onDone }: { onDone: () => unknown }) {
 }
 
 export function PendingStep({ step }: { step: NextStep }) {
+  const t = useT();
   const reload = useReloadMe();
   const [backup, setBackup] = useState(false);
   const leave = (
     <button type="button" className="link self-start" onClick={signOut}>
-      Đăng nhập bằng tài khoản khác
+      {t("Đăng nhập bằng tài khoản khác", "Sign in with another account")}
     </button>
   );
   switch (step) {
     case "enter_code":
       return (
-        <Card title="Xác thực hai lớp" note="Bước 2 trong 2.">
+        <Card title={t("Xác thực hai lớp", "Two-factor authentication")} note={t("Bước 2 trong 2.", "Step 2 of 2.")}>
           <Form
-            submit="Đăng nhập"
+            submit={t("Đăng nhập", "Sign in")}
             onSubmit={async (values) => {
               await api("POST", "/auth/2fa/verify", values);
               await reload();
@@ -176,23 +199,35 @@ export function PendingStep({ step }: { step: NextStep }) {
           </Form>
           <div className="flex flex-wrap justify-between gap-x-4 gap-y-2">
             <button type="button" className="link" onClick={() => setBackup(!backup)}>
-              {backup ? "Dùng mã trong ứng dụng" : "Dùng mã khôi phục"}
+              {backup ? t("Dùng mã trong ứng dụng", "Use authenticator code") : t("Dùng mã khôi phục", "Use recovery code")}
             </button>
             {leave}
           </div>
-          <p className="text-muted">Mất cả điện thoại và mã khôi phục? Nhờ quản trị viên đặt lại xác thực hai lớp.</p>
+          <p className="text-muted">
+            {t(
+              "Mất cả điện thoại và mã khôi phục? Nhờ quản trị viên đặt lại xác thực hai lớp.",
+              "Lost both your phone and recovery codes? Ask an administrator to reset 2FA.",
+            )}
+          </p>
         </Card>
       );
     case "change_password":
       return (
-        <Card title="Đặt mật khẩu mới" note="Mật khẩu dùng một lần cần được thay trước khi tiếp tục.">
+        <Card
+          title={t("Đặt mật khẩu mới", "Set a new password")}
+          note={t("Mật khẩu dùng một lần cần được thay trước khi tiếp tục.", "Your one-time password must be changed before continuing.")}
+        >
           <ChangePasswordForm onDone={reload} />
           {leave}
         </Card>
       );
     case "setup_two_factor":
       return (
-        <Card title="Bật xác thực hai lớp" note="Tài khoản của bạn bắt buộc dùng xác thực hai lớp." wide>
+        <Card
+          title={t("Bật xác thực hai lớp", "Enable two-factor authentication")}
+          note={t("Tài khoản của bạn bắt buộc dùng xác thực hai lớp.", "Two-factor authentication is required for your account.")}
+          wide
+        >
           <TwoFactorForm onDone={reload} />
           {leave}
         </Card>

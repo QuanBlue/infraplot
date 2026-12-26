@@ -1,58 +1,197 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { api } from "../api/client";
-import { useProjects } from "../api/queries";
+import { useIssues, useProjects, useServers } from "../api/queries";
 import type { SearchHit } from "../api/types";
-import { matches } from "../lib/format";
-import { ROLES } from "../lib/labels";
+import { useI18n, useT } from "../lib/i18n";
+import { issueLabels } from "../lib/labels";
 import { applyTheme, switchTheme, usePreference, useProjectScope } from "../lib/store";
 import { useMe } from "../me";
 import { Icon, type IconName, Logo } from "./Icon";
 import { Toaster } from "./toast";
-import { Button, Dialog, IconButton, Loaded, Popover, Tabs } from "./ui";
+import { IconButton, Popover, TopbarBreadcrumb, useTopbarCrumbs } from "./ui";
 
 type Item = [path: string, name: string, short: string, icon: IconName];
+type MenuGroup = { label: string; items: Item[] };
 
-/** Hides screens someone cannot use. People without projects only see their devices. */
-export function useMenu(): Item[] {
-  const { can, isAdmin } = useMe();
+function useMenuGroups(): MenuGroup[] {
+  const t = useT();
+  const { can, isAdmin, canViewIpam } = useMe();
   const projects = useProjects();
   const seesProjects = can("projects.view") || !!projects.data?.length;
   const lists = can("servers.edit") || can("assets.edit");
-  return [
-    ...(seesProjects
-      ? ([
-          ["/overview", "Tổng quan", "Tổng quan", "home"],
-          ["/servers", "Server", "Server", "server"],
-        ] as Item[])
-      : []),
-    ...(can("networks.view") ? ([["/ip", "IP", "IP", "globe"]] as Item[]) : []),
-    ...(seesProjects ? ([["/projects", "Dự án", "Dự án", "folder"]] as Item[]) : []),
-    can("assets.view")
-      ? ["/assets", "PC & thiết bị", "Thiết bị", "screen"]
-      : ["/my-assets", "Thiết bị của tôi", "Thiết bị", "screen"],
-    ...(seesProjects || can("assets.view") ? ([["/reports", "Báo cáo", "Báo cáo", "report"]] as Item[]) : []),
-    ...(lists ? ([["/lists", "Danh mục", "Danh mục", "list"]] as Item[]) : []),
-    ...(isAdmin
-      ? ([
-          ["/users", "Người dùng", "Người dùng", "user"],
-          ["/system", "Hệ thống", "Hệ thống", "gear"],
-        ] as Item[])
-      : []),
+  const groups: MenuGroup[] = [
+    {
+      label: t("Quản lý dự án", "Project management"),
+      items: seesProjects
+        ? ([
+            ["/overview", t("Tổng quan", "Overview"), t("Tổng quan", "Overview"), "home"],
+            ["/projects", t("Dự án", "Projects"), t("Dự án", "Projects"), "folder"],
+            ["/domains", t("Tên miền & SSL", "Domains & SSL"), t("Domain", "Domains"), "key"],
+          ] as Item[])
+        : [],
+    },
+    {
+      label: t("Quản lý văn phòng", "Office management"),
+      items: [
+        ...(canViewIpam() ? ([["/ip", t("IP văn phòng", "Office IP"), "IP", "globe"]] as Item[]) : []),
+        can("assets.view")
+          ? ["/assets", t("PC & thiết bị", "PCs & devices"), t("Thiết bị", "Devices"), "screen"]
+          : ["/my-assets", t("Thiết bị của tôi", "My devices"), t("Thiết bị", "Devices"), "screen"],
+      ],
+    },
+    {
+      label: t("Quản trị", "Administration"),
+      items: [
+        ...(seesProjects || can("assets.view") ? ([["/reports", t("Báo cáo", "Reports"), t("Báo cáo", "Reports"), "report"]] as Item[]) : []),
+        ...(lists ? ([["/lists", t("Danh mục", "Catalogs"), t("Danh mục", "Catalogs"), "list"]] as Item[]) : []),
+        ...(isAdmin
+          ? ([
+              ["/users", t("Người dùng", "Users"), t("Người dùng", "Users"), "user"],
+              ["/system", t("Hệ thống", "System"), t("Hệ thống", "System"), "gear"],
+            ] as Item[])
+          : []),
+      ],
+    },
   ];
+  return groups.filter((group) => group.items.length > 0);
+}
+
+/** Hides screens someone cannot use. People without projects only see their devices. */
+export function useMenu(): Item[] {
+  return useMenuGroups().flatMap((group) => group.items);
+}
+
+const SIDE = { min: 176, max: 320, usual: 212 };
+
+/** The menu. Its right edge can be dragged; far enough to the left folds it into icons. */
+function Sidebar({ open, onOpen }: { open: boolean; onOpen: (open: boolean) => void }) {
+  const t = useT();
+  const groups = useMenuGroups();
+  const [scope] = useProjectScope();
+  const servers = useServers();
+  const issues = useIssues();
+  const nav = useRef<HTMLElement>(null);
+  const [saved, setSaved] = usePreference("side-width");
+  const [dragging, setDragging] = useState(false);
+  const width = Number(saved) || SIDE.usual;
+  const resize = (to: number) => {
+    const opens = to >= SIDE.min * 0.75;
+    if (opens !== open) onOpen(opens);
+    if (opens) setSaved(String(Math.round(Math.min(Math.max(to, SIDE.min), SIDE.max))));
+  };
+
+  const inScope = (servers.data ?? []).filter((server) => !scope || server.project_id === scope);
+  const inScopeIds = new Set(inScope.map((server) => server.id));
+  const issueCount =
+    issues.data && servers.data
+      ? new Set(issues.data.filter((issue) => issue.entity === "server" && inScopeIds.has(issue.id)).map((issue) => issue.id)).size
+      : null;
+  const countOf = (path: string) => {
+    if (path === "/overview" && issueCount) return issueCount;
+    return null;
+  };
+
+  return (
+    <nav
+      ref={nav}
+      className={`sidebar ${open ? "is-open" : ""} ${dragging ? "is-dragging" : ""}`}
+      style={{ "--side": `${width}px` } as CSSProperties}
+      aria-label={t("Điều hướng chính", "Main navigation")}
+    >
+      <div className="sidebar-head">
+        <Link className="brand flex min-w-0 items-center gap-2" to="/" title="InfraPlot">
+          <Logo size={20} />
+          <span className="sidebar-brand__name truncate">InfraPlot</span>
+        </Link>
+        <IconButton
+          className="sidebar-toggle"
+          label={open ? t("Thu gọn menu", "Collapse sidebar") : t("Mở rộng menu", "Expand sidebar")}
+          aria-expanded={open}
+          onClick={() => onOpen(!open)}
+        >
+          <Icon name="menu" size={15} />
+        </IconButton>
+      </div>
+      <div className="sidebar-nav">
+        {groups.map((group, index) => (
+          <div key={group.label} className={`sidebar-group ${index > 0 ? "sidebar-group--next" : ""}`}>
+            <span className="sidebar-group__label">{group.label}</span>
+            {group.items.map(([path, name, short, icon]) => {
+              const count = countOf(path);
+              return (
+                <NavLink key={path} to={path} title={name} className={({ isActive }) => `nav-link ${isActive ? "is-active" : ""}`}>
+                  <Icon name={icon} size={16} />
+                  <span className="nav-link__full">{name}</span>
+                  <span className="nav-link__short">{short}</span>
+                  {count !== null && <span className="nav-link__count">{count}</span>}
+                </NavLink>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+      <div className="sidebar-footer">
+        <UserMenu />
+      </div>
+      <div
+        className="sidebar-edge"
+        role="separator"
+        tabIndex={0}
+        aria-orientation="vertical"
+        aria-label={t("Độ rộng menu", "Sidebar width")}
+        aria-valuemin={0}
+        aria-valuemax={SIDE.max}
+        aria-valuenow={open ? width : 0}
+        title={t("Kéo để đổi độ rộng, bấm đúp để về mặc định", "Drag to resize, double-click to reset")}
+        onPointerDown={(event) => {
+          if (event.button) return;
+          event.preventDefault();
+          event.currentTarget.setPointerCapture(event.pointerId);
+          setDragging(true);
+        }}
+        onPointerMove={(event) => dragging && nav.current && resize(event.clientX - nav.current.getBoundingClientRect().left)}
+        onLostPointerCapture={() => setDragging(false)}
+        onDoubleClick={() => resize(SIDE.usual)}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowLeft") resize(open && width > SIDE.min ? width - 20 : 0);
+          else if (event.key === "ArrowRight") resize(open ? width + 20 : width);
+          else return;
+          event.preventDefault();
+        }}
+      />
+    </nav>
+  );
 }
 
 export function Shell() {
-  const menu = useMenu();
-  const { can } = useMe();
+  const t = useT();
   const location = useLocation();
+  const groups = useMenuGroups();
   const [side, setSide] = usePreference("side");
-  const [scope] = useProjectScope();
-  const [open, setOpen] = useState<"projects" | "search" | null>(null);
-  const projects = useProjects();
-  const project = projects.data?.find((item) => item.id === scope);
-  const wide = side === "1";
+  const [theme] = usePreference("theme");
+  const [open, setOpen] = useState<"search" | null>(null);
+  const crumbs = useTopbarCrumbs();
+  const wide = side !== "0";
+  const dark = theme === "dark" || (!theme && document.documentElement.classList.contains("theme-dark"));
+
+  const fallbackCrumbs = (() => {
+    if (crumbs.length > 0) return crumbs;
+    if (location.pathname.startsWith("/profile")) {
+      return [{ label: t("Tài khoản", "Account") }, { label: t("Hồ sơ cá nhân", "Profile") }];
+    }
+    if (location.pathname === "/servers") {
+      return [{ label: t("Quản lý dự án", "Project management") }, { label: t("Server", "Servers") }];
+    }
+    for (const group of groups) {
+      const hit = group.items.find(([path]) => location.pathname === path || location.pathname.startsWith(`${path}/`));
+      if (hit) {
+        return group.label === hit[1] ? [{ label: hit[1] }] : [{ label: group.label }, { label: hit[1] }];
+      }
+    }
+    return [];
+  })();
 
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
@@ -66,72 +205,119 @@ export function Shell() {
   }, []);
 
   return (
-    <div className="app">
+    <div className="app app--shell">
       <a href="#main" className="btn btn--primary sr-only focus:not-sr-only focus:absolute focus:z-30">
-        Tới nội dung chính
+        {t("Tới nội dung chính", "Skip to main content")}
       </a>
-      <header className="cluster topbar gap-2.5 py-[9px] pr-3 pl-[18px]">
-        <IconButton
-          label={wide ? "Thu gọn menu" : "Mở rộng menu"}
-          aria-expanded={wide}
-          onClick={() => setSide(wide ? "" : "1")}
-        >
-          <Icon name="menu" size={16} />
-        </IconButton>
-        <Link className="brand flex items-center gap-2" to="/">
-          <Logo />
-          InfraPlot
-        </Link>
-        {!!projects.data?.length && (
+      <Sidebar open={wide} onOpen={(open) => setSide(open ? "1" : "0")} />
+      <div className="shell-main">
+        <header className="topbar">
+          <div className="topbar-left">
+            {fallbackCrumbs.length > 0 && <TopbarBreadcrumb items={fallbackCrumbs} />}
+          </div>
           <button
             type="button"
-            className={`btn project-switch ${project ? "is-active" : ""}`}
+            className="btn topbar-search"
             aria-haspopup="dialog"
-            title={`Chọn dự án: ${project?.name ?? "Tất cả dự án"}`}
-            onClick={() => setOpen("projects")}
+            aria-label={t("Tìm kiếm", "Search")}
+            onClick={() => setOpen("search")}
           >
-            <Icon name="folder" />
-            <span>{project?.name ?? "Tất cả dự án"}</span>
-            <Icon name="down" />
+            <Icon name="search" size={14} />
+            <span className="min-w-0 flex-1 truncate text-left">
+              {t("Tìm tên, IP, VMID, dự án, owner", "Search name, IP, VMID, project, owner")}
+            </span>
+            <span className="mono shortcut">⌘K</span>
           </button>
-        )}
-        <button
-          type="button"
-          className="btn min-w-0 flex-[0_1_460px] !text-muted"
-          aria-haspopup="dialog"
-          aria-label="Tìm kiếm"
-          onClick={() => setOpen("search")}
-        >
-          <Icon name="search" />
-          <span className="min-w-0 flex-1 truncate text-left">Tìm tên, IP, VMID, dự án, owner</span>
-          <span className="mono shortcut !text-[11.5px]">Ctrl K</span>
-        </button>
-        <div className="flex-1" />
-        {can("servers.edit") && (
-          <Link className="btn btn--primary" to="/servers/new">
-            <Icon name="plus" />
-            Thêm server
-          </Link>
-        )}
-        <UserMenu />
-      </header>
-      <div className="layout flex min-w-0 flex-1 gap-2 pr-3 pb-3">
-        <nav className={`sidebar ${wide ? "is-open" : ""}`} aria-label="Điều hướng chính">
-          {menu.map(([path, name, short, icon]) => (
-            <NavLink key={path} to={path} title={name} className={({ isActive }) => `nav-link ${isActive ? "is-active" : ""}`}>
-              <Icon name={icon} size={18} />
-              <span className="nav-link__full">{name}</span>
-              <span className="nav-link__short">{short}</span>
-            </NavLink>
-          ))}
-        </nav>
-        <main id="main" key={location.pathname.replace(/^\/assets\/[0-9a-f-]{36}$/, "/assets")} className="layout-split enter flex min-w-0 flex-1 gap-2">
-          <Outlet />
-        </main>
+          <div className="topbar-right">
+            <AlertsBell />
+            <IconButton
+              label={dark ? t("Chuyển sang chế độ sáng", "Switch to light mode") : t("Chuyển sang chế độ tối", "Switch to dark mode")}
+              onClick={(event) => switchTheme(dark ? "light" : "dark", { x: event.clientX, y: event.clientY })}
+            >
+              <Icon name={dark ? "sun" : "moon"} size={15} />
+            </IconButton>
+          </div>
+        </header>
+        <div className="layout scroll-hover flex min-w-0 flex-1 gap-2 p-3">
+          <main id="main" key={location.pathname.replace(/^\/assets\/[0-9a-f-]{36}$/, "/assets")} className="layout-split flex min-w-0 flex-1 gap-2">
+            <Outlet />
+          </main>
+        </div>
       </div>
-      {open === "projects" && <ProjectDialog onClose={() => setOpen(null)} />}
       {open === "search" && <SearchDialog onClose={() => setOpen(null)} />}
       <Toaster />
+    </div>
+  );
+}
+
+function AlertsBell() {
+  const { lang, t } = useI18n();
+  const labels = issueLabels(lang);
+  const issues = useIssues();
+  const [open, setOpen] = useState(false);
+  const items = issues.data ?? [];
+  const count = items.length;
+
+  const linkOf = (entity: string, id: string) => {
+    if (entity === "server") return `/servers/${id}`;
+    if (entity === "asset") return `/assets/${id}`;
+    if (entity === "domain") return "/domains";
+    return "/overview";
+  };
+
+  return (
+    <div className="relative">
+      <IconButton
+        label={t("Thông báo & cảnh báo", "Alerts & notifications")}
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className="relative inline-flex">
+          <Icon name="bell" size={15} />
+          {count > 0 && (
+            <span className="absolute -top-1.5 -right-2 flex h-[15px] min-w-[15px] items-center justify-center rounded-full bg-accent px-1 text-[9.5px] font-semibold leading-none text-white tabular-nums">
+              {count > 99 ? "99+" : count}
+            </span>
+          )}
+        </span>
+      </IconButton>
+      <Popover label={t("Cảnh báo hệ thống", "System alerts")} open={open} onClose={() => setOpen(false)} className="top-[calc(100%+8px)] right-0 w-[340px] max-w-[calc(100vw-24px)]">
+        <div className="popover-head flex items-center justify-between">
+          <span>{t(`Cảnh báo (${count})`, `Alerts (${count})`)}</span>
+          <Link className="link !text-[11px] !font-normal normal-case tracking-normal" to="/overview" onClick={() => setOpen(false)}>
+            {t("Xem tổng quan", "Overview")}
+          </Link>
+        </div>
+        {count > 0 ? (
+          <div className="scroll-hover max-h-[340px] overflow-y-auto">
+            {items.slice(0, 20).map((item, idx) => (
+              <Link
+                key={`${item.entity}-${item.id}-${item.issue}-${idx}`}
+                to={linkOf(item.entity, item.id)}
+                className="list-item !items-start !py-2"
+                onClick={() => setOpen(false)}
+              >
+                <Icon
+                  name={item.issue === "domain_expiring" ? "key" : "warning"}
+                  size={14}
+                  className={`mt-0.5 flex-none ${item.issue === "domain_expiring" ? "text-error" : "text-warn"}`}
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-[12.5px] font-medium">{item.name}</div>
+                  <div className="truncate text-[11.5px] text-muted">
+                    {labels[item.issue] ?? item.issue}
+                    {item.detail ? ` · ${item.detail}` : ""}
+                  </div>
+                </div>
+              </Link>
+            ))}
+          </div>
+        ) : (
+          <div className="px-3 py-5 text-center text-[12.5px] text-muted">
+            {t("Không có cảnh báo nào cần xử lý.", "All clear — no active alerts.")}
+          </div>
+        )}
+      </Popover>
     </div>
   );
 }
@@ -142,128 +328,95 @@ export async function signOut() {
   window.location.assign("/");
 }
 
+function initials(name: string) {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  const first = parts[0];
+  if (!first) return "?";
+  const last = parts.at(-1);
+  if (parts.length === 1 || !last) return first.slice(0, 2).toUpperCase();
+  return `${first[0] ?? ""}${last[0] ?? ""}`.toUpperCase();
+}
+
 function UserMenu() {
+  const { lang, setLang, t } = useI18n();
   const { user } = useMe();
   const [open, setOpen] = useState(false);
   const [dark, setDark] = useState(() => document.documentElement.classList.contains("theme-dark"));
   return (
-    <div className="relative">
-      <Button aria-haspopup="menu" aria-expanded={open} aria-label={`Tài khoản ${user.name}`} onClick={() => setOpen(!open)}>
-        <Icon name="user" />
-        <span className="user-name max-w-40 truncate">{user.name}</span>
-        <Icon name="down" />
-      </Button>
-      <Popover label="Tài khoản" open={open} onClose={() => setOpen(false)} className="top-[38px] right-0 w-[210px]">
-        <p className="px-2.5 py-1.5 text-muted">{ROLES[user.role][0]}</p>
-        <Link className="list-item" to="/profile" onClick={() => setOpen(false)}>
-          Hồ sơ cá nhân
+    <div className="relative w-full">
+      <button
+        type="button"
+        className="sidebar-user"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={t(`Tài khoản ${user.name}`, `Account ${user.name}`)}
+        onClick={() => setOpen(!open)}
+      >
+        <span className="sidebar-avatar" aria-hidden="true">
+          {user.avatar_version > 0 ? (
+            <img src={`/api/users/${user.id}/avatar?v=${user.avatar_version}`} alt="" className="h-full w-full rounded-full object-cover" />
+          ) : (
+            initials(user.name)
+          )}
+        </span>
+        <span className="user-name min-w-0 flex-1 truncate text-left">{user.name}</span>
+      </button>
+      <Popover label={t("Tài khoản", "Account")} open={open} onClose={() => setOpen(false)} className="user-popover bottom-[46px] left-0 w-[244px]">
+        <Link className="user-popover__head" to="/profile" onClick={() => setOpen(false)} title={t("Mở hồ sơ cá nhân", "Open profile")}>
+          <span className="user-popover__avatar" aria-hidden="true">
+            {user.avatar_version > 0 ? (
+              <img src={`/api/users/${user.id}/avatar?v=${user.avatar_version}`} alt="" className="h-full w-full rounded-full object-cover" />
+            ) : (
+              initials(user.name)
+            )}
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="truncate font-semibold">{user.name}</div>
+            <div className="truncate text-[12px] text-muted">{user.email}</div>
+          </div>
+          <Icon name="right" size={14} className="text-muted" />
         </Link>
-        <button
-          type="button"
-          className="list-item"
-          onClick={(event) => {
-            switchTheme(dark ? "light" : "dark", { x: event.clientX, y: event.clientY });
-            setDark(!dark);
-          }}
-        >
-          {dark ? "Chế độ sáng" : "Chế độ tối"}
-        </button>
-        <button type="button" className="list-item" onClick={signOut}>
-          Đăng xuất
-        </button>
+        <div className="user-popover__items">
+          <button
+            type="button"
+            className="user-popover__item"
+            onClick={(event) => {
+              switchTheme(dark ? "light" : "dark", { x: event.clientX, y: event.clientY });
+              setDark(!dark);
+            }}
+          >
+            <Icon name={dark ? "sun" : "moon"} size={16} />
+            <span>{dark ? t("Chế độ sáng", "Light mode") : t("Chế độ tối", "Dark mode")}</span>
+          </button>
+          <div className="user-popover__item !cursor-default hover:!bg-transparent">
+            <Icon name="globe" size={16} />
+            <span className="flex-1 text-left">{t("Ngôn ngữ", "Language")}</span>
+            <div className="lang-pill" role="group" aria-label={t("Ngôn ngữ", "Language")}>
+              <button type="button" className={lang === "vi" ? "is-active" : ""} onClick={() => setLang("vi")}>
+                VI
+              </button>
+              <button type="button" className={lang === "en" ? "is-active" : ""} onClick={() => setLang("en")}>
+                EN
+              </button>
+            </div>
+          </div>
+          <button type="button" className="user-popover__item" onClick={signOut}>
+            <Icon name="logout" size={16} />
+            <span>{t("Đăng xuất", "Sign out")}</span>
+          </button>
+        </div>
       </Popover>
     </div>
   );
 }
 
-function ProjectDialog({ onClose }: { onClose: () => void }) {
-  const { can } = useMe();
-  const projects = useProjects();
-  const [scope, setScope] = useProjectScope();
-  const [saved, setRecent] = usePreference("recent");
-  const [tab, setTab] = useState<"all" | "recent">("all");
-  const [query, setQuery] = useState("");
-  const recent = saved.split(" ").filter(Boolean);
-  const pick = (id: string) => {
-    setScope(id);
-    if (id) setRecent([id, ...recent.filter((item) => item !== id)].slice(0, 5).join(" "));
-    onClose();
+function getPlaces(t: <T>(vi: T, en: T) => T): Record<string, [string, string, IconName]> {
+  return {
+    server: ["Server", "/servers/", "server"],
+    project: [t("Dự án", "Project"), "/projects/", "folder"],
+    asset: [t("Thiết bị", "Device"), "/assets/", "screen"],
   };
-  return (
-    <Dialog title="Chọn dự án" wide onClose={onClose}>
-      <input
-        className="input"
-        type="search"
-        autoFocus
-        aria-label="Tìm dự án"
-        placeholder="Tên, mã dự án hoặc owner"
-        value={query}
-        onChange={(event) => setQuery(event.target.value)}
-      />
-      <Tabs label="Nhóm dự án" value={tab} onChange={setTab} items={[["all", "Tất cả"], ["recent", "Gần đây"]]} />
-      <Loaded query={projects}>
-        {(data) => {
-          const found = data.filter(
-            (project) =>
-              !project.archived &&
-              (tab === "all" || recent.includes(project.id)) &&
-              matches(query, project.name, project.code, project.owner),
-          );
-          return (
-            <>
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th className="w-[44%]">Tên</th>
-                    <th>Mã</th>
-                    <th className="hide-mobile">Owner</th>
-                    <th className="w-[13%]">Server</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {tab === "all" && !query && (
-                    <tr className={scope ? "" : "is-selected"} onClick={() => pick("")}>
-                      <th>
-                        <button type="button">Tất cả dự án</button>
-                      </th>
-                      <td />
-                      <td className="hide-mobile" />
-                      <td />
-                    </tr>
-                  )}
-                  {found.map((project) => (
-                    <tr key={project.id} className={scope === project.id ? "is-selected" : ""} onClick={() => pick(project.id)}>
-                      <th title={project.name}>
-                        <button type="button">{project.name}</button>
-                      </th>
-                      <td className="mono">{project.code}</td>
-                      <td className="hide-mobile">{project.owner ?? "Chưa có"}</td>
-                      <td>{project.servers}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              <div className="cluster">
-                <span className="flex-1 text-muted">{found.length} dự án</span>
-                {can("projects.edit") && (
-                  <Link className="btn" to="/projects?new" onClick={onClose}>
-                    Tạo dự án
-                  </Link>
-                )}
-              </div>
-            </>
-          );
-        }}
-      </Loaded>
-    </Dialog>
-  );
 }
-
-const PLACES: Record<string, [string, string, IconName]> = {
-  server: ["Server", "/servers/", "server"],
-  project: ["Dự án", "/projects/", "folder"],
-  asset: ["Thiết bị", "/assets/", "screen"],
-};
 
 function useLater(value: string, delay: number) {
   const [later, setLater] = useState(value);
@@ -288,10 +441,14 @@ function Highlight({ text, part }: { text: string; part: string }): ReactNode {
 }
 
 function SearchDialog({ onClose }: { onClose: () => void }) {
+  const t = useT();
+  const places = getPlaces(t);
   const navigate = useNavigate();
   const client = useQueryClient();
   const [text, setText] = useState("");
   const [at, setAt] = useState(0);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const query = useLater(text.trim(), 150);
   const hits = useQuery({
@@ -301,69 +458,135 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
     placeholderData: (previous) => (query ? previous : undefined),
   });
   const found = query ? (hits.data ?? []) : [];
+
+  useEffect(() => {
+    dialog.current?.showModal();
+    input.current?.focus();
+  }, []);
+
   const go = (hit: SearchHit | undefined) => {
     if (!hit) return;
     client.removeQueries({ queryKey: ["search"] });
     onClose();
-    void navigate(`${PLACES[hit.entity]?.[1] ?? "/"}${hit.id}`);
+    void navigate(`${places[hit.entity]?.[1] ?? "/"}${hit.id}`);
   };
+
   return (
-    <Dialog title="Tìm kiếm" wide onClose={onClose}>
-      <input
-        className="input !h-10 !text-sm"
-        type="search"
-        autoFocus
-        role="combobox"
-        aria-expanded={found.length > 0}
-        aria-controls="search-results"
-        aria-activedescendant={found[at] ? `hit-${at}` : undefined}
-        aria-label="Tìm tên, IP, VMID, dự án, owner"
-        placeholder="Tên server, 10.20.20, VMID, mã dự án, tên owner"
-        value={text}
-        onChange={(event) => {
-          setText(event.target.value);
-          setAt(0);
-        }}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") go(found[at]);
-          const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
-          if (!step || !found.length) return;
-          event.preventDefault();
-          const next = (at + step + found.length) % found.length;
-          setAt(next);
-          list.current?.querySelector(`#hit-${next}`)?.scrollIntoView({ block: "nearest" });
-        }}
-      />
-      <div id="search-results" ref={list} role="listbox" aria-label="Kết quả" className="min-h-40">
-        {found.map((hit, index) => (
-          <div key={hit.id}>
-            {found[index - 1]?.entity !== hit.entity && <h3 className="px-2.5 pt-2 pb-1">{PLACES[hit.entity]?.[0]}</h3>}
-            <div
-              id={`hit-${index}`}
-              role="option"
-              aria-selected={index === at}
-              className={`list-item ${index === at ? "is-active" : ""}`}
-              onMouseEnter={() => setAt(index)}
-              onClick={() => go(hit)}
+    <dialog
+      ref={dialog}
+      aria-label={t("Tìm kiếm", "Search")}
+      onClose={onClose}
+      onMouseDown={(event) => event.target === event.currentTarget && dialog.current?.close()}
+      className="sheet sheet--cmd"
+    >
+      <div className="cmd-shell" onMouseDown={(event) => event.stopPropagation()}>
+        <div className="cmd-head">
+          <Icon name="search" size={17} className="cmd-head__icon" />
+          <input
+            ref={input}
+            className="cmd-input"
+            type="text"
+            role="combobox"
+            aria-expanded={found.length > 0}
+            aria-controls="search-results"
+            aria-activedescendant={found[at] ? `hit-${at}` : undefined}
+            aria-label={t("Tìm tên, IP, VMID, dự án, owner", "Search name, IP, VMID, project, owner")}
+            placeholder={t("Tìm server, IP, VMID, dự án, owner…", "Search servers, IP, VMID, project, owner…")}
+            value={text}
+            onChange={(event) => {
+              setText(event.target.value);
+              setAt(0);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                go(found[at]);
+                return;
+              }
+              const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+              if (!step || !found.length) return;
+              event.preventDefault();
+              const next = (at + step + found.length) % found.length;
+              setAt(next);
+              list.current?.querySelector(`#hit-${next}`)?.scrollIntoView({ block: "nearest" });
+            }}
+          />
+          {text && (
+            <button
+              type="button"
+              className="cmd-clear"
+              aria-label={t("Xóa từ khóa", "Clear query")}
+              onClick={() => {
+                setText("");
+                setAt(0);
+                input.current?.focus();
+              }}
             >
-              <Icon name={PLACES[hit.entity]?.[2] ?? "search"} />
-              <b className="truncate">
-                <Highlight text={hit.name} part={query} />
-              </b>
-              <span className="min-w-0 flex-1 truncate text-right text-muted">
-                <Highlight text={hit.detail} part={query} />
-              </span>
+              <Icon name="close" size={14} />
+            </button>
+          )}
+          <button type="button" className="cmd-esc" onClick={() => dialog.current?.close()}>
+            ESC
+          </button>
+        </div>
+
+        <div id="search-results" ref={list} role="listbox" aria-label={t("Kết quả", "Results")} className="cmd-body scroll-hover">
+          {found.map((hit, index) => (
+            <div key={hit.id}>
+              {found[index - 1]?.entity !== hit.entity && (
+                <div className="cmd-group">{places[hit.entity]?.[0]}</div>
+              )}
+              <div
+                id={`hit-${index}`}
+                role="option"
+                aria-selected={index === at}
+                className={`cmd-item ${index === at ? "is-active" : ""}`}
+                onMouseEnter={() => setAt(index)}
+                onClick={() => go(hit)}
+              >
+                <span className="cmd-item__icon">
+                  <Icon name={places[hit.entity]?.[2] ?? "search"} size={15} />
+                </span>
+                <span className="cmd-item__name">
+                  <Highlight text={hit.name} part={query} />
+                </span>
+                <span className="cmd-item__detail">
+                  <Highlight text={hit.detail} part={query} />
+                </span>
+              </div>
             </div>
-          </div>
-        ))}
-        {!query && <p className="px-2.5 py-2 text-muted">Gõ một phần tên, IP hoặc VMID. Dùng ↑ ↓ để chọn, Enter để mở.</p>}
-        {query && hits.isSuccess && !found.length && (
-          <p className="px-2.5 py-2">
-            Không tìm thấy "{query}". <span className="text-muted">Thử gõ ít ký tự hơn.</span>
-          </p>
-        )}
+          ))}
+          {!query && (
+            <div className="cmd-empty">
+              <p>{t("Gõ tên server, địa chỉ IP, VMID, mã dự án hoặc người phụ trách.", "Type a server name, IP address, VMID, project code, or owner.")}</p>
+            </div>
+          )}
+          {query && hits.isFetching && !found.length && (
+            <div className="cmd-empty">
+              <p>{t("Đang tìm kiếm…", "Searching…")}</p>
+            </div>
+          )}
+          {query && hits.isSuccess && !found.length && (
+            <div className="cmd-empty">
+              <p className="text-text font-medium">{t(`Không tìm thấy "${query}"`, `No results for "${query}"`)}</p>
+              <p>{t("Thử từ khóa ngắn hơn hoặc kiểm tra lại IP / VMID.", "Try fewer characters or check the IP / VMID.")}</p>
+            </div>
+          )}
+        </div>
+
+        <div className="cmd-foot">
+          <span>
+            <kbd className="cmd-kbd">↑</kbd> <kbd className="cmd-kbd">↓</kbd> {t("Chọn", "Navigate")}
+          </span>
+          <span>
+            <kbd className="cmd-kbd">↵</kbd> {t("Mở", "Open")}
+          </span>
+          <span className="ml-auto">
+            <kbd className="cmd-kbd">ESC</kbd> {t("Đóng", "Close")}
+          </span>
+        </div>
       </div>
-    </Dialog>
+    </dialog>
   );
 }
 

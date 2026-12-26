@@ -1,0 +1,136 @@
+//! Upgrade and rotate in one transaction. No key or plaintext is sent back to PostgreSQL.
+use serde_json::Value;
+use sqlx::{AssertSqlSafe,Connection,PgConnection,PgPool};
+use uuid::Uuid;
+
+use crate::{audit,crypto::{Cipher,FORMAT,is_encrypted_text},crypto_rows::{TABLES,Layout},error::{ApiError,ApiResult}};
+
+const SENTINEL:&str="crypto_meta.sentinel:1";
+const CHECK:&str="infraplot-key-ok";
+
+pub async fn encrypt_existing_rows(db:&PgPool,cipher:&Cipher)->ApiResult<()> {
+    migrate(db,cipher,None).await.map(|_|())
+}
+
+pub(crate) async fn migrate(db:&PgPool,old:&Cipher,rotate:Option<&Cipher>)->ApiResult<usize>{
+    let mut conn=db.acquire().await?;
+    // A cancelled future or failed transaction must never return a locked session to the pool.
+    conn.close_on_drop();
+    sqlx::query("SELECT pg_advisory_lock(hashtext('infraplot.encryption'))").execute(&mut *conn).await?;
+    let mut tx=conn.begin().await?;
+    let meta:Option<(String,i32)>=sqlx::query_as("SELECT sentinel,version FROM crypto_meta WHERE id=1 FOR UPDATE").fetch_optional(&mut *tx).await?;
+    if let Some((value,version))=&meta {
+        if *version!=1 || old.decrypt_text(SENTINEL,value)?!=CHECK {return Err(ApiError::internal("invalid encryption sentinel or version"));}
+    }
+    let new=rotate.unwrap_or(old);
+    let mut count=0;
+    // DDL locks exclude other writers until commit. Rollback restores both triggers too.
+    for spec in TABLES {
+        let log=matches!(spec.table,"audit_log"|"secret_access_log");
+        if log {trigger(&mut tx,spec.table,"DISABLE").await?;}
+        count+=records(&mut tx,spec,old,rotate).await?;
+        if log {trigger(&mut tx,spec.table,"ENABLE").await?;}
+    }
+    for (table,column) in [("secrets","value"),("domain_files","data"),("users","totp_secret"),("users","totp_pending"),("attachments","data"),("users","avatar_original"),("users","avatar_cropped")] {
+        count+=binary(&mut tx,table,column,old,rotate).await?;
+    }
+    if meta.is_none() || rotate.is_some() {
+        sqlx::query("INSERT INTO crypto_meta(id,sentinel) VALUES(1,$1)
+            ON CONFLICT(id) DO UPDATE SET sentinel=excluded.sentinel,updated_at=now()")
+            .bind(new.encrypt_text(SENTINEL,CHECK)?).execute(&mut *tx).await?;
+    }
+    if rotate.is_some() {
+        audit::record(new,&mut tx,None,"rotate_key","system","",serde_json::json!({"values":count})).await?;
+    }
+    tx.commit().await?;
+    conn.close().await?;
+    Ok(count)
+}
+
+async fn trigger(db:&mut PgConnection,table:&str,action:&str)->ApiResult<()> {
+    sqlx::query(AssertSqlSafe(format!("ALTER TABLE {table} {action} TRIGGER {table}_append_only"))).execute(db).await?;
+    Ok(())
+}
+
+// All identifiers are constants from TABLES. A cursor bounds memory and avoids
+// reprocessing our own writes. Select only protected columns and primary keys.
+async fn records(db:&mut PgConnection,spec:&Layout,old:&Cipher,rotate:Option<&Cipher>)->ApiResult<usize>{
+    let table=spec.table;
+    let new=rotate.unwrap_or(old);
+    let mut fields=spec.text.iter().chain(spec.json).map(|s|s.to_string()).collect::<Vec<_>>();
+    fields.extend(spec.indexes.iter().map(|s|format!("{s}_bidx")));
+    let columns=fields.join(", ");
+    let keys=spec.keys.join(", ");
+    let predicate=spec.keys.iter().map(|k|format!("t.{k}=src.{k}")).collect::<Vec<_>>().join(" AND ");
+    let sets=fields.iter().map(|k|format!("{k}=src.{k}")).collect::<Vec<_>>().join(", ");
+    let update=format!("UPDATE {table} t SET {sets} FROM jsonb_populate_record(NULL::{table},$1) src WHERE {predicate}");
+    sqlx::query(AssertSqlSafe(format!("DECLARE protected_rows NO SCROLL CURSOR FOR SELECT to_jsonb(r) FROM (SELECT {keys}, {columns} FROM {table} FOR UPDATE) r"))).execute(&mut *db).await?;
+    let mut count=0;
+    loop {
+        let batch:Vec<Value>=sqlx::query_scalar("FETCH 128 FROM protected_rows").fetch_all(&mut *db).await?;
+        if batch.is_empty(){break;}
+        for mut row in batch {
+            let key=spec.key(&row)?;
+            let mut changed=false;
+            let mut indexed=serde_json::json!({});
+            for &field in spec.text {
+                if row[field].is_null(){continue;}
+                let ctx=format!("{table}.{field}:{key}");
+                let stored=row[field].as_str().ok_or_else(||ApiError::internal("invalid text column"))?;
+                let plain=old.decrypt_text_compat(&ctx,stored)?;
+                if rotate.is_some() || !is_encrypted_text(stored){
+                    row[field]=Value::String(new.encrypt_text(&ctx,&plain)?);
+                    count+=1;
+                    changed=true;
+                }
+                if !spec.indexes.is_empty(){indexed[field]=Value::String(plain);}
+            }
+            for &field in spec.json {
+                let stored=&row[field];
+                if stored.is_null() && table=="users"{continue;}
+                let ctx=format!("{table}.{field}:{key}");
+                if stored.get("_enc").is_some(){
+                    let plain=old.decrypt_json(&ctx,stored)?;
+                    if rotate.is_none(){continue;}
+                    row[field]=new.encrypt_json(&ctx,&plain)?;
+                }else{
+                    row[field]=new.encrypt_json(&ctx,stored)?;
+                }
+                count+=1;
+                changed=true;
+            }
+            for (name,index) in spec.index_values(new,&indexed)?.as_object().unwrap() {
+                if row[name]!=*index { row[name]=index.clone();changed=true; }
+            }
+            if changed {sqlx::query(AssertSqlSafe(update.clone())).bind(row).execute(&mut *db).await?;}
+        }
+    }
+    sqlx::query("CLOSE protected_rows").execute(db).await?;
+    Ok(count)
+}
+
+async fn binary(db:&mut PgConnection,table:&str,column:&str,old:&Cipher,rotate:Option<&Cipher>)->ApiResult<usize>{
+    let size=if table=="attachments"{"size"}else{"NULL::int"};
+    sqlx::query(AssertSqlSafe(format!("DECLARE binaries NO SCROLL CURSOR FOR SELECT id,{column},{size} FROM {table} WHERE {column} IS NOT NULL FOR UPDATE"))).execute(&mut *db).await?;
+    let mut count=0;
+    while let Some((id,data,size))=sqlx::query_as::<_,(Uuid,Vec<u8>,Option<i32>)>("FETCH 1 FROM binaries").fetch_optional(&mut *db).await? {
+        let (ctx,legacy)=match (table,column) {
+            ("secrets",_)=>(format!("secret:{id}"),true),
+            ("domain_files",_)=>(crate::domains::cert_context(id),true),
+            ("users","totp_secret"|"totp_pending")=>(crate::two_factor::context(id),true),
+            _=>(format!("{table}.{column}:{id}"),false),
+        };
+        let encrypted=legacy || data.first()==Some(&FORMAT);
+        let plain=if encrypted {old.decrypt(&ctx,&data)?}else{data};
+        if !encrypted || rotate.is_some(){
+            let sealed=rotate.unwrap_or(old).encrypt(&ctx,&plain)?;
+            sqlx::query(AssertSqlSafe(format!("UPDATE {table} SET {column}=$2 WHERE id=$1"))).bind(id).bind(sealed).execute(&mut *db).await?;
+            count+=1;
+        }
+        if table=="attachments" && size!=Some(plain.len() as i32){
+            sqlx::query("UPDATE attachments SET size=$2 WHERE id=$1").bind(id).bind(plain.len() as i32).execute(&mut *db).await?;
+        }
+    }
+    sqlx::query("CLOSE binaries").execute(db).await?;
+    Ok(count)
+}

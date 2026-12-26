@@ -3,46 +3,51 @@ import { api } from "../api/client";
 import { useRefresh } from "../api/queries";
 import type { MyAsset } from "../api/types";
 import { toast } from "../components/toast";
-import { ActionButton, Empty, Loaded, Panel, Status, order } from "../components/ui";
+import { ActionButton, Empty, Loaded, Panel, Status } from "../components/ui";
 import { date, deviceName } from "../lib/format";
+import { useT } from "../lib/i18n";
 
 export function MyAssets() {
+  const t = useT();
   const refresh = useRefresh();
   const assets = useQuery({ queryKey: ["my-assets"], queryFn: () => api<MyAsset[]>("GET", "/my/assets") });
   return (
     <Panel>
-      <h1>Thiết bị của tôi</h1>
+      <h1>{t("Thiết bị của tôi", "My devices")}</h1>
       <Loaded query={assets}>
         {(data) =>
           data.length ? (
             <ul className="flex max-w-[720px] flex-col">
-              {data.map((asset, index) => (
-                <li key={asset.assignment_id} style={order(index)} className="cluster list-none border-b border-border py-3">
+              {data.map((asset) => (
+                <li key={asset.assignment_id} className="cluster list-none border-b border-border py-3">
                   <span className="min-w-0 flex-1">
                     <b className="mono">{asset.tag}</b> <span>{deviceName(asset.type, asset.model)}</span>
                     <span className="block text-muted">
-                      {asset.serial && `Serial ${asset.serial}, `}nhận ngày {date(asset.assigned_at)}
+                      {asset.serial && `Serial ${asset.serial}, `}
+                      {t(`nhận ngày ${date(asset.assigned_at)}`, `assigned ${date(asset.assigned_at)}`)}
                     </span>
                   </span>
                   {asset.confirmed_at ? (
-                    <Status tone="ok">Đã xác nhận {date(asset.confirmed_at)}</Status>
+                    <Status tone="ok">{t(`Đã xác nhận ${date(asset.confirmed_at)}`, `Confirmed ${date(asset.confirmed_at)}`)}</Status>
                   ) : (
                     <ActionButton
                       variant="primary"
                       action={async () => {
                         await api("POST", `/my/assets/${asset.assignment_id}/confirm`);
                         await refresh();
-                        toast(`Đã xác nhận ${asset.tag}`);
+                        toast(t(`Đã xác nhận ${asset.tag}`, `Confirmed ${asset.tag}`));
                       }}
                     >
-                      Tôi đã nhận máy này
+                      {t("Tôi đã nhận máy này", "I received this device")}
                     </ActionButton>
                   )}
                 </li>
               ))}
             </ul>
           ) : (
-            <Empty title="Bạn chưa giữ thiết bị nào">Nếu bạn đang dùng máy của công ty mà không thấy ở đây, hãy báo cho nhóm IT.</Empty>
+            <Empty title={t("Bạn chưa giữ thiết bị nào", "No devices assigned to you")}>
+              {t("Nếu bạn đang dùng máy của công ty mà không thấy ở đây, hãy báo cho nhóm IT.", "If you're using a company device that isn't listed here, please contact IT.")}
+            </Empty>
           )
         }
       </Loaded>

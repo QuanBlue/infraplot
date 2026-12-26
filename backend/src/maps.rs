@@ -16,7 +16,8 @@ use uuid::Uuid;
 
 use crate::{
     AppState, audit,
-    auth::{Permission, User},
+    auth::User,
+    crypto::Cipher,
     error::{ApiError, ApiResult, Body, on_duplicate, text},
     projects,
     servers::ServerStatus,
@@ -27,6 +28,7 @@ const MAX_NODES: usize = 1000;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/projects/{id}/maps", get(list).post(create))
+        .route("/projects/{id}/dependencies", get(project_dependencies))
         .route("/maps/{id}", get(read).put(save))
         .route("/maps/{id}/versions", get(versions))
         .route("/maps/{id}/archive", post(archive))
@@ -41,6 +43,16 @@ pub enum NodeKind {
     Firewall,
     LoadBalancer,
     Vpn,
+    Database,
+    Cache,
+    Queue,
+    ObjectStorage,
+    Cluster,
+    Switch,
+    Cdn,
+    Cloudflare,
+    Domain,
+    Monitoring,
     /// A frame around other blocks.
     Zone,
     Note,
@@ -67,7 +79,17 @@ pub struct MapEdge {
     id: String,
     source: String,
     target: String,
+    #[serde(default)]
     label: String,
+    #[serde(default)]
+    source_port: String,
+    #[serde(default)]
+    target_port: String,
+    #[serde(default)]
+    protocol: String,
+    #[serde(default)]
+    #[ts(optional)]
+    style: Option<String>,
     both_ways: bool,
 }
 
@@ -107,6 +129,9 @@ impl MapData {
         for edge in &mut self.edges {
             edge.id = text("data", &edge.id, 1, 300)?;
             edge.label = text("data", &edge.label, 0, 200)?;
+            edge.source_port = text("data", &edge.source_port, 0, 40)?;
+            edge.target_port = text("data", &edge.target_port, 0, 40)?;
+            edge.protocol = text("data", &edge.protocol, 0, 40)?;
             let connected = ids.contains(&edge.source) && ids.contains(&edge.target);
             if !connected || !edge_ids.insert(edge.id.clone()) {
                 return bad("Sơ đồ có đường nối không hợp lệ.");
@@ -150,40 +175,62 @@ pub struct MapView {
     servers: Vec<MapServer>,
 }
 
+#[derive(sqlx::FromRow)]
+struct RawMapServer {
+    id: Uuid,
+    name: Option<String>,
+    primary_ip: Option<String>,
+    role: Option<String>,
+    role_id: Option<Uuid>,
+    status: Option<ServerStatus>,
+    project: Option<String>,
+    project_id: Option<Uuid>,
+}
+
 async fn list(
     user: User,
     State(state): State<AppState>,
     Path(project): Path<Uuid>,
 ) -> ApiResult<Json<Vec<MapSummary>>> {
     projects::visible(&state, &user, project).await?;
-    let maps = sqlx::query_as(
-        "SELECT * FROM maps WHERE project_id = $1 AND NOT archived ORDER BY lower(name)",
+    let mut maps: Vec<MapSummary> = sqlx::query_as(
+        "SELECT id, project_id, name, version, updated_at FROM maps WHERE project_id = $1 AND NOT archived",
     )
     .bind(project)
     .fetch_all(&state.db)
     .await?;
+    for map in &mut maps {
+        map.name = state.cipher.decrypt_text(&format!("maps.name:{}", map.id), &map.name)?;
+    }
+    maps.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     Ok(Json(maps))
 }
 
 /// Loads a map of a project the user may see.
 async fn load(state: &AppState, user: &User, id: Uuid) -> ApiResult<MapSummary> {
-    let map: MapSummary = sqlx::query_as("SELECT * FROM maps WHERE id = $1 AND NOT archived")
-        .bind(id)
-        .fetch_one(&state.db)
-        .await?;
+    let mut map: MapSummary = sqlx::query_as(
+        "SELECT id, project_id, name, version, updated_at FROM maps WHERE id = $1 AND NOT archived",
+    )
+    .bind(id)
+    .fetch_one(&state.db)
+    .await?;
+    map.name = state.cipher.decrypt_text(&format!("maps.name:{}", map.id), &map.name)?;
     projects::visible(state, user, map.project_id).await?;
     Ok(map)
 }
 
 async fn view(state: &AppState, user: &User, map: MapSummary, version: i32) -> ApiResult<MapView> {
-    let Jsonb(data): Jsonb<MapData> =
+    let Jsonb(raw_data): Jsonb<serde_json::Value> =
         sqlx::query_scalar("SELECT data FROM map_versions WHERE map_id = $1 AND version = $2")
             .bind(map.id)
             .bind(version)
             .fetch_one(&state.db)
             .await?;
-    let servers = sqlx::query_as(
-        "SELECT wanted.id, s.name, s.primary_ip, s.role, s.status, s.project
+    let decrypted =
+        state.cipher.decrypt_json(&format!("map_versions.data:{}:{version}", map.id), &raw_data)?;
+    let data: MapData = serde_json::from_value(decrypted).map_err(ApiError::internal)?;
+    let raw_servers: Vec<RawMapServer> = sqlx::query_as(
+        "SELECT wanted.id, s.name, s.primary_ip, s.role, s.role_id, s.status, s.project, s.project_id
          FROM (SELECT DISTINCT unnest($3::uuid[]) AS id) wanted
          LEFT JOIN server_rows s ON s.id = wanted.id
             AND ($1 OR s.project_id IN (SELECT project_id FROM project_members WHERE user_id = $2))",
@@ -193,6 +240,29 @@ async fn view(state: &AppState, user: &User, map: MapSummary, version: i32) -> A
     .bind(data.server_ids())
     .fetch_all(&state.db)
     .await?;
+    let mut servers = Vec::with_capacity(raw_servers.len());
+    for row in raw_servers {
+        let name = match row.name {
+            Some(v) => Some(state.cipher.decrypt_text(&format!("servers.name:{}", row.id), &v)?),
+            None => None,
+        };
+        let role = match (row.role, row.role_id) {
+            (Some(v), Some(rid)) => Some(state.cipher.decrypt_text(&format!("catalog.name:{rid}"), &v)?),
+            _ => None,
+        };
+        let project = match (row.project, row.project_id) {
+            (Some(v), Some(pid)) => Some(state.cipher.decrypt_text(&format!("projects.code:{pid}"), &v)?),
+            _ => None,
+        };
+        servers.push(MapServer {
+            id: row.id,
+            name,
+            primary_ip: row.primary_ip,
+            role,
+            status: row.status,
+            project,
+        });
+    }
     Ok(MapView { map, data, servers })
 }
 
@@ -214,6 +284,7 @@ async fn read(
 }
 
 async fn store(
+    cipher: &Cipher,
     db: &mut PgConnection,
     user: &User,
     map: Uuid,
@@ -227,26 +298,66 @@ async fn store(
     if known as usize != data.server_ids().iter().collect::<HashSet<_>>().len() {
         return Err(ApiError::invalid("data", "Sơ đồ có server không tồn tại."));
     }
+    let data_val = serde_json::to_value(data).map_err(ApiError::internal)?;
+    let enc_data = cipher.encrypt_json(&format!("map_versions.data:{map}:{version}"), &data_val)?;
+    let enc_saved_by =
+        cipher.encrypt_text(&format!("map_versions.saved_by:{map}:{version}"), &user.email)?;
     sqlx::query(
         "INSERT INTO map_versions (map_id, version, data, saved_by) VALUES ($1, $2, $3, $4)",
     )
     .bind(map)
     .bind(version)
-    .bind(Jsonb(data))
-    .bind(&user.email)
+    .bind(Jsonb(enc_data))
+    .bind(enc_saved_by)
     .execute(db)
     .await?;
     Ok(())
+}
+
+#[derive(Serialize, sqlx::FromRow, TS)]
+#[ts(export, export_to = "types.ts")]
+pub struct ProjectDependency {
+    pub server_id: Uuid,
+    pub depends_on_id: Uuid,
+    pub note: String,
+}
+
+async fn project_dependencies(
+    user: User,
+    State(state): State<AppState>,
+    Path(project): Path<Uuid>,
+) -> ApiResult<Json<Vec<ProjectDependency>>> {
+    projects::visible(&state, &user, project).await?;
+    let mut rows: Vec<ProjectDependency> = sqlx::query_as(
+        "SELECT d.server_id, d.depends_on_id, d.note
+         FROM server_dependencies d
+         JOIN servers s1 ON s1.id = d.server_id
+         JOIN servers s2 ON s2.id = d.depends_on_id
+         WHERE s1.project_id = $1 AND s2.project_id = $1",
+    )
+    .bind(project)
+    .fetch_all(&state.db)
+    .await?;
+    for r in &mut rows {
+        r.note = state.cipher.decrypt_text(
+            &format!("server_dependencies.note:{}:{}", r.server_id, r.depends_on_id),
+            &r.note,
+        )?;
+    }
+    Ok(Json(rows))
 }
 
 #[derive(Deserialize, TS)]
 #[ts(export, export_to = "types.ts")]
 pub struct NewMap {
     name: String,
+    #[serde(default)]
+    data: Option<MapData>,
 }
 
 /// Adds a finished map in one step.
 pub async fn add(
+    cipher: &Cipher,
     db: &mut PgConnection,
     user: &User,
     project: Uuid,
@@ -255,13 +366,16 @@ pub async fn add(
 ) -> ApiResult<()> {
     data.clean()?;
     let id = Uuid::now_v7();
-    sqlx::query("INSERT INTO maps (id, project_id, name) VALUES ($1, $2, $3)")
+    let enc_name = cipher.encrypt_text(&format!("maps.name:{id}"), name)?;
+    let name_bidx = cipher.index("maps", "name", name);
+    sqlx::query("INSERT INTO maps (id, project_id, name, name_bidx) VALUES ($1, $2, $3, $4)")
         .bind(id)
         .bind(project)
-        .bind(name)
+        .bind(enc_name)
+        .bind(name_bidx)
         .execute(&mut *db)
         .await?;
-    store(db, user, id, 1, &data).await
+    store(cipher, db, user, id, 1, &data).await
 }
 
 const DUPLICATE: (&str, &str) = ("name", "Dự án đã có sơ đồ cùng tên.");
@@ -273,19 +387,30 @@ async fn create(
     Body(input): Body<NewMap>,
 ) -> ApiResult<(StatusCode, Json<MapSummary>)> {
     projects::visible(&state, &user, project).await?;
-    user.require(Permission::MapsEdit)?;
+    if !user.can_edit_project_maps(project) {
+        return Err(ApiError::Forbidden);
+    }
     let name = text("name", &input.name, 1, 200)?;
+    let mut initial = input.data.unwrap_or_default();
+    initial.clean()?;
     let mut tx = state.db.begin().await?;
-    let map: MapSummary =
-        sqlx::query_as("INSERT INTO maps (id, project_id, name) VALUES ($1, $2, $3) RETURNING *")
-            .bind(Uuid::now_v7())
-            .bind(project)
-            .bind(name)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(on_duplicate(DUPLICATE.0, DUPLICATE.1))?;
-    store(&mut tx, &user, map.id, 1, &MapData::default()).await?;
-    audit::record(&mut tx, Some(&user), "create", "map", map.id, json!(map)).await?;
+    let id = Uuid::now_v7();
+    let enc_name = state.cipher.encrypt_text(&format!("maps.name:{id}"), &name)?;
+    let name_bidx = state.cipher.index("maps", "name", &name);
+    let mut map: MapSummary = sqlx::query_as(
+        "INSERT INTO maps (id, project_id, name, name_bidx) VALUES ($1, $2, $3, $4)
+         RETURNING id, project_id, name, version, updated_at",
+    )
+    .bind(id)
+    .bind(project)
+    .bind(enc_name)
+    .bind(name_bidx)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(on_duplicate(DUPLICATE.0, DUPLICATE.1))?;
+    map.name = name;
+    store(&state.cipher, &mut tx, &user, map.id, 1, &initial).await?;
+    audit::record(&state.cipher, &mut tx, Some(&user), "create", "map", map.id, json!(map)).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(map)))
 }
@@ -306,26 +431,33 @@ async fn save(
     Path(id): Path<Uuid>,
     Body(mut input): Body<MapUpdate>,
 ) -> ApiResult<Json<MapView>> {
-    load(&state, &user, id).await?;
-    user.require(Permission::MapsEdit)?;
+    let loaded = load(&state, &user, id).await?;
+    if !user.can_edit_project_maps(loaded.project_id) {
+        return Err(ApiError::Forbidden);
+    }
     let name = text("name", &input.name, 1, 200)?;
     input.data.clean()?;
     let mut tx = state.db.begin().await?;
+    let enc_name = state.cipher.encrypt_text(&format!("maps.name:{id}"), &name)?;
+    let name_bidx = state.cipher.index("maps", "name", &name);
     let map: Option<MapSummary> = sqlx::query_as(
-        "UPDATE maps SET name = $3, version = version + 1, updated_at = now()
-         WHERE id = $1 AND version = $2 AND NOT archived RETURNING *",
+        "UPDATE maps SET name = $3, name_bidx = $4, version = version + 1, updated_at = now()
+         WHERE id = $1 AND version = $2 AND NOT archived
+         RETURNING id, project_id, name, version, updated_at",
     )
     .bind(id)
     .bind(input.version)
-    .bind(name)
+    .bind(enc_name)
+    .bind(name_bidx)
     .fetch_optional(&mut *tx)
     .await
     .map_err(on_duplicate(DUPLICATE.0, DUPLICATE.1))?;
-    let map = map.ok_or(ApiError::Stale)?;
-    store(&mut tx, &user, id, map.version, &input.data).await?;
+    let mut map = map.ok_or(ApiError::Stale)?;
+    map.name = name;
+    store(&state.cipher, &mut tx, &user, id, map.version, &input.data).await?;
     // The full drawing is kept in map_versions, so the log only points to it.
     let detail = json!({ "name": map.name, "version": map.version });
-    audit::record(&mut tx, Some(&user), "update", "map", id, detail).await?;
+    audit::record(&state.cipher, &mut tx, Some(&user), "update", "map", id, detail).await?;
     tx.commit().await?;
     let version = map.version;
     Ok(Json(view(&state, &user, map, version).await?))
@@ -345,13 +477,18 @@ async fn versions(
     Path(id): Path<Uuid>,
 ) -> ApiResult<Json<Vec<MapVersion>>> {
     load(&state, &user, id).await?;
-    let versions = sqlx::query_as(
+    let mut versions: Vec<MapVersion> = sqlx::query_as(
         "SELECT version, saved_by, saved_at FROM map_versions WHERE map_id = $1
          ORDER BY version DESC LIMIT 200",
     )
     .bind(id)
     .fetch_all(&state.db)
     .await?;
+    for v in &mut versions {
+        v.saved_by = state
+            .cipher
+            .decrypt_text(&format!("map_versions.saved_by:{id}:{}", v.version), &v.saved_by)?;
+    }
     Ok(Json(versions))
 }
 
@@ -361,10 +498,12 @@ async fn archive(
     Path(id): Path<Uuid>,
 ) -> ApiResult<StatusCode> {
     let map = load(&state, &user, id).await?;
-    user.require(Permission::MapsEdit)?;
+    if !user.can_edit_project_maps(map.project_id) {
+        return Err(ApiError::Forbidden);
+    }
     let mut tx = state.db.begin().await?;
     sqlx::query("UPDATE maps SET archived = true WHERE id = $1").bind(id).execute(&mut *tx).await?;
-    audit::record(&mut tx, Some(&user), "archive", "map", id, json!({ "name": map.name })).await?;
+    audit::record(&state.cipher, &mut tx, Some(&user), "archive", "map", id, json!({ "name": map.name })).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

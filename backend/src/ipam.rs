@@ -18,6 +18,7 @@ use crate::{
     AppState, audit,
     auth::{Permission, User},
     crud::{self, Resource, Table},
+    directory::check_contact,
     error::{ApiError, ApiResult, Body, on_duplicate, text},
     table,
 };
@@ -33,7 +34,7 @@ pub fn routes() -> Router<AppState> {
 
 /// People who enter servers must be able to choose a network.
 fn may_view(user: &User) -> ApiResult<()> {
-    user.require_any(&[Permission::NetworksView, Permission::ServersEdit])
+    if user.can_view_ipam() { Ok(()) } else { Err(ApiError::Forbidden) }
 }
 
 fn may_edit(user: &User) -> ApiResult<()> {
@@ -51,7 +52,7 @@ impl Resource for Network {
     const TABLE: Table = table!(
         "network",
         "networks",
-        "name, note",
+        "name, note, name_bidx",
         "SELECT to_jsonb(t) FROM networks t ORDER BY lower(name)",
         ("name", "Tên vùng mạng này đã tồn tại.")
     );
@@ -72,6 +73,8 @@ impl Resource for Network {
 #[ts(export, export_to = "types.ts")]
 pub struct Prefix {
     network_id: Uuid,
+    #[serde(default)]
+    project_id: Option<Uuid>,
     cidr: String,
     vlan: Option<i32>,
     gateway: Option<String>,
@@ -82,7 +85,7 @@ impl Resource for Prefix {
     const TABLE: Table = table!(
         "prefix",
         "prefixes",
-        "network_id, cidr, vlan, gateway, note",
+        "network_id, project_id, cidr, vlan, gateway, note", @insert_only ", name, external_id",
         "SELECT to_jsonb(p) || jsonb_build_object('used',
             (SELECT count(*) FROM ip_addresses i
              WHERE i.network_id = p.network_id AND i.address <<= p.cidr))
@@ -132,7 +135,7 @@ impl Resource for InternetLink {
     const TABLE: Table = table!(
         "internet_link",
         "internet_links",
-        "name, provider, public_ips, bandwidth, note",
+        "name, provider, public_ips, bandwidth, note, name_bidx",
         "SELECT to_jsonb(t) FROM internet_links t ORDER BY lower(name)",
         ("name", "Tên đường internet này đã tồn tại.")
     );
@@ -154,8 +157,86 @@ impl Resource for InternetLink {
 
 pub fn parse_ip(field: &'static str, value: &str) -> ApiResult<IpAddr> {
     value.trim().parse::<IpAddr>().map(|ip| ip.to_canonical()).map_err(|_| {
-        ApiError::invalid(field, format!("\"{}\" không phải địa chỉ IP.", value.trim()))
+        ApiError::invalid(field, format!("\"{}\" không phải địa chỉ IP hợp lệ.", value.trim()))
     })
+}
+
+/// Validates CIDR notation such as `10.20.0.0/16` or `10.20.10.5/32` or `0.0.0.0/0`.
+pub fn check_cidr(field: &'static str, value: &str) -> ApiResult<String> {
+    let trimmed = value.trim();
+    let (ip_str, prefix_str) = trimmed.split_once('/').ok_or_else(|| {
+        ApiError::invalid(field, format!("\"{trimmed}\" không đúng định dạng CIDR (vd: 10.20.0.0/16)."))
+    })?;
+    let ip: IpAddr = ip_str.parse().map_err(|_| {
+        ApiError::invalid(field, format!("\"{trimmed}\" không phải địa chỉ IP/CIDR hợp lệ."))
+    })?;
+    let max = if ip.is_ipv4() { 32u32 } else { 128u32 };
+    let bits: u32 = prefix_str.parse().map_err(|_| {
+        ApiError::invalid(field, format!("\"{trimmed}\" có subnet mask không hợp lệ."))
+    })?;
+    if bits > max {
+        return Err(ApiError::invalid(field, format!("\"{trimmed}\" có subnet mask vượt quá /{max}.")));
+    }
+    Ok(format!("{}/{bits}", ip.to_canonical()))
+}
+
+/// Validates MAC address (`aa:bb:cc:dd:ee:ff` or `aa-bb-cc-dd-ee-ff`) and normalizes to lowercase colon format.
+pub fn check_mac(field: &'static str, value: &str) -> ApiResult<String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    let sep = if trimmed.contains(':') { ':' } else if trimmed.contains('-') { '-' } else {
+        return Err(ApiError::invalid(field, format!("MAC \"{trimmed}\" không hợp lệ (vd: 00:50:56:aa:bb:cc).")));
+    };
+    let parts: Vec<&str> = trimmed.split(sep).collect();
+    if parts.len() != 6 || !parts.iter().all(|p| p.len() == 2 && p.chars().all(|c| c.is_ascii_hexdigit())) {
+        return Err(ApiError::invalid(field, format!("MAC \"{trimmed}\" không hợp lệ (vd: 00:50:56:aa:bb:cc).")));
+    }
+    Ok(parts.join(":").to_ascii_lowercase())
+}
+
+/// Validates port expressions: `"All"`, `"any"`, `"443"`, `"80, 443"`, `"8000-8080"`.
+pub fn check_ports(field: &'static str, value: &str) -> ApiResult<String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("all") || trimmed.eq_ignore_ascii_case("any") {
+        return Ok(trimmed.to_string());
+    }
+    for token in trimmed.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some((a, b)) = token.split_once('-') {
+            let start: u16 = a.trim().parse().map_err(|_| ApiError::invalid(field, format!("Port \"{token}\" không hợp lệ.")))?;
+            let end: u16 = b.trim().parse().map_err(|_| ApiError::invalid(field, format!("Port \"{token}\" không hợp lệ.")))?;
+            if start == 0 || end == 0 || start > end {
+                return Err(ApiError::invalid(field, format!("Dải port \"{token}\" phải từ 1 đến 65535.")));
+            }
+        } else {
+            let port: u16 = token.parse().map_err(|_| ApiError::invalid(field, format!("Port \"{token}\" phải là số từ 1 đến 65535.")))?;
+            if port == 0 {
+                return Err(ApiError::invalid(field, "Port phải từ 1 đến 65535."));
+            }
+        }
+    }
+    Ok(trimmed.to_string())
+}
+
+pub fn check_hostname(field: &'static str, value: &str, allow_wildcard: bool) -> ApiResult<String> {
+    let trimmed = value.trim();
+    let check = if allow_wildcard { trimmed.strip_prefix("*.").unwrap_or(trimmed) } else { trimmed };
+    let valid = !check.is_empty()
+        && check.contains('.')
+        && check.len() <= 253
+        && check.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        });
+    if valid {
+        Ok(trimmed.to_ascii_lowercase())
+    } else {
+        Err(ApiError::invalid(field, format!("\"{trimmed}\" không phải tên miền hợp lệ (vd: api.company.vn).")))
+    }
 }
 
 fn number(ip: IpAddr) -> u128 {
@@ -243,20 +324,25 @@ async fn free(
     Ok(Json(range.free(&taken, 10).iter().map(IpAddr::to_string).collect()))
 }
 
-#[derive(Serialize, sqlx::FromRow, TS)]
+#[derive(Serialize, Deserialize, sqlx::FromRow, TS)]
 #[ts(export, export_to = "types.ts")]
 pub struct IpRow {
     id: Uuid,
     network_id: Uuid,
     network: String,
     address: String,
-    /// `server`, `asset` or `reserved`.
+    /// `server`, `asset`, `contact` or `reserved`.
     used_by: String,
     server_id: Option<Uuid>,
     server: Option<String>,
     project: Option<String>,
     asset_id: Option<Uuid>,
     asset: Option<String>,
+    contact_id: Option<Uuid>,
+    contact: Option<String>,
+    contact_code: Option<String>,
+    contact_department: Option<String>,
+    mac: String,
     is_primary: bool,
     note: String,
     prefix: Option<String>,
@@ -264,9 +350,11 @@ pub struct IpRow {
 
 async fn list(user: User, State(state): State<AppState>) -> ApiResult<Json<Vec<IpRow>>> {
     user.require(Permission::NetworksView)?;
-    let rows = sqlx::query_as("SELECT * FROM ip_rows ORDER BY network, sort_key")
+    let rows = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT * FROM ip_rows ORDER BY sort_key) rec")
         .fetch_all(&state.db)
         .await?;
+    let mut rows:Vec<IpRow>=state.cipher.decode_all("ip_addresses",rows)?;
+    rows.sort_by_key(|r|r.network.clone());
     Ok(Json(rows))
 }
 
@@ -275,6 +363,8 @@ async fn list(user: User, State(state): State<AppState>) -> ApiResult<Json<Vec<I
 pub struct Reservation {
     network_id: Uuid,
     address: String,
+    #[serde(default)]
+    contact_id: Option<Uuid>,
     note: String,
 }
 
@@ -288,18 +378,25 @@ async fn reserve(
     let note = text("note", &input.note, 0, 1000)?;
     let id = Uuid::now_v7();
     let mut tx = state.db.begin().await?;
+    if let Some(contact_id) = input.contact_id {
+        check_contact(&mut tx, "contact_id", contact_id).await?;
+    }
     sqlx::query(
-        "INSERT INTO ip_addresses (id, network_id, address, note) VALUES ($1, $2, $3::inet, $4)",
+        "INSERT INTO ip_addresses (id, network_id, address, contact_id, note,mac,external_id)
+         VALUES ($1, $2, $3::inet, $4, $5,$6,$7)",
     )
     .bind(id)
     .bind(input.network_id)
     .bind(&address)
-    .bind(&note)
+    .bind(input.contact_id)
+    .bind(state.cipher.encrypt_text(&format!("ip_addresses.note:{id}"),&note)?)
+    .bind(state.cipher.encrypt_text(&format!("ip_addresses.mac:{id}"),"")?)
+    .bind(state.cipher.encrypt_text(&format!("ip_addresses.external_id:{id}"),"")?)
     .execute(&mut *tx)
     .await
     .map_err(on_duplicate("address", "IP này đã được dùng hoặc giữ chỗ."))?;
-    let detail = json!({ "address": address, "note": note });
-    audit::record(&mut tx, Some(&user), "reserve", "ip", id, detail).await?;
+    let detail = json!({ "address": address, "contact_id": input.contact_id, "note": note });
+    audit::record(&state.cipher, &mut tx, Some(&user), "reserve", "ip", id, detail).await?;
     tx.commit().await?;
     Ok(StatusCode::CREATED)
 }
@@ -319,7 +416,7 @@ async fn unreserve(
     .bind(id)
     .fetch_one(&mut *tx)
     .await?;
-    audit::record(&mut tx, Some(&user), "release", "ip", id, json!({ "address": address })).await?;
+    audit::record(&state.cipher, &mut tx, Some(&user), "release", "ip", id, json!({ "address": address })).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -330,8 +427,13 @@ async fn unreserve(
 pub struct AssignedIp {
     pub network_id: Uuid,
     pub address: String,
+    #[serde(default)]
+    pub mac: String,
     pub is_primary: bool,
     pub note: String,
+    /// The provider's ID of the network interface or elastic IP.
+    #[serde(default)]
+    pub external_id: String,
 }
 
 #[derive(Clone, Copy)]
@@ -349,21 +451,22 @@ impl IpOwner {
     }
 }
 
-pub async fn assigned(db: &mut PgConnection, owner: IpOwner) -> ApiResult<Vec<AssignedIp>> {
+pub async fn assigned(cipher: &crate::crypto::Cipher, db: &mut PgConnection, owner: IpOwner) -> ApiResult<Vec<AssignedIp>> {
     let (server, asset) = owner.ids();
-    Ok(sqlx::query_as(
-        "SELECT network_id, host(address) AS address, is_primary, note FROM ip_addresses
-         WHERE server_id = $1 OR asset_id = $2 ORDER BY is_primary DESC, address",
+    let ips = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT id,network_id, host(address) AS address, mac, is_primary, note, external_id FROM ip_addresses
+         WHERE server_id = $1 OR asset_id = $2 ORDER BY is_primary DESC, address) rec",
     )
     .bind(server)
     .bind(asset)
     .fetch_all(db)
-    .await?)
+    .await?;
+    let ips:Vec<AssignedIp>=cipher.decode_all("ip_addresses",ips)?;
+    Ok(ips)
 }
 
 /// Makes `ips` the complete list of addresses of a server or asset.
 pub async fn assign(
-    db: &mut PgConnection,
+    cipher: &crate::crypto::Cipher, db: &mut PgConnection,
     user: &User,
     owner: IpOwner,
     ips: &[AssignedIp],
@@ -397,26 +500,48 @@ pub async fn assign(
     .await?;
 
     for (network, address, ip) in &wanted {
+        let mac = check_mac("ips", &ip.mac)?;
+        let outside: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM prefixes WHERE network_id = $1 AND vpc_id IS NOT NULL)
+                AND NOT EXISTS (SELECT 1 FROM prefixes WHERE network_id = $1 AND $2::inet <<= cidr)",
+        )
+        .bind(network)
+        .bind(address)
+        .fetch_one(&mut *db)
+        .await?;
+        if outside {
+            return Err(ApiError::invalid(
+                "ips",
+                format!("IP {address} không nằm trong Subnet nào của VPC này."),
+            ));
+        }
+        // Bind updates to the existing row's ID. A concurrent insert with another
+        // ID cannot receive ciphertext sealed for this ID.
+        let id:Uuid=sqlx::query_scalar("SELECT id FROM ip_addresses WHERE network_id=$1 AND address=$2::inet FOR UPDATE")
+            .bind(network).bind(address).fetch_optional(&mut *db).await?.unwrap_or_else(Uuid::now_v7);
         // The WHERE clause leaves an address alone when someone else holds it.
         let saved = sqlx::query(
             "INSERT INTO ip_addresses AS i
-                    (id, network_id, address, server_id, asset_id, is_primary, note)
-             VALUES ($1, $2, $3::inet, $4, $5, $6, $7)
+                    (id, network_id, address, mac, server_id, asset_id, is_primary, note, external_id)
+             VALUES ($1, $2, $3::inet, $4, $5, $6, $7, $8, $9)
              ON CONFLICT (network_id, address) DO UPDATE
-                SET is_primary = excluded.is_primary, note = excluded.note
-                WHERE i.server_id = $4 OR i.asset_id = $5",
+                SET mac = excluded.mac, is_primary = excluded.is_primary, note = excluded.note,
+                    external_id = excluded.external_id
+                WHERE i.id=excluded.id AND (i.server_id = $5 OR i.asset_id = $6)",
         )
-        .bind(Uuid::now_v7())
+        .bind(id)
         .bind(network)
         .bind(address)
+        .bind(cipher.encrypt_text(&format!("ip_addresses.mac:{id}"), &mac)?)
         .bind(server)
         .bind(asset)
         .bind(ip.is_primary)
-        .bind(text("ips", &ip.note, 0, 1000)?)
+        .bind(cipher.encrypt_text(&format!("ip_addresses.note:{id}"),&text("ips", &ip.note, 0, 1000)?)?)
+        .bind(cipher.encrypt_text(&format!("ip_addresses.external_id:{id}"),&text("ips", &ip.external_id, 0, 120)?)?)
         .execute(&mut *db)
         .await?;
         if saved.rows_affected() == 0 {
-            return Err(taken(db, user, *network, address).await?);
+            return Err(taken(cipher,db, user, *network, address).await?);
         }
     }
     Ok(())
@@ -424,21 +549,21 @@ pub async fn assign(
 
 /// Says who holds the address, but only to people who may see that.
 async fn taken(
-    db: &mut PgConnection,
+    cipher: &crate::crypto::Cipher, db: &mut PgConnection,
     user: &User,
     network: Uuid,
     address: &str,
 ) -> ApiResult<ApiError> {
-    let holder: String = sqlx::query_scalar(
-        "SELECT coalesce('server ' || server, 'thiết bị ' || asset, 'giữ chỗ')
-         FROM ip_rows WHERE network_id = $1 AND address = $2",
-    )
-    .bind(network)
-    .bind(address)
-    .fetch_one(db)
-    .await?;
-    let holder =
-        if user.can(Permission::NetworksView) { format!(": {holder}") } else { String::new() };
+    let holder=if user.can(Permission::NetworksView) {
+        let row=sqlx::query_scalar("SELECT to_jsonb(r) FROM ip_rows r WHERE network_id=$1 AND address=$2").bind(network).bind(address).fetch_one(db).await?;
+        let row:IpRow=cipher.decode("ip_addresses",row)?;
+        match (row.server,row.asset,row.contact) {
+            (Some(name),_,_)=>format!(": server {name}"),
+            (_,Some(tag),_)=>format!(": thiết bị {tag}"),
+            (_,_,Some(name))=>format!(": nhân viên {name}"),
+            _=>": giữ chỗ".into(),
+        }
+    }else{String::new()};
     Ok(ApiError::invalid("ips", format!("IP {address} đã được dùng{holder}.")))
 }
 

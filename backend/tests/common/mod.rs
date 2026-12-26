@@ -17,6 +17,7 @@ pub const PASSWORD: &str = "Mat-khau-thu-2026";
 pub struct App {
     pub router: Router,
     pub db: PgPool,
+    pub cipher: Cipher,
 }
 
 pub struct Reply {
@@ -46,10 +47,10 @@ impl App {
             secure_cookies: true,
             trust_proxy: true,
             require_two_factor,
-            cipher,
+            cipher: cipher.clone(),
             backup: None,
         };
-        Self { router: router(state), db }
+        Self { router: router(state), db, cipher }
     }
 
     pub async fn send(&self, request: Request<Body>) -> Reply {
@@ -96,7 +97,8 @@ impl App {
     }
 
     pub async fn admin(&self) -> String {
-        let password = users::create_first_admin(&self.db, "Boss@Example.com", "Boss").await;
+        let password =
+            users::create_first_admin(&self.cipher, &self.db, "Boss@Example.com", "Boss").await;
         self.activate("boss@example.com", &password.unwrap()).await
     }
 

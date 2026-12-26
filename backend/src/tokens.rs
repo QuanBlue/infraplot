@@ -53,12 +53,15 @@ pub async fn authenticate(
         user: User,
     }
     let token_hash = Sha256::digest(token.as_bytes()).to_vec();
-    let row: Row = sqlx::query_as(
+    let mut row: Row = sqlx::query_as(
         "SELECT t.id AS token_id, t.allowed_ips::text[] AS allowed_ips, u.id, u.email, u.name,
                 u.role, u.must_change_password, u.totp_secret IS NOT NULL AS two_factor,
+                u.avatar_version,
                 ARRAY(SELECT DISTINCT unnest(g.permissions) FROM permission_groups g
                       JOIN permission_group_members m ON m.group_id = g.id
-                      WHERE m.user_id = u.id) AS granted
+                      WHERE m.user_id = u.id) AS granted,
+                ARRAY(SELECT project_id FROM project_members
+                      WHERE user_id = u.id AND role = 'admin') AS admin_projects
          FROM api_tokens t JOIN users u ON u.id = t.user_id
          WHERE t.token_hash = $1 AND t.expires_at > now() AND u.active",
     )
@@ -85,6 +88,7 @@ pub async fn authenticate(
     .bind(row.token_id)
     .execute(&state.db)
     .await?;
+    row.user.name=state.cipher.decrypt_text(&format!("users.name:{}",row.user.id),&row.user.name)?;
     // The second factor was checked when the token was created.
     Ok(PendingUser { user: row.user, token_hash, verified: true })
 }
@@ -99,7 +103,7 @@ fn within_limit(token: Uuid) -> bool {
     *count <= REQUESTS_PER_MINUTE
 }
 
-#[derive(Serialize, sqlx::FromRow, TS)]
+#[derive(Serialize, Deserialize, sqlx::FromRow, TS)]
 #[ts(export, export_to = "types.ts")]
 pub struct ApiToken {
     id: Uuid,
@@ -110,13 +114,13 @@ pub struct ApiToken {
 }
 
 async fn list(user: User, State(state): State<AppState>) -> ApiResult<Json<Vec<ApiToken>>> {
-    let tokens = sqlx::query_as(
-        "SELECT id, name, allowed_ips::text[] AS allowed_ips, expires_at, last_used_at
-         FROM api_tokens WHERE user_id = $1 ORDER BY created_at DESC",
+    let tokens = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT id, name, allowed_ips::text[] AS allowed_ips, expires_at, last_used_at
+         FROM api_tokens WHERE user_id = $1 ORDER BY created_at DESC) rec",
     )
     .bind(user.id)
     .fetch_all(&state.db)
     .await?;
+    let tokens:Vec<ApiToken>=state.cipher.decode_all("api_tokens",tokens)?;
     Ok(Json(tokens))
 }
 
@@ -168,14 +172,14 @@ async fn create(
     )
     .bind(id)
     .bind(user.id)
-    .bind(&name)
+    .bind(state.cipher.encrypt_text(&format!("api_tokens.name:{id}"), &name)?)
     .bind(Sha256::digest(token.as_bytes()).to_vec())
     .bind(&ranges)
     .bind(input.days)
     .execute(&mut *tx)
     .await?;
     let detail = json!({ "name": name, "days": input.days, "allowed_ips": ranges });
-    audit::record(&mut tx, Some(&user), "create", "api_token", id, detail).await?;
+    audit::record(&state.cipher, &mut tx, Some(&user), "create", "api_token", id, detail).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(CreatedToken { token })))
 }
@@ -192,7 +196,8 @@ async fn revoke(
             .bind(user.id)
             .fetch_one(&mut *tx)
             .await?;
-    audit::record(&mut tx, Some(&user), "delete", "api_token", id, json!({ "name": name })).await?;
+    let name=state.cipher.decrypt_text(&format!("api_tokens.name:{id}"),&name)?;
+    audit::record(&state.cipher, &mut tx, Some(&user), "delete", "api_token", id, json!({ "name": name })).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

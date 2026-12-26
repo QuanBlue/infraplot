@@ -2,10 +2,11 @@ use std::{convert::Infallible, net::SocketAddr, time::Duration};
 
 use axum::{
     Json, Router,
-    extract::{ConnectInfo, FromRequestParts, Path, State},
+    body::Bytes,
+    extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, Path, Query, State},
     http::{HeaderMap, StatusCode, header, request::Parts},
     response::{AppendHeaders, IntoResponse, IntoResponseParts},
-    routing::{delete, get, post},
+    routing::{delete, get, post, put},
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -30,9 +31,28 @@ pub fn routes() -> Router<AppState> {
         .route("/auth/login", post(login))
         .route("/auth/logout", post(logout))
         .route("/auth/me", get(me))
+        .route("/auth/profile", axum::routing::patch(update_profile))
         .route("/auth/password", post(change_password))
         .route("/auth/sessions", get(sessions))
         .route("/auth/sessions/{id}", delete(end_session))
+        .route("/auth/avatar", delete(delete_avatar))
+        .route("/auth/avatar/meta", get(avatar_meta))
+        .route("/auth/avatar/original", get(get_avatar_original))
+        .route("/users/{id}/avatar", get(get_avatar))
+        .route("/settings/appearance", get(get_appearance).patch(update_appearance))
+        .route("/settings/icon", get(get_app_icon).delete(delete_app_icon))
+}
+
+const MAX_AVATAR_ORIGINAL: usize = 5 * 1024 * 1024;
+const MAX_AVATAR_CROPPED: usize = 512 * 1024;
+const MAX_APP_ICON: usize = 1024 * 1024;
+
+pub fn avatar_upload_routes() -> Router<AppState> {
+    Router::new()
+        .route("/auth/avatar/original", put(put_avatar_original))
+        .route("/auth/avatar/cropped", put(put_avatar_cropped))
+        .route("/settings/icon", put(put_app_icon))
+        .layer(DefaultBodyLimit::max(MAX_AVATAR_ORIGINAL + 64 * 1024))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, sqlx::Type, TS)]
@@ -41,10 +61,16 @@ pub fn routes() -> Router<AppState> {
 #[ts(export, export_to = "types.ts")]
 pub enum Role {
     Admin,
-    It,
-    Project,
-    Hr,
-    Employee,
+    User,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, sqlx::Type, TS)]
+#[serde(rename_all = "lowercase")]
+#[sqlx(type_name = "text", rename_all = "lowercase")]
+#[ts(export, export_to = "types.ts")]
+pub enum ProjectRole {
+    Member,
+    Admin,
 }
 
 /// What someone may do. Roles grant a fixed set; permission groups add to it.
@@ -120,23 +146,19 @@ pub struct User {
     pub must_change_password: bool,
     /// Whether two-factor authentication is on.
     pub two_factor: bool,
+    /// Incremented whenever the avatar changes, for cache busting (0 = no avatar).
+    pub avatar_version: i32,
     /// Permissions from groups, on top of the role.
     #[serde(skip)]
     pub granted: Vec<String>,
+    /// Projects where this user is a Project Admin.
+    #[serde(skip)]
+    pub admin_projects: Vec<Uuid>,
 }
 
 impl User {
     pub fn can(&self, permission: Permission) -> bool {
-        let from_role = match self.role {
-            Role::Admin => true,
-            // Seeing credentials is always granted to a person, never to all of IT.
-            Role::It => !matches!(permission, Permission::SecretsView | Permission::SecretsEdit),
-            Role::Hr => matches!(
-                permission,
-                Permission::AssetsView | Permission::AssetsEdit | Permission::ReportsEdit
-            ),
-            Role::Project | Role::Employee => false,
-        };
+        let from_role = matches!(self.role, Role::Admin);
         from_role
             || self.granted.iter().any(|name| name == permission.name())
             || permission.included_in().iter().any(|wider| self.can(*wider))
@@ -154,13 +176,53 @@ impl User {
         self.can(Permission::ProjectsView)
     }
 
+    pub fn is_super_admin(&self) -> bool {
+        self.role == Role::Admin
+    }
+
     pub fn require_admin(&self) -> ApiResult<()> {
         if self.role == Role::Admin { Ok(()) } else { Err(ApiError::Forbidden) }
     }
 
+    pub fn is_project_admin(&self, project_id: Uuid) -> bool {
+        self.admin_projects.contains(&project_id)
+    }
+
+    pub fn has_any_project_admin(&self) -> bool {
+        !self.admin_projects.is_empty()
+    }
+
+    pub fn can_manage_project(&self, project_id: Uuid) -> bool {
+        self.can(Permission::ProjectsEdit) || self.is_project_admin(project_id)
+    }
+
+    pub fn can_edit_project_servers(&self, project_id: Uuid) -> bool {
+        self.can(Permission::ServersEdit) || self.is_project_admin(project_id)
+    }
+
+    pub fn can_edit_project_maps(&self, project_id: Uuid) -> bool {
+        self.can(Permission::MapsEdit) || self.is_project_admin(project_id)
+    }
+
+    pub fn can_view_project_secrets(&self, project_id: Uuid) -> bool {
+        self.can(Permission::SecretsView)
+            || self.can(Permission::SecretsEdit)
+            || self.is_project_admin(project_id)
+    }
+
+    pub fn can_edit_project_secrets(&self, project_id: Uuid) -> bool {
+        self.can(Permission::SecretsEdit) || self.is_project_admin(project_id)
+    }
+
+    pub fn can_view_ipam(&self) -> bool {
+        self.can(Permission::NetworksView)
+            || self.can(Permission::ServersEdit)
+            || self.has_any_project_admin()
+    }
+
     /// Accounts that can change or reveal more than their own things.
     fn is_staff(&self) -> bool {
-        matches!(self.role, Role::Admin | Role::It) || !self.granted.is_empty()
+        self.role == Role::Admin || !self.granted.is_empty() || !self.admin_projects.is_empty()
     }
 }
 
@@ -185,7 +247,13 @@ impl PendingUser {
     fn into_me(self, state: &AppState) -> Me {
         let permissions =
             Permission::ALL.iter().map(|(p, _)| *p).filter(|p| self.user.can(*p)).collect();
-        Me { next_step: self.next_step(state.require_two_factor), user: self.user, permissions }
+        let admin_projects = self.user.admin_projects.clone();
+        Me {
+            next_step: self.next_step(state.require_two_factor),
+            user: self.user,
+            permissions,
+            admin_projects,
+        }
     }
 
     fn next_step(&self, policy: TwoFactorPolicy) -> Option<NextStep> {
@@ -221,12 +289,14 @@ impl FromRequestParts<AppState> for PendingUser {
             user: User,
             verified: bool,
         }
-        let Row { user, verified } = sqlx::query_as(
+        let Row { mut user, verified } = sqlx::query_as(
             "SELECT u.id, u.email, u.name, u.role, u.must_change_password,
-                    u.totp_secret IS NOT NULL AS two_factor, s.verified,
+                    u.totp_secret IS NOT NULL AS two_factor, u.avatar_version, s.verified,
                     ARRAY(SELECT DISTINCT unnest(g.permissions) FROM permission_groups g
                           JOIN permission_group_members m ON m.group_id = g.id
-                          WHERE m.user_id = u.id) AS granted
+                          WHERE m.user_id = u.id) AS granted,
+                    ARRAY(SELECT project_id FROM project_members
+                          WHERE user_id = u.id AND role = 'admin') AS admin_projects
              FROM sessions s JOIN users u ON u.id = s.user_id
              WHERE s.token_hash = $1 AND u.active
                AND s.expires_at > now() AND s.last_seen_at > now() - interval '8 hours'",
@@ -236,6 +306,7 @@ impl FromRequestParts<AppState> for PendingUser {
         .await?
         .ok_or(ApiError::Unauthenticated)?;
 
+        user.name=state.cipher.decrypt_text(&format!("users.name:{}",user.id),&user.name)?;
         // Writing at most once every five minutes keeps reads cheap.
         sqlx::query(
             "UPDATE sessions SET last_seen_at = now()
@@ -332,25 +403,28 @@ fn set_cookie(state: &AppState, value: &str, max_age: u32) -> impl IntoResponseP
 /// Limits guessing. The attempt is stored before the secret is checked, so guesses
 /// sent in parallel all count.
 pub struct Throttle {
-    account: String,
-    ip: String,
+    account: Vec<u8>,
+    ip: Vec<u8>,
 }
 
 impl Throttle {
-    pub async fn start(db: &PgPool, account: &str, ip: &str) -> ApiResult<Self> {
+    pub async fn start(cipher: &crate::crypto::Cipher, db: &PgPool, account: &str, ip: &str) -> ApiResult<Self> {
         let attempt = Uuid::now_v7();
-        sqlx::query("INSERT INTO login_attempts (id, account, ip) VALUES ($1, $2, $3)")
+        let account_idx=cipher.index("login_attempts","account",account);
+        let ip_idx=cipher.index("login_attempts","ip",ip);
+        sqlx::query("INSERT INTO login_attempts (id, account, ip, account_bidx, ip_bidx) VALUES ($1, $2, $3,$4,$5)")
             .bind(attempt)
-            .bind(account)
-            .bind(ip)
+            .bind(cipher.encrypt_text(&format!("login_attempts.account:{attempt}"),account)?)
+            .bind(cipher.encrypt_text(&format!("login_attempts.ip:{attempt}"),ip)?)
+            .bind(&account_idx).bind(&ip_idx)
             .execute(db)
             .await?;
         let (by_account, by_ip): (i64, i64) = sqlx::query_as(
-            "SELECT count(*) FILTER (WHERE account = $1), count(*) FROM login_attempts
-             WHERE ip = $2 AND at > now() - interval '15 minutes'",
+            "SELECT count(*) FILTER (WHERE account_bidx = $1), count(*) FROM login_attempts
+             WHERE ip_bidx = $2 AND at > now() - interval '15 minutes'",
         )
-        .bind(account)
-        .bind(ip)
+        .bind(&account_idx)
+        .bind(&ip_idx)
         .fetch_one(db)
         .await?;
         // Two-factor attempts share one pseudo-address, so only the account limit applies.
@@ -363,12 +437,12 @@ impl Throttle {
                 .await?;
             return Err(ApiError::TooManyAttempts);
         }
-        Ok(Self { account: account.into(), ip: ip.into() })
+        Ok(Self { account: account_idx, ip: ip_idx })
     }
 
     /// Forgets earlier failures after a success.
     pub async fn clear(self, db: &mut PgConnection) -> ApiResult<()> {
-        sqlx::query("DELETE FROM login_attempts WHERE account = $1 AND ip = $2")
+        sqlx::query("DELETE FROM login_attempts WHERE account_bidx = $1 AND ip_bidx = $2")
             .bind(self.account)
             .bind(self.ip)
             .execute(db)
@@ -379,7 +453,7 @@ impl Throttle {
 
 /// Limits and checks a fresh second-factor code before something sensitive is shown.
 pub async fn confirm_code(state: &AppState, user: &User, code: &str) -> ApiResult<()> {
-    let throttle = Throttle::start(&state.db, &format!("2fa:{}", user.id), "any").await?;
+    let throttle = Throttle::start(&state.cipher,&state.db, &format!("2fa:{}", user.id), "any").await?;
     let mut tx = state.db.begin().await?;
     two_factor::use_app_code(&mut tx, &state.cipher, user.id, code).await?;
     throttle.clear(&mut tx).await?;
@@ -393,7 +467,7 @@ pub async fn confirm_password(
     user: &User,
     password: String,
 ) -> ApiResult<String> {
-    let throttle = Throttle::start(&state.db, &format!("confirm:{}", user.id), "any").await?;
+    let throttle = Throttle::start(&state.cipher,&state.db, &format!("confirm:{}", user.id), "any").await?;
     let hash: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = $1")
         .bind(user.id)
         .fetch_one(&state.db)
@@ -411,6 +485,7 @@ pub struct Me {
     user: User,
     next_step: Option<NextStep>,
     permissions: Vec<Permission>,
+    admin_projects: Vec<Uuid>,
 }
 
 #[derive(Deserialize)]
@@ -430,7 +505,7 @@ async fn login(
         return Err(ApiError::BadCredentials);
     }
 
-    let throttle = Throttle::start(&state.db, &email, &ip).await?;
+    let throttle = Throttle::start(&state.cipher,&state.db, &email, &ip).await?;
     let account: Option<(Uuid, String)> =
         sqlx::query_as("SELECT id, password_hash FROM users WHERE email = $1 AND active")
             .bind(&email)
@@ -444,11 +519,14 @@ async fn login(
     let token = hex::encode(random_bytes::<32>());
     let mut tx = state.db.begin().await?;
     // Re-check under a lock: the account may have been locked or reset while hashing.
-    let user: User = sqlx::query_as(
+    let mut user: User = sqlx::query_as(
         "SELECT id, email, name, role, must_change_password, totp_secret IS NOT NULL AS two_factor,
+                avatar_version,
                 ARRAY(SELECT DISTINCT unnest(g.permissions) FROM permission_groups g
                           JOIN permission_group_members m ON m.group_id = g.id
-                          WHERE m.user_id = users.id) AS granted
+                          WHERE m.user_id = users.id) AS granted,
+                ARRAY(SELECT project_id FROM project_members
+                      WHERE user_id = users.id AND role = 'admin') AS admin_projects
          FROM users
          WHERE id = $1 AND active AND password_hash = $2 FOR UPDATE",
     )
@@ -457,15 +535,19 @@ async fn login(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(ApiError::BadCredentials)?;
+    user.name=state.cipher.decrypt_text(&format!("users.name:{}",user.id),&user.name)?;
+    let session_id=Uuid::now_v7();
+    let agent:String=headers.get(header::USER_AGENT).and_then(|value|value.to_str().ok()).unwrap_or("").chars().take(300).collect();
     sqlx::query(
-        "INSERT INTO sessions (token_hash, user_id, verified, ip, user_agent, expires_at)
-         VALUES ($1, $2, $3, $4, left($5, 300), now() + interval '7 days')",
+        "INSERT INTO sessions (token_hash, user_id, verified, ip, user_agent, expires_at,id)
+         VALUES ($1, $2, $3, $4, $5, now() + interval '7 days',$6)",
     )
     .bind(Sha256::digest(token.as_bytes()).to_vec())
     .bind(user.id)
     .bind(!user.two_factor)
-    .bind(&ip)
-    .bind(headers.get(header::USER_AGENT).and_then(|value| value.to_str().ok()).unwrap_or(""))
+    .bind(state.cipher.encrypt_text(&format!("sessions.ip:{session_id}"), &ip)?)
+    .bind(state.cipher.encrypt_text(&format!("sessions.user_agent:{session_id}"),&agent)?)
+    .bind(session_id)
     .execute(&mut *tx)
     .await?;
     sqlx::query("UPDATE users SET last_login_at = now() WHERE id = $1")
@@ -473,7 +555,7 @@ async fn login(
         .execute(&mut *tx)
         .await?;
     throttle.clear(&mut tx).await?;
-    audit::record(&mut tx, Some(&user), "login", "user", user.id, json!({ "ip": ip })).await?;
+    audit::record(&state.cipher, &mut tx, Some(&user), "login", "user", user.id, json!({ "ip": ip })).await?;
     tx.commit().await?;
 
     let session = PendingUser { verified: !user.two_factor, token_hash: Vec::new(), user };
@@ -495,7 +577,7 @@ async fn me(State(state): State<AppState>, session: PendingUser) -> Json<Me> {
     Json(session.into_me(&state))
 }
 
-#[derive(Serialize, sqlx::FromRow, TS)]
+#[derive(Serialize, Deserialize, sqlx::FromRow, TS)]
 #[ts(export, export_to = "types.ts")]
 pub struct Session {
     id: Uuid,
@@ -510,16 +592,16 @@ async fn sessions(
     State(state): State<AppState>,
     VerifiedUser(session): VerifiedUser,
 ) -> ApiResult<Json<Vec<Session>>> {
-    let sessions = sqlx::query_as(
-        "SELECT id, ip, user_agent, created_at, last_seen_at, token_hash = $2 AS current
+    let sessions = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT id, ip, user_agent, created_at, last_seen_at, token_hash = $2 AS current
          FROM sessions WHERE user_id = $1 AND expires_at > now()
            AND last_seen_at > now() - interval '8 hours'
-         ORDER BY token_hash = $2 DESC, last_seen_at DESC",
+         ORDER BY token_hash = $2 DESC, last_seen_at DESC) rec",
     )
     .bind(session.user.id)
     .bind(session.token_hash)
     .fetch_all(&state.db)
     .await?;
+    let sessions:Vec<Session>=state.cipher.decode_all("sessions",sessions)?;
     Ok(Json(sessions))
 }
 
@@ -533,6 +615,28 @@ async fn end_session(
         .bind(session.user.id)
         .execute(&state.db)
         .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct ProfileUpdate {
+    name: String,
+}
+
+async fn update_profile(
+    user: User,
+    State(state): State<AppState>,
+    Body(input): Body<ProfileUpdate>,
+) -> ApiResult<StatusCode> {
+    let name = crate::error::text("name", &input.name, 1, 100)?;
+    let mut tx = state.db.begin().await?;
+    sqlx::query("UPDATE users SET name = $2, updated_at = now() WHERE id = $1")
+        .bind(user.id)
+        .bind(state.cipher.encrypt_text(&format!("users.name:{}",user.id),&name)?)
+        .execute(&mut *tx)
+        .await?;
+    audit::record(&state.cipher, &mut tx, Some(&user), "update", "user", user.id, json!({ "name": name })).await?;
+    tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -572,7 +676,7 @@ async fn change_password(
         .bind(token_hash)
         .execute(&mut *tx)
         .await?;
-    audit::record(&mut tx, Some(&user), "change_password", "user", user.id, json!({})).await?;
+    audit::record(&state.cipher, &mut tx, Some(&user), "change_password", "user", user.id, json!({})).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -592,4 +696,261 @@ pub async fn cleanup_loop(db: PgPool) {
             }
         }
     }
+}
+
+fn detect_image_mime(bytes: &[u8], allow_svg: bool) -> Option<&'static str> {
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) {
+        return Some("image/png");
+    }
+    if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        return Some("image/jpeg");
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return Some("image/webp");
+    }
+    if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        return Some("image/gif");
+    }
+    if allow_svg {
+        if let Ok(text) = std::str::from_utf8(bytes) {
+            let trimmed = text.trim_start_matches('\u{feff}').trim();
+            if (trimmed.starts_with("<svg") || trimmed.starts_with("<?xml"))
+                && trimmed.contains("<svg")
+                && !trimmed.to_lowercase().contains("<script")
+            {
+                return Some("image/svg+xml");
+            }
+        }
+    }
+    None
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "types.ts")]
+pub struct AvatarCrop {
+    pub zoom: f64,
+    pub x: f64,
+    pub y: f64,
+}
+
+#[derive(Serialize, TS)]
+#[ts(export, export_to = "types.ts")]
+pub struct AvatarMeta {
+    has_avatar: bool,
+    crop: Option<AvatarCrop>,
+}
+
+async fn avatar_meta(user: User, State(state): State<AppState>) -> ApiResult<Json<AvatarMeta>> {
+    let row: (bool, Option<serde_json::Value>) = sqlx::query_as(
+        "SELECT avatar_original IS NOT NULL, avatar_crop FROM users WHERE id = $1",
+    )
+    .bind(user.id)
+    .fetch_one(&state.db)
+    .await?;
+    Ok(Json(AvatarMeta { has_avatar: row.0, crop: row.1.map(|v|state.cipher.decrypt_json(&format!("users.avatar_crop:{}",user.id),&v).and_then(|v|serde_json::from_value(v).map_err(ApiError::internal))).transpose()? }))
+}
+
+async fn get_avatar_original(
+    user: User,
+    State(state): State<AppState>,
+) -> ApiResult<impl IntoResponse> {
+    let row: (Option<Vec<u8>>, Option<String>) =
+        sqlx::query_as("SELECT avatar_original, avatar_mime FROM users WHERE id = $1")
+            .bind(user.id)
+            .fetch_one(&state.db)
+            .await?;
+    let bytes = row.0.ok_or(ApiError::NotFound)?;
+    let bytes=state.cipher.decrypt(&format!("users.avatar_original:{}",user.id),&bytes)?;
+    let mime = state.cipher.decrypt_opt(&format!("users.avatar_mime:{}",user.id),row.1.as_deref())?.unwrap_or_else(|| "image/png".into());
+    Ok((
+        [(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "no-store".into())],
+        bytes,
+    ))
+}
+
+async fn get_avatar(
+    _user: User,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<impl IntoResponse> {
+    let bytes: Option<Vec<u8>> =
+        sqlx::query_scalar("SELECT avatar_cropped FROM users WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&state.db)
+            .await?
+            .flatten();
+    let bytes=state.cipher.decrypt(&format!("users.avatar_cropped:{id}"),&bytes.ok_or(ApiError::NotFound)?)?;
+    let mime = detect_image_mime(&bytes, false).unwrap_or("image/png");
+    Ok((
+        [(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "private, max-age=86400")],
+        bytes,
+    ))
+}
+
+async fn put_avatar_original(
+    user: User,
+    State(state): State<AppState>,
+    bytes: Bytes,
+) -> ApiResult<StatusCode> {
+    if bytes.is_empty() || bytes.len() > MAX_AVATAR_ORIGINAL {
+        return Err(ApiError::invalid("avatar", "Ảnh đại diện tối đa 5 MB."));
+    }
+    let mime = detect_image_mime(&bytes, false)
+        .ok_or_else(|| ApiError::invalid("avatar", "Chỉ hỗ trợ ảnh PNG, JPG, WebP hoặc GIF."))?;
+    sqlx::query(
+        "UPDATE users SET avatar_original = $2, avatar_mime = $3, updated_at = now() WHERE id = $1",
+    )
+    .bind(user.id)
+    .bind(state.cipher.encrypt(&format!("users.avatar_original:{}",user.id),&bytes)?)
+    .bind(state.cipher.encrypt_text(&format!("users.avatar_mime:{}",user.id),mime)?)
+    .execute(&state.db)
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn put_avatar_cropped(
+    user: User,
+    State(state): State<AppState>,
+    Query(crop): Query<AvatarCrop>,
+    bytes: Bytes,
+) -> ApiResult<Json<i32>> {
+    if bytes.is_empty() || bytes.len() > MAX_AVATAR_CROPPED {
+        return Err(ApiError::invalid("avatar", "Ảnh cắt không hợp lệ."));
+    }
+    if detect_image_mime(&bytes, false).is_none() {
+        return Err(ApiError::invalid("avatar", "Định dạng ảnh không hợp lệ."));
+    }
+    if !crop.zoom.is_finite() || !(1.0..=5.0).contains(&crop.zoom) || !crop.x.is_finite() || !crop.y.is_finite() {
+        return Err(ApiError::invalid("avatar", "Thông số cắt ảnh không hợp lệ."));
+    }
+    let version: i32 = sqlx::query_scalar(
+        "UPDATE users
+         SET avatar_cropped = $2, avatar_crop = $3, avatar_version = avatar_version + 1, updated_at = now()
+         WHERE id = $1
+         RETURNING avatar_version",
+    )
+    .bind(user.id)
+    .bind(state.cipher.encrypt(&format!("users.avatar_cropped:{}",user.id),&bytes)?)
+    .bind(state.cipher.encrypt_json(&format!("users.avatar_crop:{}",user.id),&json!(crop))?)
+    .fetch_one(&state.db)
+    .await?;
+    Ok(Json(version))
+}
+
+async fn delete_avatar(user: User, State(state): State<AppState>) -> ApiResult<StatusCode> {
+    sqlx::query(
+        "UPDATE users
+         SET avatar_original = NULL, avatar_mime = NULL, avatar_cropped = NULL,
+             avatar_crop = NULL, avatar_version = 0, updated_at = now()
+         WHERE id = $1",
+    )
+    .bind(user.id)
+    .execute(&state.db)
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Serialize, sqlx::FromRow, TS)]
+#[ts(export, export_to = "types.ts")]
+pub struct AppAppearance {
+    pub theme_color: String,
+    pub icon_version: i32,
+}
+
+async fn get_appearance(State(state): State<AppState>) -> ApiResult<Json<AppAppearance>> {
+    let settings: AppAppearance =
+        sqlx::query_as("SELECT theme_color, icon_version FROM app_settings WHERE id = 1")
+            .fetch_one(&state.db)
+            .await?;
+    Ok(Json(settings))
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export, export_to = "types.ts")]
+pub struct AppearanceUpdate {
+    theme_color: String,
+}
+
+fn valid_theme_color(value: &str) -> bool {
+    matches!(value, "monochrome" | "indigo" | "cobalt" | "emerald" | "rose" | "amber")
+        || (value.len() == 7
+            && value.starts_with('#')
+            && value[1..].bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+async fn update_appearance(
+    user: User,
+    State(state): State<AppState>,
+    Body(input): Body<AppearanceUpdate>,
+) -> ApiResult<Json<AppAppearance>> {
+    user.require_admin()?;
+    let color = input.theme_color.trim().to_lowercase();
+    if !valid_theme_color(&color) {
+        return Err(ApiError::invalid("theme_color", "Màu chủ đề không hợp lệ."));
+    }
+    let mut tx = state.db.begin().await?;
+    let settings: AppAppearance = sqlx::query_as(
+        "UPDATE app_settings SET theme_color = $1, updated_at = now()
+         WHERE id = 1 RETURNING theme_color, icon_version",
+    )
+    .bind(&color)
+    .fetch_one(&mut *tx)
+    .await?;
+    audit::record(&state.cipher, &mut tx, Some(&user), "update", "system", "appearance", json!({ "theme_color": color })).await?;
+    tx.commit().await?;
+    Ok(Json(settings))
+}
+
+async fn get_app_icon(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
+    let row: (Option<Vec<u8>>, Option<String>) =
+        sqlx::query_as("SELECT icon_data, icon_mime FROM app_settings WHERE id = 1")
+            .fetch_one(&state.db)
+            .await?;
+    let bytes = row.0.ok_or(ApiError::NotFound)?;
+    let mime = row.1.unwrap_or_else(|| "image/png".into());
+    Ok(([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "public, max-age=86400".into())], bytes))
+}
+
+async fn put_app_icon(
+    user: User,
+    State(state): State<AppState>,
+    bytes: Bytes,
+) -> ApiResult<Json<AppAppearance>> {
+    user.require_admin()?;
+    if bytes.is_empty() || bytes.len() > MAX_APP_ICON {
+        return Err(ApiError::invalid("icon", "Icon ứng dụng tối đa 1 MB."));
+    }
+    let mime = detect_image_mime(&bytes, true)
+        .ok_or_else(|| ApiError::invalid("icon", "Chỉ hỗ trợ ảnh PNG, SVG, JPG hoặc WebP."))?;
+    let mut tx = state.db.begin().await?;
+    let settings: AppAppearance = sqlx::query_as(
+        "UPDATE app_settings
+         SET icon_data = $1, icon_mime = $2, icon_version = icon_version + 1, updated_at = now()
+         WHERE id = 1 RETURNING theme_color, icon_version",
+    )
+    .bind(bytes.as_ref())
+    .bind(mime)
+    .fetch_one(&mut *tx)
+    .await?;
+    audit::record(&state.cipher, &mut tx, Some(&user), "update", "system", "app_icon", json!({ "mime": mime })).await?;
+    tx.commit().await?;
+    Ok(Json(settings))
+}
+
+async fn delete_app_icon(
+    user: User,
+    State(state): State<AppState>,
+) -> ApiResult<Json<AppAppearance>> {
+    user.require_admin()?;
+    let mut tx = state.db.begin().await?;
+    let settings: AppAppearance = sqlx::query_as(
+        "UPDATE app_settings
+         SET icon_data = NULL, icon_mime = NULL, icon_version = 0, updated_at = now()
+         WHERE id = 1 RETURNING theme_color, icon_version",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    audit::record(&state.cipher, &mut tx, Some(&user), "delete", "system", "app_icon", json!({})).await?;
+    tx.commit().await?;
+    Ok(Json(settings))
 }

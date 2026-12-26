@@ -35,7 +35,7 @@ impl Resource for Group {
     const TABLE: Table = table!(
         "permission_group",
         "permission_groups",
-        "name, permissions",
+        "name, permissions, name_bidx",
         "SELECT to_jsonb(g) || jsonb_build_object('user_ids', ARRAY(
             SELECT user_id FROM permission_group_members m WHERE m.group_id = g.id))
          FROM permission_groups g ORDER BY lower(name)",
@@ -78,8 +78,9 @@ async fn set_members(
     .bind(&input.user_ids)
     .fetch_all(&mut *tx)
     .await?;
+    let name=state.cipher.decrypt_text(&format!("permission_groups.name:{id}"),&name)?;
     let detail = json!({ "name": name, "members": members });
-    audit::record(&mut tx, Some(&user), "set_members", "permission_group", id, detail).await?;
+    audit::record(&state.cipher, &mut tx, Some(&user), "set_members", "permission_group", id, detail).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

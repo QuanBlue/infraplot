@@ -196,6 +196,185 @@ async fn free_addresses_skip_gateway_reservations_and_used_ones(db: PgPool) {
     }
 }
 
+#[sqlx::test]
+async fn project_scoped_updates_require_both_projects(db: PgPool) {
+    let s = Setup::new(db).await;
+    let (uid, editor) = s.app.account(&s.admin, "editor@example.com", "user").await;
+    let members = json!({ "members": [{"user_id": uid, "role": "admin"}] });
+    let path = format!("/projects/{}/members", s.project);
+    s.app.call(&s.admin, "PUT", &path, members).await.expect(StatusCode::NO_CONTENT);
+    let hidden = s.app.project(&s.admin, "HIDDEN").await;
+    let inputs = [
+        ("/domains", json!({"kind":"domain", "name":"app.example.org"})),
+        (
+            "/firewall",
+            json!({
+                "direction":"inbound", "action":"allow", "source":"LAN", "destination":"web",
+                "port":"443", "protocol":"tcp", "status":"active"
+            }),
+        ),
+    ];
+    for (route, mut input) in inputs {
+        input["project_id"] = hidden["id"].clone();
+        let row = s.post(route, input.clone()).await.expect(StatusCode::CREATED);
+        let path = format!("{route}/{}", id(&row));
+        input["version"] = row["version"].clone();
+        input["project_id"] = json!(s.project);
+        s.app.call(&editor, "PATCH", &path, input.clone()).await.expect(StatusCode::FORBIDDEN);
+        // An authorized move with the same version succeeds. The editor can now update in place.
+        let moved =
+            s.app.call(&s.admin, "PATCH", &path, input.clone()).await.expect(StatusCode::OK);
+        input["version"] = moved["version"].clone();
+        let edited =
+            s.app.call(&editor, "PATCH", &path, input.clone()).await.expect(StatusCode::OK);
+        input["version"] = edited["version"].clone();
+        input["project_id"] = hidden["id"].clone();
+        s.app.call(&editor, "PATCH", &path, input.clone()).await.expect(StatusCode::FORBIDDEN);
+        // Global server edit rights still require visibility of the destination.
+        let group = s
+            .post("/groups", json!({"name": route, "permissions": ["servers.edit"]}))
+            .await
+            .expect(StatusCode::CREATED);
+        let members = format!("/groups/{}/members", id(&group));
+        s.app
+            .call(&s.admin, "PUT", &members, json!({"user_ids": [uid]}))
+            .await
+            .expect(StatusCode::NO_CONTENT);
+        s.app.call(&editor, "PATCH", &path, input).await.expect(StatusCode::NOT_FOUND);
+        s.app
+            .call(&s.admin, "PUT", &members, json!({"user_ids": []}))
+            .await
+            .expect(StatusCode::NO_CONTENT);
+    }
+}
+
+#[sqlx::test]
+async fn server_edit_permission_is_limited_to_visible_projects(db: PgPool) {
+    let s = Setup::new(db).await;
+    let (uid, editor) = s.app.account(&s.admin, "editor@example.com", "user").await;
+    let group = s
+        .post("/groups", json!({"name":"Editors", "permissions":["servers.edit"]}))
+        .await
+        .expect(StatusCode::CREATED);
+    let members = format!("/groups/{}/members", id(&group));
+    s.app
+        .call(&s.admin, "PUT", &members, json!({"user_ids":[uid]}))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    let project = format!("/projects/{}", s.project);
+    let groups = format!("{project}/server-groups");
+    let input = json!({"name":"Web"});
+    let group = s.post(&groups, input.clone()).await.expect(StatusCode::CREATED);
+    let path = format!("/server-groups/{}", id(&group));
+    for (method, route, body) in [
+        ("POST", groups, input.clone()),
+        ("PATCH", path.clone(), input.clone()),
+        ("DELETE", path.clone(), Value::Null),
+        ("POST", format!("{project}/vpcs"), input),
+        (
+            "POST",
+            format!("{project}/services"),
+            json!({"kind":"nas","name":"Disk","status":"active"}),
+        ),
+    ] {
+        s.app.call(&editor, method, &route, body).await.expect(StatusCode::NOT_FOUND);
+    }
+    s.app.call(&s.admin, "DELETE", &path, Value::Null).await.expect(StatusCode::NO_CONTENT);
+
+    let server = s.add_server("web", "10.0.0.5").await;
+    let mut domain = json!({"kind":"domain","name":"web.example.org","server_id":server});
+    s.app.call(&editor, "POST", "/domains", domain.clone()).await.expect(StatusCode::NOT_FOUND);
+    domain["project_id"] = s.app.project(&s.admin, "OTHER").await["id"].clone();
+    assert_eq!(field(s.post("/domains", domain.clone()).await), "server_id");
+    domain["project_id"] = json!(s.project);
+    s.post("/domains", domain).await.expect(StatusCode::CREATED);
+}
+
+#[sqlx::test]
+async fn project_admin_cannot_create_directory_entries_by_import(db: PgPool) {
+    let s = Setup::new(db).await;
+    let (uid, editor) = s.app.account(&s.admin, "editor@example.com", "user").await;
+    let members = json!({ "members": [{"user_id": uid, "role": "admin"}] });
+    let path = format!("/projects/{}/members", s.project);
+    s.app.call(&s.admin, "PUT", &path, members).await.expect(StatusCode::NO_CONTENT);
+    for (owner, role, allowed) in [("New", "Web", false), ("An", "New", false), ("An", "Web", true)]
+    {
+        let csv = format!(
+            "name,vmid,source,project,owner,bo,role,network,ips\nweb,vm1,Cloud,P1,{owner},An,{role},LAN,10.0.0.1"
+        );
+        let request = json!({"csv":csv,"create_missing":true,"commit":true});
+        let result =
+            s.app.call(&editor, "POST", "/import/servers", request).await.expect(StatusCode::OK);
+        assert_eq!(result["saved"], allowed, "{result}");
+    }
+}
+
+#[sqlx::test]
+async fn cloud_exports_accept_only_known_sections(db: PgPool) {
+    let s = Setup::new(db).await;
+    let base = format!("/projects/{}/cloud-network/export?section=", s.project);
+    for section in ["all", "vpcs", "subnets", "peerings", "sgs", "services", "load_balancer", "nas"]
+    {
+        s.app.get(&s.admin, &format!("{base}{section}")).await.expect(StatusCode::OK);
+    }
+    assert_eq!(field(s.app.get(&s.admin, &format!("{base}bad%22name")).await), "section");
+}
+
+#[sqlx::test]
+async fn nested_input_limits(db: PgPool) {
+    let s = Setup::new(db).await;
+    let server = s.server("web", "10.0.0.5");
+    for (key, item, limit) in [
+        ("ips", server["ips"][0].clone(), 64),
+        ("ports", server["ports"][0].clone(), 256),
+        ("disks", json!({"size_gb": 1}), 64),
+        ("depends_on", json!({"server_id": s.project, "note": ""}), 200),
+    ] {
+        let mut input = server.clone();
+        input[key] = Value::Array(vec![item; limit + 1]);
+        assert_eq!(field(s.post("/servers", input).await), key);
+    }
+    let groups = format!("/projects/{}/security-groups", s.project);
+    let rules = vec![json!({"direction":"inbound","protocol":"tcp"}); 501];
+    assert_eq!(field(s.post(&groups, json!({"name":"sg", "rules": rules})).await), "rules");
+    let services = format!("/projects/{}/services", s.project);
+    let listeners = vec![json!({"protocol":"tcp","port":"443"}); 101];
+    let input = json!({"kind":"load_balancer","name":"LB","status":"active","details":{"listeners":listeners}});
+    assert_eq!(field(s.post(&services, input).await), "listeners");
+}
+
+#[sqlx::test]
+async fn domain_files_survive_rotation(db: PgPool) {
+    let s = Setup::new(db).await;
+    let domain =
+        s.post("/domains", json!({"kind":"ssl","name":"cert"})).await.expect(StatusCode::CREATED);
+    let url = format!("/api/v1/domains/{}/files?name=dir%2Fcert.pem", id(&domain));
+    let request = Request::post(url)
+        .header(header::COOKIE, &s.admin)
+        .body(Body::from("certificate"))
+        .unwrap();
+    let file = s.app.send(request).await.expect(StatusCode::CREATED);
+    let old = Cipher::from_hex(&"07".repeat(32)).unwrap();
+    let new = Cipher::from_hex(&"08".repeat(32)).unwrap();
+    let rotated = secrets::rotate_key(&s.app.db, &old, &new).await.unwrap();
+    assert!(rotated >= 1);
+    let data: Vec<u8> =
+        sqlx::query_scalar("SELECT data FROM domain_files").fetch_one(&s.app.db).await.unwrap();
+    assert_eq!(new.decrypt(&format!("cert-file:{}", id(&file)), &data).unwrap(), b"certificate");
+    assert!(secrets::rotate_key(&s.app.db, &new, &old).await.unwrap() >= 1);
+    let request = Request::get(format!("/api/v1/domain-files/{}", id(&file)))
+        .header(header::COOKIE, &s.admin)
+        .body(Body::empty())
+        .unwrap();
+    let response = s.app.router.oneshot(request).await.unwrap();
+    assert_eq!(
+        response.headers()[header::CONTENT_DISPOSITION],
+        "attachment; filename=\"dir_cert.pem\""
+    );
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    assert_eq!(response.into_body().collect().await.unwrap().to_bytes(), "certificate");
+}
+
 /// A project team must not learn anything about other projects, on any path.
 #[sqlx::test]
 async fn project_teams_see_nothing_of_other_projects(db: PgPool) {
@@ -436,11 +615,18 @@ async fn csv_import_checks_everything_before_saving(db: PgPool) {
     let saved = import(file, true, false).await.expect(StatusCode::OK);
     assert_eq!(saved["saved"], true);
     assert_eq!(count().await, 20);
-    let vmid: String = sqlx::query_scalar("SELECT vmid FROM servers WHERE name = 'srv-1'")
-        .fetch_one(&s.app.db)
-        .await
-        .unwrap();
-    assert_eq!(vmid, "001");
+    // Raw DB stores encrypted names/VMIDs; HTTP API returns decrypted values.
+    let raw_rows: Vec<(String, String)> =
+        sqlx::query_as("SELECT name, vmid FROM servers").fetch_all(&s.app.db).await.unwrap();
+    assert!(raw_rows.iter().all(|(n, v)| n.starts_with("enc:v1:") && v.starts_with("enc:v1:")));
+    let listed = s.app.get(&s.admin, "/servers").await.expect(StatusCode::OK);
+    let srv1 = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "srv-1")
+        .expect("srv-1 in /servers");
+    assert_eq!(srv1["vmid"], "001");
 
     let new = format!("{header}\nq,q1,Cloud,p1,Người Mới,An,Vai trò mới,LAN,10.0.1.200,");
     assert_eq!(import(new, true, true).await.expect(StatusCode::OK)["saved"], true);
@@ -620,7 +806,8 @@ async fn files_are_checked_and_only_downloaded(db: PgPool) {
         .header(header::COOKIE, &s.admin)
         .body(Body::empty());
     let response = s.app.router.clone().oneshot(request.unwrap()).await.unwrap();
-    assert_eq!(response.headers()[header::CONTENT_DISPOSITION], "attachment");
+    assert_eq!(response.headers()[header::CONTENT_DISPOSITION], "attachment; filename=\"so-do.pdf\"");
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
 }
 
 #[sqlx::test]
@@ -741,22 +928,42 @@ async fn records_in_use_cannot_be_deleted(db: PgPool) {
 
 #[sqlx::test]
 async fn demo_data_loads_once(db: PgPool) {
-    demo::load(&db).await.unwrap();
-    assert!(demo::load(&db).await.is_err());
+    let cipher = infraplot::crypto::Cipher::from_hex(&"11".repeat(32)).unwrap();
+    demo::load(&cipher, &db).await.unwrap();
+    assert!(demo::load(&cipher, &db).await.is_err());
     let servers: i64 =
         sqlx::query_scalar("SELECT count(*) FROM server_rows").fetch_one(&db).await.unwrap();
-    assert_eq!(servers, 15);
-    // The demo shows every kind of reminder about servers, and a drawn map.
+    assert!(servers > 80);
+    // Raw server names and map canvases are stored encrypted at rest (no plaintext).
+    let raw_name: String =
+        sqlx::query_scalar("SELECT name FROM servers LIMIT 1").fetch_one(&db).await.unwrap();
+    assert!(raw_name.starts_with("enc:v1:"));
+    // The demo shows every kind of reminder about servers, and a map for each project.
     let issues: i64 =
         sqlx::query_scalar("SELECT count(DISTINCT issue) FROM issue_rows WHERE entity = 'server'")
             .fetch_one(&db)
             .await
             .unwrap();
     assert_eq!(issues, 4);
-    let blocks: i32 =
-        sqlx::query_scalar("SELECT max(jsonb_array_length(data->'nodes')) FROM map_versions")
-            .fetch_one(&db)
+    let rows: Vec<(uuid::Uuid, i32, Value)> =
+        sqlx::query_as("SELECT map_id, version, data FROM map_versions")
+            .fetch_all(&db)
             .await
             .unwrap();
-    assert!(blocks > 10);
+    let mut max_blocks = 0usize;
+    for (map_id, version, raw_data) in rows {
+        assert!(raw_data.get("_enc").is_some(), "map_versions.data must be encrypted at rest");
+        let plain =
+            cipher.decrypt_json(&format!("map_versions.data:{map_id}:{version}"), &raw_data).unwrap();
+        let count = plain["nodes"].as_array().map_or(0, Vec::len);
+        max_blocks = max_blocks.max(count);
+    }
+    assert!(max_blocks > 10);
+    let without_map: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM projects p WHERE NOT EXISTS (SELECT FROM maps WHERE project_id = p.id)",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(without_map, 0);
 }

@@ -1,13 +1,20 @@
+pub mod alerts;
 pub mod assets;
 pub mod attachments;
 pub mod audit;
 pub mod auth;
 pub mod backup;
+pub mod cloud_network;
+pub mod cloud_services;
 pub mod crud;
 pub mod crypto;
+pub mod crypto_migrate;
+mod crypto_rows;
 pub mod demo;
 pub mod directory;
+pub mod domains;
 pub mod error;
+pub mod firewall;
 pub mod groups;
 pub mod import;
 pub mod ipam;
@@ -71,6 +78,11 @@ pub fn router(state: AppState) -> Router {
         .merge(assets::routes())
         .merge(reports::routes())
         .merge(secrets::routes())
+        .merge(domains::routes())
+        .merge(firewall::routes())
+        .merge(cloud_network::routes())
+        .merge(cloud_services::routes())
+        .merge(alerts::routes())
         .merge(search::routes())
         .merge(backup::routes())
         .fallback(|| async { ApiError::NotFound })
@@ -78,6 +90,8 @@ pub fn router(state: AppState) -> Router {
         .layer(RequestBodyLimitLayer::new(2 * 1024 * 1024))
         // Files have their own, larger limit.
         .merge(attachments::routes())
+        .merge(domains::file_upload_routes())
+        .merge(auth::avatar_upload_routes())
         .layer(middleware::from_fn(security::same_origin_only));
 
     Router::new()

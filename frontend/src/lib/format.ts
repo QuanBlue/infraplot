@@ -1,3 +1,5 @@
+import { getLang, tx } from "./i18n";
+
 const two = (value: number) => String(value).padStart(2, "0");
 
 export function date(value: string | null | undefined) {
@@ -14,17 +16,39 @@ export function dateTime(value: string | null | undefined) {
   return `${two(at.getHours())}:${two(at.getMinutes())} ${date(value)}`;
 }
 
-/** "09:12" today, "hôm qua", otherwise the date. */
+export function dateTimeFull(value: string | null | undefined) {
+  if (!value) return "";
+  const at = new Date(value);
+  return `${two(at.getHours())}:${two(at.getMinutes())}:${two(at.getSeconds())} ${date(value)}`;
+}
+
+/** "09:12" today, "hôm qua"/"Yesterday", otherwise the date. */
 export function ago(value: string | null | undefined, now = new Date()) {
-  if (!value) return "Chưa có";
+  if (!value) return tx("Chưa có", "None");
   const at = new Date(value);
   const day = (time: Date) => Math.floor((time.getTime() - time.getTimezoneOffset() * 60_000) / 86_400_000);
   const days = day(now) - day(at);
   if (days === 0) return `${two(at.getHours())}:${two(at.getMinutes())}`;
-  return days === 1 ? "Hôm qua" : date(value);
+  return days === 1 ? tx("Hôm qua", "Yesterday") : date(value);
 }
 
-export const number = (value: number) => value.toLocaleString("vi-VN");
+const locale = () => (getLang() === "en" ? "en-US" : "vi-VN");
+
+export const number = (value: number) => value.toLocaleString(locale());
+
+/** Formats raw numeric input with dot thousand separators: "18000000" -> "18.000.000". */
+export function formatDigits(raw: string): string {
+  const digits = raw.replace(/\D/g, "").replace(/^0+(?=\d)/, "");
+  return digits.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+}
+
+export function formatMoney(value: number, currency?: string | null): string {
+  const formatted = Math.trunc(value)
+    .toString()
+    .replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  const code = (currency || "VND").toUpperCase();
+  return code === "VND" ? `${formatted} VNĐ` : `${formatted} ${code}`;
+}
 
 export function fileSize(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
@@ -35,7 +59,7 @@ export function fileSize(bytes: number) {
     size /= 1024;
     unit += 1;
   }
-  return `${size.toLocaleString("vi-VN", { maximumFractionDigits: 1 })} ${units[unit]}`;
+  return `${size.toLocaleString(locale(), { maximumFractionDigits: 1 })} ${units[unit]}`;
 }
 
 /** Lower case without Vietnamese marks, so "tran thu ha" finds "Trần Thu Hà". */

@@ -1,8 +1,12 @@
-import { describe as group, expect, test } from "vitest";
+import { afterEach, describe as group, expect, test } from "vitest";
 import { ago, date, fileSize, matches } from "./format";
+import { getLang, setLang, tx } from "./i18n";
 import { contains, format, parse, range } from "./ip";
-import { freeSpot, newNode, routeBetween, sized } from "./map";
-import { PRESETS, keep, show } from "./report";
+import { serverStatuses } from "./labels";
+import { edgeText, freeSpot, labelPoint, newNode, routeBetween, sized } from "./map";
+import { PRESETS, keep, reportPresets, show } from "./report";
+
+afterEach(() => setLang("vi"));
 
 group("format", () => {
   test("plain dates never shift by a time zone", () => {
@@ -61,6 +65,28 @@ group("report preview", () => {
   });
   test("ready-made reports have unique names", () => {
     expect(new Set(PRESETS.map((preset) => preset.name)).size).toBe(PRESETS.length);
+    expect(new Set(reportPresets("en").map((preset) => preset.name)).size).toBe(PRESETS.length);
+  });
+});
+
+group("i18n", () => {
+  test("switches between Vietnamese and English and updates document lang", () => {
+    expect(getLang()).toBe("vi");
+    expect(tx("Xin chào", "Hello")).toBe("Xin chào");
+    expect(serverStatuses().active[0]).toBe("Đang chạy");
+    expect(show("status", "active")).toBe("Đang chạy");
+
+    setLang("en");
+    expect(getLang()).toBe("en");
+    expect(document.documentElement.lang).toBe("en");
+    expect(tx("Xin chào", "Hello")).toBe("Hello");
+    expect(serverStatuses().active[0]).toBe("Active");
+    expect(show("status", "active")).toBe("Active");
+    expect(ago(null)).toBe("None");
+    expect(fileSize(1536)).toBe("1.5 KB");
+
+    const now = new Date(2026, 11, 25, 10, 0);
+    expect(ago(new Date(2026, 11, 24, 23, 59).toISOString(), now)).toBe("Yesterday");
   });
 });
 
@@ -80,6 +106,15 @@ group("server map", () => {
     const path = routeBetween(from, { x: 300, y: 100, width: 100, height: 50 });
     expect(path[0]).toEqual([100, 25]);
     expect(path.at(-1)).toEqual([300, 125]);
+    expect(labelPoint(path)).toEqual([250, 125]);
     expect(routeBetween(from, { x: 0, y: 200, width: 100, height: 50 })[0]).toEqual([50, 50]);
+  });
+  test("edge labels format source port, target port, optional protocol, and legacy note", () => {
+    expect(edgeText({ source_port: "443", target_port: "8080", protocol: "HTTPS", label: "", both_ways: false })).toBe("HTTPS 443 → 8080");
+    expect(edgeText({ source_port: "443", target_port: "8080", protocol: "", label: "", both_ways: true })).toBe("443 ↔ 8080");
+    expect(edgeText({ source_port: "", target_port: "5432", protocol: "TCP", label: "", both_ways: false })).toBe("TCP → 5432");
+    expect(edgeText({ source_port: "8080", target_port: "", protocol: "", label: "", both_ways: false })).toBe("8080 →");
+    expect(edgeText({ source_port: "", target_port: "", protocol: "", label: "5432", both_ways: false })).toBe("5432");
+    expect(edgeText({ source_port: "443", target_port: "8080", protocol: "HTTP", label: "proxy", both_ways: false })).toBe("HTTP 443 → 8080 · proxy");
   });
 });

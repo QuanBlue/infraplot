@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { api } from "../api/client";
 import { type Saved, useRefresh } from "../api/queries";
+import { useT } from "../lib/i18n";
 import { toast } from "./toast";
 import { ActionButton, Button, Dialog, Form } from "./ui";
 
@@ -20,6 +21,7 @@ export function RecordDialog<T extends object>({
   toInput: (values: Record<string, string>) => T;
   children: ReactNode;
 }) {
+  const t = useT();
   const refresh = useRefresh();
   const done = async (text: string) => {
     await refresh();
@@ -29,13 +31,13 @@ export function RecordDialog<T extends object>({
   return (
     <Dialog title={title} onClose={onClose}>
       <Form
-        submit="Lưu"
-        actions={<Button onClick={onClose}>Hủy</Button>}
+        submit={t("Lưu", "Save")}
+        actions={<Button onClick={onClose}>{t("Hủy", "Cancel")}</Button>}
         onSubmit={async (values) => {
           const input = toInput(values);
           if (record) await api("PATCH", `/${path}/${record.id}`, { ...input, version: record.version });
           else await api("POST", `/${path}`, input);
-          await done("Đã lưu");
+          await done(t("Đã lưu", "Saved"));
         }}
       >
         {children}
@@ -44,13 +46,13 @@ export function RecordDialog<T extends object>({
         <div className="border-t border-border pt-3.5">
           <ActionButton
             variant="danger"
-            ask="Xóa hẳn mục này?"
+            ask={t("Xóa hẳn mục này?", "Permanently delete this item?")}
             action={async () => {
               await api("DELETE", `/${path}/${record.id}?version=${record.version}`);
-              await done("Đã xóa");
+              await done(t("Đã xóa", "Deleted"));
             }}
           >
-            Xóa
+            {t("Xóa", "Delete")}
           </ActionButton>
         </div>
       )}

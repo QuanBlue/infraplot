@@ -1,0 +1,542 @@
+//! Domains, SSL certificates, software/cloud licenses, and an encrypted certificate file vault.
+
+use axum::{
+    Json, Router,
+    body::Bytes,
+    extract::{DefaultBodyLimit, Path, Query, State},
+    http::{StatusCode, header},
+    response::IntoResponse,
+    routing::get,
+};
+use chrono::{DateTime, NaiveDate, Utc};
+use rust_xlsxwriter::{Color, Format, Workbook};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use sqlx::PgConnection;
+use ts_rs::TS;
+use uuid::Uuid;
+
+use crate::{
+    AppState, audit,
+    auth::{Permission, User},
+    crud::{self, Edit, Table},
+    error::{ApiError, ApiResult, Body, text},
+    ipam,
+    security::safe_spreadsheet_cell,
+    table,
+};
+
+const MAX_CERT_BYTES: usize = 5 * 1024 * 1024;
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/domains", get(list).post(create))
+        .route("/domains/export", get(export_xlsx))
+        .route("/domains/{id}", patch_delete())
+        .route("/domains/{id}/files", get(list_files))
+}
+
+pub fn file_upload_routes() -> Router<AppState> {
+    Router::new()
+        .route("/domains/{id}/files", axum::routing::post(upload_file))
+        .route("/domain-files/{id}", get(download_file).delete(delete_file))
+        .layer(DefaultBodyLimit::max(MAX_CERT_BYTES))
+}
+
+fn patch_delete() -> axum::routing::MethodRouter<AppState> {
+    axum::routing::patch(update).delete(remove)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, sqlx::Type, TS)]
+#[serde(rename_all = "lowercase")]
+#[sqlx(type_name = "text", rename_all = "lowercase")]
+#[ts(export, export_to = "types.ts")]
+pub enum DomainKind {
+    Domain,
+    Ssl,
+    License,
+}
+
+#[derive(Serialize, Deserialize, sqlx::FromRow, TS)]
+#[ts(export, export_to = "types.ts")]
+pub struct DomainRow {
+    pub id: Uuid,
+    pub kind: DomainKind,
+    pub name: String,
+    pub project_id: Option<Uuid>,
+    pub project: Option<String>,
+    pub project_name: Option<String>,
+    pub server_id: Option<Uuid>,
+    pub server: Option<String>,
+    pub target: String,
+    pub provider: String,
+    pub expires_on: Option<NaiveDate>,
+    pub auto_renew: bool,
+    #[ts(type = "number | null")]
+    pub cost: Option<i64>,
+    pub currency: String,
+    pub note: String,
+    pub file_count: i32,
+    pub version: i32,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+fn default_currency() -> String {
+    "VND".into()
+}
+
+#[derive(Serialize, Deserialize, TS)]
+#[ts(export, export_to = "types.ts")]
+pub struct DomainInput {
+    pub kind: DomainKind,
+    pub name: String,
+    pub project_id: Option<Uuid>,
+    pub server_id: Option<Uuid>,
+    #[serde(default)]
+    pub target: String,
+    #[serde(default)]
+    pub provider: String,
+    pub expires_on: Option<NaiveDate>,
+    #[serde(default)]
+    pub auto_renew: bool,
+    #[ts(type = "number | null")]
+    pub cost: Option<i64>,
+    #[serde(default = "default_currency")]
+    pub currency: String,
+    #[serde(default)]
+    pub note: String,
+}
+
+const TABLE: Table = table!(
+    "domain",
+    "domains",
+    "kind, name, project_id, server_id, target, provider, expires_on, auto_renew, cost, currency, note",
+    "",
+    ("name", "Tên miền / chứng chỉ này đã tồn tại.")
+);
+
+fn clean_input(input: &mut DomainInput) -> ApiResult<()> {
+    input.name = text("name", &input.name, 1, 200)?;
+    if input.kind == DomainKind::Domain {
+        input.name = ipam::check_hostname("name", &input.name, true)?;
+    }
+    input.target = text("target", &input.target, 0, 200)?;
+    if !input.target.is_empty()
+        && ipam::parse_ip("target", &input.target).is_err()
+        && ipam::check_hostname("target", &input.target, false).is_err()
+    {
+        return Err(ApiError::invalid(
+            "target",
+            "Trỏ tới phải là địa chỉ IP hoặc tên miền hợp lệ.",
+        ));
+    }
+    input.provider = text("provider", &input.provider, 0, 200)?;
+    input.note = text("note", &input.note, 0, 5000)?;
+    if input.cost.is_some_and(|c| c < 0) {
+        return Err(ApiError::invalid("cost", "Chi phí không được âm."));
+    }
+    let currency = input.currency.trim().to_ascii_uppercase();
+    input.currency = if currency.is_empty() {
+        default_currency()
+    } else if currency.len() <= 10 && currency.chars().all(|c| c.is_ascii_uppercase()) {
+        currency
+    } else {
+        return Err(ApiError::invalid("currency", "Đơn vị tiền tệ không hợp lệ."));
+    };
+    Ok(())
+}
+
+fn can_edit(user: &User, project_id: Option<Uuid>) -> bool {
+    match project_id {
+        Some(pid) => user.can_edit_project_servers(pid) || user.can(Permission::ProjectsEdit),
+        None => user.can(Permission::ServersEdit) || user.can(Permission::ProjectsEdit),
+    }
+}
+
+async fn require_edit(
+    db: &mut PgConnection,
+    user: &User,
+    project_id: Option<Uuid>,
+) -> ApiResult<()> {
+    if !can_edit(user, project_id) {
+        return Err(ApiError::Forbidden);
+    }
+    if let Some(pid) = project_id {
+        crate::projects::require_visible(db, user, pid).await?;
+    }
+    Ok(())
+}
+
+async fn lock_for_edit(db: &mut PgConnection, user: &User, id: Uuid) -> ApiResult<Option<Uuid>> {
+    let project_id = sqlx::query_scalar("SELECT project_id FROM domains WHERE id = $1 FOR UPDATE")
+        .bind(id)
+        .fetch_one(&mut *db)
+        .await?;
+    require_edit(db, user, project_id).await?;
+    Ok(project_id)
+}
+
+async fn check_server(db: &mut PgConnection, user: &User, input: &DomainInput) -> ApiResult<()> {
+    if let Some(id) = input.server_id {
+        let project = crate::servers::require_visible(db, user, id).await?;
+        if input.project_id.is_some_and(|pid| pid != project) {
+            return Err(ApiError::invalid("server_id", "Server phải thuộc dự án này."));
+        }
+    }
+    Ok(())
+}
+
+async fn list(user: User, State(state): State<AppState>) -> ApiResult<Json<Vec<DomainRow>>> {
+    let rows = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT * FROM domain_rows
+         WHERE $1 OR project_id IS NULL OR project_id IN (SELECT project_id FROM project_members WHERE user_id = $2)
+         ORDER BY expires_on ASC NULLS LAST, lower(name)) rec",
+    )
+    .bind(user.sees_all_projects())
+    .bind(user.id)
+    .fetch_all(&state.db)
+    .await?;
+    let mut rows:Vec<DomainRow>=state.cipher.decode_all("domains",rows)?;
+    rows.sort_by_key(|r|(r.expires_on.is_none(),r.expires_on,r.name.to_lowercase()));
+    Ok(Json(rows))
+}
+
+async fn create(
+    user: User,
+    State(state): State<AppState>,
+    Body(mut input): Body<DomainInput>,
+) -> ApiResult<(StatusCode, Json<DomainRow>)> {
+    let mut tx = state.db.begin().await?;
+    require_edit(&mut tx, &user, input.project_id).await?;
+    clean_input(&mut input)?;
+    check_server(&mut tx, &user, &input).await?;
+    let id = Uuid::now_v7();
+    let row = crud::insert(&state.cipher,&mut tx, &TABLE, id, &input).await?;
+    audit::record(&state.cipher, &mut tx, Some(&user), "create", "domain", id, row).await?;
+    let saved = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT * FROM domain_rows WHERE id = $1) rec")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    let saved:DomainRow=state.cipher.decode("domains",saved)?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(saved)))
+}
+
+async fn update(
+    user: User,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Body(mut input): Body<Edit<DomainInput>>,
+) -> ApiResult<Json<DomainRow>> {
+    let mut tx = state.db.begin().await?;
+    let current = lock_for_edit(&mut tx, &user, id).await?;
+    if current != input.data.project_id {
+        require_edit(&mut tx, &user, input.data.project_id).await?;
+    }
+    clean_input(&mut input.data)?;
+    check_server(&mut tx, &user, &input.data).await?;
+    let before = crud::lock(&state.cipher,&mut tx, &TABLE, id, input.version).await?;
+    let after = crud::update(&state.cipher,&mut tx, &TABLE, id, &input.data).await?;
+    sqlx::query("UPDATE domains SET updated_at = now() WHERE id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    audit::record(&state.cipher, &mut tx,
+        Some(&user),
+        "update",
+        "domain",
+        id,
+        json!({ "before": before, "after": after }),
+    )
+    .await?;
+    let saved = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT * FROM domain_rows WHERE id = $1) rec")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    let saved:DomainRow=state.cipher.decode("domains",saved)?;
+    tx.commit().await?;
+    Ok(Json(saved))
+}
+
+async fn remove(
+    user: User,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<StatusCode> {
+    let mut tx = state.db.begin().await?;
+    lock_for_edit(&mut tx, &user, id).await?;
+    let name: String = sqlx::query_scalar("DELETE FROM domains WHERE id = $1 RETURNING name")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    let name=state.cipher.decrypt_text(&format!("domains.name:{id}"),&name)?;
+    audit::record(&state.cipher, &mut tx, Some(&user), "delete", "domain", id, json!({ "name": name })).await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Serialize, Deserialize, sqlx::FromRow, TS)]
+#[ts(export, export_to = "types.ts")]
+pub struct DomainFile {
+    pub id: Uuid,
+    pub domain_id: Uuid,
+    pub name: String,
+    pub kind: String,
+    pub size: i32,
+    pub uploaded_by: String,
+    pub created_at: DateTime<Utc>,
+}
+
+pub(crate) fn cert_context(id: Uuid) -> String {
+    format!("cert-file:{id}")
+}
+
+fn detect_file_kind(name: &str) -> &'static str {
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    match ext.as_str() {
+        "key" | "ppk" => "key",
+        "pfx" | "p12" | "jks" | "zip" => "bundle",
+        "crt" | "cer" | "pem" | "der" | "ca-bundle" | "csr" => "cert",
+        "lic" | "license" | "xml" | "json" => "license",
+        _ => "other",
+    }
+}
+
+async fn list_files(
+    user: User,
+    State(state): State<AppState>,
+    Path(domain_id): Path<Uuid>,
+) -> ApiResult<Json<Vec<DomainFile>>> {
+    let mut tx = state.db.begin().await?;
+    let project_id: Option<Uuid> =
+        sqlx::query_scalar("SELECT project_id FROM domains WHERE id = $1 FOR SHARE")
+            .bind(domain_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    if let Some(pid) = project_id {
+        crate::projects::require_visible(&mut tx, &user, pid).await?;
+    }
+    let files = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT id, domain_id, name, kind, size, uploaded_by, created_at
+         FROM domain_files WHERE domain_id = $1 ORDER BY created_at DESC) rec",
+    )
+    .bind(domain_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let files:Vec<DomainFile>=state.cipher.decode_all("domain_files",files)?;
+    tx.commit().await?;
+    Ok(Json(files))
+}
+
+#[derive(Deserialize)]
+struct UploadQuery {
+    name: String,
+    #[serde(default)]
+    kind: Option<String>,
+}
+
+async fn upload_file(
+    user: User,
+    State(state): State<AppState>,
+    Path(domain_id): Path<Uuid>,
+    Query(query): Query<UploadQuery>,
+    body: Bytes,
+) -> ApiResult<(StatusCode, Json<DomainFile>)> {
+    if body.is_empty() {
+        return Err(ApiError::invalid("file", "File rỗng."));
+    }
+    if body.len() > MAX_CERT_BYTES {
+        return Err(ApiError::invalid("file", "File tối đa 5 MB."));
+    }
+    let name = text("name", &query.name, 1, 200)?;
+    let kind = match query.kind.as_deref() {
+        Some(k @ ("cert" | "key" | "bundle" | "license" | "other")) => k,
+        _ => detect_file_kind(&name),
+    };
+    let mut tx = state.db.begin().await?;
+    lock_for_edit(&mut tx, &user, domain_id).await?;
+    let id = Uuid::now_v7();
+    let sealed = state.cipher.encrypt(&cert_context(id), &body)?;
+    let mut file: DomainFile = sqlx::query_as(
+        "INSERT INTO domain_files (id, domain_id, name, kind, size, data, uploaded_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         RETURNING id, domain_id, name, kind, size, uploaded_by, created_at",
+    )
+    .bind(id)
+    .bind(domain_id)
+    .bind(state.cipher.encrypt_text(&format!("domain_files.name:{id}"), &name)?)
+    .bind(kind)
+    .bind(body.len() as i32)
+    .bind(sealed)
+    .bind(state.cipher.encrypt_text(&format!("domain_files.uploaded_by:{id}"), &user.email)?)
+    .fetch_one(&mut *tx)
+    .await?;
+    file.name=name.clone();
+    file.uploaded_by=user.email.clone();
+    audit::record(&state.cipher, &mut tx,
+        Some(&user),
+        "upload_cert",
+        "domain",
+        domain_id,
+        json!({ "file_id": id, "name": name, "kind": kind }),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(file)))
+}
+
+async fn download_file(
+    user: User,
+    State(state): State<AppState>,
+    Path(file_id): Path<Uuid>,
+) -> ApiResult<impl IntoResponse> {
+    let mut tx = state.db.begin().await?;
+    let (domain_id, name, data, project_id): (Uuid, String, Vec<u8>, Option<Uuid>) =
+        sqlx::query_as(
+            "SELECT f.domain_id, f.name, f.data, d.project_id
+             FROM domain_files f JOIN domains d ON d.id = f.domain_id
+             WHERE f.id = $1 FOR SHARE OF d",
+        )
+        .bind(file_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    require_edit(&mut tx, &user, project_id).await?;
+    let name=state.cipher.decrypt_text(&format!("domain_files.name:{file_id}"),&name)?;
+    let plain = state.cipher.decrypt(&cert_context(file_id), &data)?;
+    audit::record(&state.cipher, &mut tx,
+        Some(&user),
+        "download_cert",
+        "domain",
+        domain_id,
+        json!({ "file_id": file_id, "name": name }),
+    )
+    .await?;
+    tx.commit().await?;
+    let safe = crate::security::sanitize_filename(&name);
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/octet-stream".to_string()),
+            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{safe}\"")),
+            (header::CACHE_CONTROL, "no-store".to_string()),
+        ],
+        plain,
+    ))
+}
+
+async fn delete_file(
+    user: User,
+    State(state): State<AppState>,
+    Path(file_id): Path<Uuid>,
+) -> ApiResult<StatusCode> {
+    let mut tx = state.db.begin().await?;
+    let (domain_id, name, project_id): (Uuid, String, Option<Uuid>) = sqlx::query_as(
+        "SELECT f.domain_id, f.name, d.project_id
+         FROM domain_files f JOIN domains d ON d.id = f.domain_id
+         WHERE f.id = $1 FOR SHARE OF d",
+    )
+    .bind(file_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    require_edit(&mut tx, &user, project_id).await?;
+    let name=state.cipher.decrypt_text(&format!("domain_files.name:{file_id}"),&name)?;
+    sqlx::query("DELETE FROM domain_files WHERE id = $1").bind(file_id).execute(&mut *tx).await?;
+    audit::record(&state.cipher, &mut tx,
+        Some(&user),
+        "delete_cert",
+        "domain",
+        domain_id,
+        json!({ "file_id": file_id, "name": name }),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct DomainExportQuery {
+    project_id: Option<Uuid>,
+    kind: Option<String>,
+}
+
+async fn export_xlsx(
+    user: User,
+    State(state): State<AppState>,
+    Query(query): Query<DomainExportQuery>,
+) -> ApiResult<impl IntoResponse> {
+    let rows = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT * FROM domain_rows
+         WHERE ($1 OR project_id IS NULL OR project_id IN (SELECT project_id FROM project_members WHERE user_id = $2))
+           AND ($3::uuid IS NULL OR project_id = $3)
+           AND ($4::text IS NULL OR kind = $4)
+         ORDER BY expires_on ASC NULLS LAST, lower(name)) rec",
+    )
+    .bind(user.sees_all_projects())
+    .bind(user.id)
+    .bind(query.project_id)
+    .bind(query.kind.as_deref().filter(|k| !k.is_empty() && *k != "all"))
+    .fetch_all(&state.db)
+    .await?;
+    let mut rows:Vec<DomainRow>=state.cipher.decode_all("domains",rows)?;
+    rows.sort_by_key(|r|(r.expires_on.is_none(),r.expires_on,r.name.to_lowercase()));
+
+    let mut book = Workbook::new();
+    let sheet = book.add_worksheet();
+    sheet.set_name("Domains_SSL_Licenses")?;
+    let head = Format::new()
+        .set_bold()
+        .set_background_color(Color::RGB(0xF1F5F9))
+        .set_font_color(Color::RGB(0x0F172A));
+    for (c, h) in [
+        "STT",
+        "Loại",
+        "Tên miền / Chứng chỉ / License",
+        "Dự án",
+        "Server",
+        "Trỏ tới (IP / VIP)",
+        "Nhà cung cấp / CA",
+        "Ngày hết hạn",
+        "Tự gia hạn",
+        "Chi phí",
+        "Tiền tệ",
+        "File Cert",
+        "Ghi chú",
+    ]
+    .iter()
+    .enumerate()
+    {
+        sheet.write_string_with_format(0, c as u16, *h, &head)?;
+    }
+    for (i, r) in rows.iter().enumerate() {
+        let row = (i + 1) as u32;
+        let kind = match r.kind {
+            DomainKind::Domain => "Domain",
+            DomainKind::Ssl => "SSL",
+            DomainKind::License => "License",
+        };
+        sheet.write_number(row, 0, (i + 1) as f64)?;
+        sheet.write_string(row, 1, kind)?;
+        sheet.write_string(row, 2, safe_spreadsheet_cell(&r.name))?;
+        sheet.write_string(row, 3, safe_spreadsheet_cell(r.project.as_deref().unwrap_or("")))?;
+        sheet.write_string(row, 4, safe_spreadsheet_cell(r.server.as_deref().unwrap_or("")))?;
+        sheet.write_string(row, 5, safe_spreadsheet_cell(&r.target))?;
+        sheet.write_string(row, 6, safe_spreadsheet_cell(&r.provider))?;
+        sheet.write_string(row, 7, r.expires_on.map(|d| d.to_string()).unwrap_or_default())?;
+        sheet.write_string(row, 8, if r.auto_renew { "Có" } else { "Không" })?;
+        if let Some(cost) = r.cost {
+            sheet.write_number(row, 9, cost as f64)?;
+        }
+        sheet.write_string(row, 10, safe_spreadsheet_cell(&r.currency))?;
+        sheet.write_number(row, 11, r.file_count as f64)?;
+        sheet.write_string(row, 12, safe_spreadsheet_cell(&r.note))?;
+    }
+    sheet.autofit();
+    let bytes = book.save_to_buffer()?;
+    Ok((
+        [
+            (
+                header::CONTENT_TYPE,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            ),
+            (header::CONTENT_DISPOSITION, "attachment; filename=\"domains-ssl-licenses.xlsx\""),
+        ],
+        bytes,
+    ))
+}

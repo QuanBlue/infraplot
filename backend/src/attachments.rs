@@ -42,8 +42,12 @@ impl Parent {
     async fn check(self, db: &mut PgConnection, user: &User, edit: bool) -> ApiResult<()> {
         match (self.server_id, self.asset_id) {
             (Some(server), None) => {
-                servers::require_visible(db, user, server).await?;
-                if edit { user.require(Permission::ServersEdit) } else { Ok(()) }
+                let project_id = servers::require_visible(db, user, server).await?;
+                if edit && !user.can_edit_project_servers(project_id) {
+                    Err(ApiError::Forbidden)
+                } else {
+                    Ok(())
+                }
             }
             (None, Some(asset)) => {
                 user.require(if edit { Permission::AssetsEdit } else { Permission::AssetsView })?;
@@ -63,7 +67,7 @@ impl Parent {
     }
 }
 
-#[derive(Serialize, sqlx::FromRow, TS)]
+#[derive(Serialize, Deserialize, sqlx::FromRow, TS)]
 #[ts(export, export_to = "types.ts")]
 pub struct Attachment {
     id: Uuid,
@@ -80,14 +84,14 @@ async fn list(
 ) -> ApiResult<Json<Vec<Attachment>>> {
     let mut db = state.db.acquire().await?;
     parent.check(&mut db, &user, false).await?;
-    let files = sqlx::query_as(
-        "SELECT id, name, octet_length(data) AS size, uploaded_by, created_at FROM attachments
-         WHERE server_id = $1 OR asset_id = $2 ORDER BY created_at DESC",
+    let files = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT id, name, size, uploaded_by, created_at FROM attachments
+         WHERE server_id = $1 OR asset_id = $2 ORDER BY created_at DESC) rec",
     )
     .bind(parent.server_id)
     .bind(parent.asset_id)
     .fetch_all(&mut *db)
     .await?;
+    let files:Vec<Attachment>=state.cipher.decode_all("attachments",files)?;
     Ok(Json(files))
 }
 
@@ -127,21 +131,23 @@ async fn upload(
     let mime = detect(&name, &data).ok_or_else(|| {
         ApiError::invalid("file", "Chỉ nhận PDF, PNG, JPG, WEBP, DOCX, XLSX, TXT, CSV và MD.")
     })?;
+    let id=Uuid::now_v7();
     sqlx::query(
-        "INSERT INTO attachments (id, server_id, asset_id, name, mime, data, uploaded_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        "INSERT INTO attachments (id, server_id, asset_id, name, mime, data, uploaded_by,size)
+         VALUES ($1, $2, $3, $4, $5, $6, $7,$8)",
     )
-    .bind(Uuid::now_v7())
+    .bind(id)
     .bind(parent.server_id)
     .bind(parent.asset_id)
-    .bind(&name)
-    .bind(mime)
-    .bind(&data[..])
-    .bind(&user.email)
+    .bind(state.cipher.encrypt_text(&format!("attachments.name:{id}"), &name)?)
+    .bind(state.cipher.encrypt_text(&format!("attachments.mime:{id}"), &mime)?)
+    .bind(state.cipher.encrypt(&format!("attachments.data:{id}"),&data)?)
+    .bind(state.cipher.encrypt_text(&format!("attachments.uploaded_by:{id}"), &user.email)?)
+    .bind(data.len() as i32)
     .execute(&mut *tx)
     .await?;
     let detail = json!({ "file": name, "size": data.len() });
-    audit::record(&mut tx, Some(&user), "attach", parent.entity(), parent.id(), detail).await?;
+    audit::record(&state.cipher, &mut tx, Some(&user), "attach", parent.entity(), parent.id(), detail).await?;
     tx.commit().await?;
     Ok(StatusCode::CREATED)
 }
@@ -160,14 +166,21 @@ async fn download(
 ) -> ApiResult<impl IntoResponse> {
     let mut db = state.db.acquire().await?;
     parent_of(&mut db, id).await?.check(&mut db, &user, false).await?;
-    let (mime, data): (String, Vec<u8>) =
-        sqlx::query_as("SELECT mime, data FROM attachments WHERE id = $1")
+    let (name, mime, data): (String, String, Vec<u8>) =
+        sqlx::query_as("SELECT name, mime, data FROM attachments WHERE id = $1")
             .bind(id)
             .fetch_one(&mut *db)
             .await?;
+    let name=state.cipher.decrypt_text(&format!("attachments.name:{id}"),&name)?;
+    let mime=state.cipher.decrypt_text(&format!("attachments.mime:{id}"),&mime)?;
+    let data=state.cipher.decrypt(&format!("attachments.data:{id}"),&data)?;
     // Always downloaded, never shown inside the application.
-    let headers =
-        [(header::CONTENT_TYPE, mime), (header::CONTENT_DISPOSITION, "attachment".to_owned())];
+    let safe = crate::security::sanitize_filename(&name);
+    let headers = [
+        (header::CONTENT_TYPE, mime),
+        (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{safe}\"")),
+        (header::CACHE_CONTROL, "no-store".to_owned()),
+    ];
     Ok((headers, data))
 }
 
@@ -183,8 +196,9 @@ async fn remove(
         .bind(id)
         .fetch_one(&mut *tx)
         .await?;
+    let name=state.cipher.decrypt_text(&format!("attachments.name:{id}"),&name)?;
     let detail = json!({ "file": name });
-    audit::record(&mut tx, Some(&user), "detach", parent.entity(), parent.id(), detail).await?;
+    audit::record(&state.cipher, &mut tx, Some(&user), "detach", parent.entity(), parent.id(), detail).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

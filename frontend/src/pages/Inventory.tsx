@@ -5,19 +5,20 @@ import { api } from "../api/client";
 import { useRefresh } from "../api/queries";
 import type { CheckResult, InventoryItem, InventorySummary } from "../api/types";
 import { toast } from "../components/toast";
-import { ActionButton, Button, Empty, Loaded, Panel, Status, Tabs, order } from "../components/ui";
+import { ActionButton, Button, Empty, Loaded, Panel, Status, Tabs } from "../components/ui";
 import { date, deviceName, matches } from "../lib/format";
+import { useT } from "../lib/i18n";
 import type { Tone } from "../lib/labels";
 import { useMe } from "../me";
 
-const RESULTS: Record<CheckResult, [string, Tone]> = {
-  pending: ["Chưa kiểm", "off"],
-  found: ["Có", "ok"],
-  missing: ["Thiếu", "error"],
-  mismatch: ["Sai thông tin", "warn"],
-};
-
 export function Inventory() {
+  const t = useT();
+  const results: Record<CheckResult, [string, Tone]> = {
+    pending: [t("Chưa kiểm", "Pending"), "off"],
+    found: [t("Có", "Found"), "ok"],
+    missing: [t("Thiếu", "Missing"), "error"],
+    mismatch: [t("Sai thông tin", "Mismatch"), "warn"],
+  };
   const { id = "" } = useParams();
   const { can } = useMe();
   const client = useQueryClient();
@@ -41,7 +42,7 @@ export function Inventory() {
       await api("PUT", `/inventories/${id}/items/${item.asset_id}`, { result: next.result, note: next.note });
     } catch (error) {
       put(item);
-      toast(error instanceof Error ? error.message : "Chưa lưu được.");
+      toast(error instanceof Error ? error.message : t("Chưa lưu được.", "Could not save."));
     }
   };
 
@@ -50,26 +51,33 @@ export function Inventory() {
       <div className="cluster">
         <div className="flex-1">
           <Link className="link" to="/assets">
-            PC và thiết bị
+            {t("PC và thiết bị", "PCs & devices")}
           </Link>
-          <h1>{summary?.name ?? "Kiểm kê"}</h1>
+          <h1>{summary?.name ?? t("Kiểm kê", "Inventory")}</h1>
           {summary && (
             <p className="text-muted">
-              Bắt đầu {date(summary.created_at)}
-              {summary.closed_at && `, chốt ${date(summary.closed_at)}`}
+              {t(`Bắt đầu ${date(summary.created_at)}`, `Started ${date(summary.created_at)}`)}
+              {summary.closed_at && t(`, chốt ${date(summary.closed_at)}`, `, closed ${date(summary.closed_at)}`)}
             </p>
           )}
         </div>
         {open && (
           <ActionButton
-            ask={count("pending") ? `Còn ${count("pending")} thiết bị chưa kiểm. Chốt rồi thì không sửa được nữa.` : "Chốt rồi thì không sửa được nữa."}
+            ask={
+              count("pending")
+                ? t(
+                    `Còn ${count("pending")} thiết bị chưa kiểm. Chốt rồi thì không sửa được nữa.`,
+                    `${count("pending")} devices are still unchecked. Once closed, it cannot be edited.`,
+                  )
+                : t("Chốt rồi thì không sửa được nữa.", "Once closed, it cannot be edited.")
+            }
             action={async () => {
               await api("POST", `/inventories/${id}/close`);
               await refresh();
-              toast("Đã chốt đợt kiểm kê");
+              toast(t("Đã chốt đợt kiểm kê", "Inventory closed"));
             }}
           >
-            Chốt kiểm kê
+            {t("Chốt kiểm kê", "Close inventory")}
           </ActionButton>
         )}
       </div>
@@ -77,16 +85,16 @@ export function Inventory() {
         <i style={{ width: `${((all.length - count("pending")) / Math.max(1, all.length)) * 100}%` }} />
       </span>
       <Tabs<"all" | CheckResult>
-        label="Kết quả"
+        label={t("Kết quả", "Result")}
         value={tab}
         onChange={setTab}
-        items={[["all", `Tất cả ${all.length}`], ...(Object.keys(RESULTS) as CheckResult[]).map((key) => [key, `${RESULTS[key][0]} ${count(key)}`] as [CheckResult, string])]}
+        items={[["all", `${t("Tất cả", "All")} (${all.length})`], ...(Object.keys(results) as CheckResult[]).map((key) => [key, `${results[key][0]} (${count(key)})`] as [CheckResult, string])]}
       />
       <input
         className="input !w-[260px]"
         type="search"
-        aria-label="Tìm trong đợt kiểm kê"
-        placeholder="Mã, model, người giữ, vị trí"
+        aria-label={t("Tìm trong đợt kiểm kê", "Search inventory")}
+        placeholder={t("Mã, model, người giữ, vị trí", "Tag, model, holder, location")}
         value={query}
         onChange={(event) => setQuery(event.target.value)}
       />
@@ -97,17 +105,17 @@ export function Inventory() {
               <table className="table min-w-[860px]">
                 <thead>
                   <tr>
-                    <th className="w-[11%]">Mã</th>
-                    <th>Thiết bị</th>
-                    <th className="w-[16%]">Người giữ</th>
-                    <th className="w-[13%]">Vị trí</th>
-                    <th className="w-[25%]">Kết quả</th>
-                    <th className="w-[17%]">Ghi chú</th>
+                    <th className="w-[11%]">{t("Mã", "Tag")}</th>
+                    <th>{t("Thiết bị", "Device")}</th>
+                    <th className="w-[16%]">{t("Người giữ", "Holder")}</th>
+                    <th className="w-[13%]">{t("Vị trí", "Location")}</th>
+                    <th className="w-[25%]">{t("Kết quả", "Result")}</th>
+                    <th className="w-[17%]">{t("Ghi chú", "Note")}</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {shown.map((item, index) => (
-                    <tr key={item.asset_id} style={order(index)}>
+                  {shown.map((item) => (
+                    <tr key={item.asset_id}>
                       <th className="mono">
                         <Link className="link" to={`/assets/${item.asset_id}`}>
                           {item.tag}
@@ -118,22 +126,22 @@ export function Inventory() {
                       <td>{item.location}</td>
                       <td>
                         {open ? (
-                          <span className="flex gap-1" role="group" aria-label={`Kết quả ${item.tag}`}>
+                          <span className="flex gap-1" role="group" aria-label={t(`Kết quả ${item.tag}`, `Result for ${item.tag}`)}>
                             {(["found", "missing", "mismatch"] as const).map((key) => (
                               <Button key={key} small active={item.result === key} onClick={() => mark(item, { result: item.result === key ? "pending" : key })}>
-                                {RESULTS[key][0]}
+                                {results[key][0]}
                               </Button>
                             ))}
                           </span>
                         ) : (
-                          <Status tone={RESULTS[item.result][1]}>{RESULTS[item.result][0]}</Status>
+                          <Status tone={results[item.result][1]}>{results[item.result][0]}</Status>
                         )}
                       </td>
                       <td>
                         {open ? (
                           <input
                             className="input !h-6"
-                            aria-label={`Ghi chú ${item.tag}`}
+                            aria-label={t(`Ghi chú ${item.tag}`, `Note for ${item.tag}`)}
                             defaultValue={item.note}
                             onBlur={(event) => event.target.value !== item.note && mark(item, { note: event.target.value })}
                           />
@@ -147,7 +155,7 @@ export function Inventory() {
               </table>
             </div>
           ) : (
-            <Empty title="Không có thiết bị nào ở mục này" />
+            <Empty title={t("Không có thiết bị nào ở mục này", "No devices in this category")} />
           )
         }
       </Loaded>

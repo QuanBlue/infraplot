@@ -1,6 +1,7 @@
 import {
   type ButtonHTMLAttributes,
   type CSSProperties,
+  type ChangeEvent,
   type InputHTMLAttributes,
   type ReactNode,
   type SelectHTMLAttributes,
@@ -10,12 +11,20 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
+import { Link, useBlocker } from "react-router";
 import { ApiError } from "../api/client";
+import { number } from "../lib/format";
+import { useI18n, useLang, useT } from "../lib/i18n";
 import type { Tone } from "../lib/labels";
+import { Dropdown, type DropdownOption, optionsFromChildren } from "./Dropdown";
 import { Icon } from "./Icon";
+
+export { Dropdown, type DropdownOption };
 import { toast } from "./toast";
 
 const variants = {
@@ -57,6 +66,7 @@ export function ActionButton({
   children,
   ...props
 }: Omit<ButtonProps, "onClick"> & { action: () => Promise<unknown>; ask?: string }) {
+  const t = useT();
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -74,13 +84,13 @@ export function ActionButton({
   };
   if (asking) {
     return (
-      <div role="alertdialog" aria-label="Xác nhận" className="swap flex flex-col gap-2">
+      <div role="alertdialog" aria-label={t("Xác nhận", "Confirm")} className="swap flex flex-col gap-2">
         <p>{ask}</p>
         <div className="cluster">
           <Button {...props} autoFocus disabled={busy} onClick={run}>
-            {busy ? "Đang xử lý…" : children}
+            {busy ? t("Đang xử lý…", "Processing…") : children}
           </Button>
-          <Button onClick={() => setAsking(false)}>Hủy</Button>
+          <Button onClick={() => setAsking(false)}>{t("Hủy", "Cancel")}</Button>
         </div>
       </div>
     );
@@ -96,10 +106,11 @@ export function ActionButton({
 }
 
 export function ErrorMessage({ error }: { error: unknown }) {
+  const t = useT();
   if (!error) return null;
   return (
     <p role="alert" className="notice notice--error">
-      {error instanceof Error ? error.message : "Đã có lỗi xảy ra."}
+      {error instanceof Error ? error.message : t("Đã có lỗi xảy ra.", "Something went wrong.")}
     </p>
   );
 }
@@ -117,6 +128,7 @@ type FormProps = {
 
 /** Collects values by field name and shows API errors next to the field that caused them. */
 export function Form({ children, submit, onSubmit, actions, danger }: FormProps) {
+  const t = useT();
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const form = useRef<HTMLFormElement>(null);
@@ -147,7 +159,7 @@ export function Form({ children, submit, onSubmit, actions, danger }: FormProps)
       <FormError value={known ? fieldError : null}>{children}</FormError>
       <div className="cluster">
         <Button type="submit" variant={danger ? "danger" : "primary"} disabled={busy}>
-          {busy ? "Đang xử lý…" : submit}
+          {busy ? t("Đang xử lý…", "Processing…") : submit}
         </Button>
         {actions}
       </div>
@@ -180,20 +192,173 @@ export function useField(name: string, hint?: ReactNode) {
 type FieldProps = { label: string; name: string; hint?: ReactNode };
 
 function Label({ id, label, required }: { id: string; label: string; required?: boolean }) {
+  const t = useT();
   return (
     <label htmlFor={id}>
       {label}
-      {required && <span className="font-normal text-muted"> (bắt buộc)</span>}
+      {required && <span className="font-normal text-muted"> {t("(bắt buộc)", "(required)")}</span>}
     </label>
+  );
+}
+
+function PasswordInput(props: InputHTMLAttributes<HTMLInputElement>) {
+  const t = useT();
+  const [visible, setVisible] = useState(false);
+  const action = visible ? t("Ẩn mật khẩu", "Hide password") : t("Hiện mật khẩu", "Show password");
+  return (
+    <div className="password">
+      <input {...props} type={visible ? "text" : "password"} spellCheck={false} autoCapitalize="none" />
+      <button type="button" aria-label={action} aria-controls={props.id} title={action} onClick={() => setVisible(!visible)}>
+        <Icon name={visible ? "eyeOff" : "eye"} size={16} />
+      </button>
+    </div>
   );
 }
 
 export function Field({ label, name, hint, className = "", ...props }: FieldProps & InputHTMLAttributes<HTMLInputElement>) {
   const field = useField(name, hint);
+  const input = { ...props, ...field.props, className: `input ${className}` };
   return (
     <div className="form-field">
       <Label id={field.id} label={label} required={props.required} />
-      <input {...props} {...field.props} className={`input ${className}`} />
+      {props.type === "password" ? <PasswordInput {...input} /> : <input {...input} />}
+      {field.note}
+    </div>
+  );
+}
+
+const OTP_LENGTH = 6;
+const OTP_INDICES = [0, 1, 2, 3, 4, 5] as const;
+
+export function OtpField({
+  label,
+  name = "code",
+  hint,
+  autoSubmit = true,
+  autoFocus = true,
+}: {
+  label: string;
+  name?: string;
+  hint?: ReactNode;
+  autoSubmit?: boolean;
+  autoFocus?: boolean;
+}) {
+  const t = useT();
+  const field = useField(name, hint);
+  const [digits, setDigits] = useState<string[]>(() => Array(OTP_LENGTH).fill(""));
+  const boxes = useRef<Array<HTMLInputElement | null>>([]);
+  const hidden = useRef<HTMLInputElement>(null);
+
+  const commit = (next: string[], focusIndex?: number) => {
+    setDigits(next);
+    const code = next.join("");
+    if (hidden.current) hidden.current.value = code;
+    if (focusIndex !== undefined) {
+      boxes.current[Math.max(0, Math.min(OTP_LENGTH - 1, focusIndex))]?.focus();
+    }
+    if (autoSubmit && code.length === OTP_LENGTH && /^\d{6}$/.test(code)) {
+      hidden.current?.form?.requestSubmit();
+    }
+  };
+
+  const handleChange = (index: number, raw: string) => {
+    const clean = raw.replace(/\D/g, "");
+    if (!clean) {
+      const next = [...digits];
+      next[index] = "";
+      commit(next);
+      return;
+    }
+    if (clean.length === 1) {
+      const next = [...digits];
+      next[index] = clean;
+      commit(next, index < OTP_LENGTH - 1 ? index + 1 : index);
+      return;
+    }
+    const start = clean.length >= OTP_LENGTH ? 0 : index;
+    const next = [...digits];
+    for (let offset = 0; offset < clean.length && start + offset < OTP_LENGTH; offset++) {
+      next[start + offset] = clean[offset] ?? "";
+    }
+    const target = Math.min(OTP_LENGTH - 1, start + clean.length);
+    commit(next, target);
+  };
+
+  const handleKeyDown = (index: number, event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Backspace") {
+      if (digits[index]) {
+        event.preventDefault();
+        const next = [...digits];
+        next[index] = "";
+        commit(next, index);
+      } else if (index > 0) {
+        event.preventDefault();
+        const next = [...digits];
+        next[index - 1] = "";
+        commit(next, index - 1);
+      }
+    } else if (event.key === "ArrowLeft" && index > 0) {
+      event.preventDefault();
+      boxes.current[index - 1]?.focus();
+    } else if (event.key === "ArrowRight" && index < OTP_LENGTH - 1) {
+      event.preventDefault();
+      boxes.current[index + 1]?.focus();
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      boxes.current[0]?.focus();
+    } else if (event.key === "End") {
+      event.preventDefault();
+      boxes.current[OTP_LENGTH - 1]?.focus();
+    }
+  };
+
+  const handlePaste = (index: number, event: React.ClipboardEvent<HTMLInputElement>) => {
+    const clean = event.clipboardData.getData("text").replace(/\D/g, "").slice(0, OTP_LENGTH);
+    if (!clean) return;
+    event.preventDefault();
+    const start = clean.length >= OTP_LENGTH ? 0 : index;
+    const next = [...digits];
+    for (let offset = 0; offset < clean.length && start + offset < OTP_LENGTH; offset++) {
+      next[start + offset] = clean[offset] ?? "";
+    }
+    const target = Math.min(OTP_LENGTH - 1, start + clean.length);
+    commit(next, target);
+  };
+
+  return (
+    <div className="form-field">
+      <label htmlFor={field.id}>{label}</label>
+      <input ref={hidden} type="hidden" name={name} value={digits.join("")} />
+      <div className="otp-boxes" role="group" aria-label={label}>
+        {OTP_INDICES.map((i) => {
+          const val = digits[i] ?? "";
+          return (
+            <input
+              key={i}
+              ref={(el) => {
+                boxes.current[i] = el;
+              }}
+              id={i === 0 ? field.id : undefined}
+              type="text"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              autoComplete={i === 0 ? "one-time-code" : "off"}
+              maxLength={OTP_LENGTH}
+              value={val}
+              autoFocus={autoFocus && i === 0}
+              data-autofocus={autoFocus && i === 0 ? "true" : undefined}
+              aria-invalid={field.props["aria-invalid"]}
+              aria-describedby={field.props["aria-describedby"]}
+              aria-label={t(`Chữ số ${i + 1} trên 6`, `Digit ${i + 1} of 6`)}
+              className={`otp-box ${val ? "is-filled" : ""}`}
+              onChange={(event) => handleChange(i, event.currentTarget.value)}
+              onKeyDown={(event) => handleKeyDown(i, event)}
+              onPaste={(event) => handlePaste(i, event)}
+              onFocus={(event) => event.currentTarget.select()}
+            />
+          );
+        })}
+      </div>
       {field.note}
     </div>
   );
@@ -210,12 +375,27 @@ export function TextField({ label, name, hint, ...props }: FieldProps & Textarea
   );
 }
 
-export function SelectField({ label, name, hint, ...props }: FieldProps & SelectHTMLAttributes<HTMLSelectElement>) {
+export function SelectField({ label, name, hint, children, value, defaultValue, onChange, disabled, required, className = "" }: FieldProps & SelectHTMLAttributes<HTMLSelectElement>) {
   const field = useField(name, hint);
+  const options = useMemo(() => optionsFromChildren(children), [children]);
   return (
     <div className="form-field">
-      <Label id={field.id} label={label} required={props.required} />
-      <select {...props} {...field.props} className="input" />
+      <Label id={field.id} label={label} required={required} />
+      <Dropdown
+        id={field.id}
+        name={name}
+        options={options}
+        value={value !== undefined ? String(value) : undefined}
+        defaultValue={defaultValue !== undefined ? String(defaultValue) : undefined}
+        disabled={disabled}
+        required={required}
+        className={className}
+        aria-invalid={field.props["aria-invalid"]}
+        aria-describedby={field.props["aria-describedby"]}
+        onChange={(next) => {
+          onChange?.({ target: { value: next }, currentTarget: { value: next } } as ChangeEvent<HTMLSelectElement>);
+        }}
+      />
       {field.note}
     </div>
   );
@@ -227,29 +407,37 @@ export function Dialog({
   onClose,
   children,
   wide,
+  className = "",
 }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
   wide?: boolean;
+  className?: string;
 }) {
+  const t = useT();
   const dialog = useRef<HTMLDialogElement>(null);
   const id = useId();
-  useEffect(() => dialog.current?.showModal(), []);
+  useEffect(() => {
+    const el = dialog.current;
+    if (!el) return;
+    el.showModal();
+    el.querySelector<HTMLElement>("[data-autofocus]")?.focus();
+  }, []);
   return (
     <dialog
       ref={dialog}
       aria-labelledby={id}
       onClose={onClose}
       onMouseDown={(event) => event.target === event.currentTarget && dialog.current?.close()}
-      className={`sheet ${wide ? "sheet--wide" : ""}`}
+      className={`sheet ${wide ? "sheet--wide" : ""} ${className}`}
     >
-      <div className="flex flex-col gap-3.5" onMouseDown={(event) => event.stopPropagation()}>
+      <div className="flex min-h-0 flex-[1_1_auto] flex-col gap-3.5" onMouseDown={(event) => event.stopPropagation()}>
         <div className="flex items-start gap-2">
           <h2 id={id} className="flex-1 !text-[17px]">
             {title}
           </h2>
-          <IconButton label="Đóng" className="-mt-1 -mr-2" onClick={() => dialog.current?.close()}>
+          <IconButton label={t("Đóng", "Close")} className="-mt-1 -mr-2" onClick={() => dialog.current?.close()}>
             <Icon name="close" />
           </IconButton>
         </div>
@@ -260,25 +448,38 @@ export function Dialog({
 }
 
 export function CopyButton({ value, small }: { value: string; small?: boolean }) {
+  const t = useT();
+  const [copied, setCopied] = useState(false);
+  const denied = t("Trình duyệt không cho chép. Hãy chọn và chép bằng tay.", "Clipboard access denied. Please select and copy manually.");
+  const label = copied ? t("Đã chép", "Copied") : t("Sao chép", "Copy");
   return (
     <Button
       small={small}
+      variant="quiet"
+      className="!px-1.5"
+      aria-label={label}
+      title={label}
       onClick={() =>
         navigator.clipboard
           ? navigator.clipboard.writeText(value).then(
-              () => toast(value.length > 40 ? "Đã chép" : `Đã chép ${value}`),
-              () => toast("Trình duyệt không cho chép. Hãy chọn và chép bằng tay."),
+              () => {
+                setCopied(true);
+                setTimeout(() => setCopied(false), 1500);
+                toast(value.length > 40 ? t("Đã chép", "Copied") : t(`Đã chép ${value}`, `Copied ${value}`));
+              },
+              () => toast(denied),
             )
-          : toast("Trình duyệt không cho chép. Hãy chọn và chép bằng tay.")
+          : toast(denied)
       }
     >
-      Chép
+      <Icon name={copied ? "check" : "copy"} size={14} className={copied ? "text-ok" : "text-muted"} />
     </Button>
   );
 }
 
 /** A value shown only once, such as a one-time password. */
 export function Secret({ value }: { value: string }) {
+  const t = useT();
   const [copied, setCopied] = useState(false);
   return (
     <div className="flex items-start gap-2">
@@ -293,7 +494,7 @@ export function Secret({ value }: { value: string }) {
           )
         }
       >
-        {copied ? "Đã chép" : "Chép"}
+        {copied ? t("Đã chép", "Copied") : t("Chép", "Copy")}
       </Button>
     </div>
   );
@@ -393,6 +594,7 @@ export function QuickPanel({
   children: ReactNode;
   width?: number;
 }) {
+  const t = useT();
   useEffect(() => {
     const close = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !document.querySelector("dialog[open]")) onClose();
@@ -407,7 +609,7 @@ export function QuickPanel({
           <h2 className="!text-[17px] !leading-6 [overflow-wrap:anywhere]">{title}</h2>
           {status}
         </div>
-        <IconButton label="Đóng" className="-mt-1 -mr-2" onClick={onClose}>
+        <IconButton label={t("Đóng", "Close")} className="-mt-1 -mr-2" onClick={onClose}>
           <Icon name="close" />
         </IconButton>
       </div>
@@ -425,23 +627,25 @@ export function Row({ label, children, mono }: { label: ReactNode; children: Rea
   );
 }
 
-export function Loading({ rows = 8, label = "Đang tải" }: { rows?: number; label?: string }) {
+/** The logo with its link being drawn, centred in whatever space is waiting. */
+export function Loading() {
+  const t = useT();
   return (
-    <div role="status" aria-label={label} className="flex flex-col">
-      {Array.from({ length: rows }, (_, row) => (
-        <div key={row} className="grid h-[33px] grid-cols-[2fr_1fr_1.5fr_1fr] items-center gap-6 border-b border-border">
-          {[70, 80, 55, 60].map((width, cell) => (
-            <span key={cell} className="skeleton" style={{ width: `${width - ((row * 7 + cell * 11) % 25)}%`, "--i": row } as CSSProperties} />
-          ))}
-        </div>
-      ))}
+    <div role="status" className="loading">
+      <svg width={40} height={40} viewBox="0 0 32 32" aria-hidden="true">
+        <path className="loading-track" d="M15 10h7v7" />
+        <path className="loading-link" d="M15 10h7v7" pathLength={1} />
+        <rect x="5" y="5" width="10" height="10" rx="2" />
+        <rect className="loading-end" x="17" y="17" width="10" height="10" rx="2" />
+      </svg>
+      <span>{t("Đang tải…", "Loading…")}</span>
     </div>
   );
 }
 
 export function Empty({ title, children }: { title: string; children?: ReactNode }) {
   return (
-    <div className="enter flex flex-col items-center gap-2 px-6 py-12 text-center">
+    <div className="flex flex-col items-center gap-2 px-6 py-12 text-center">
       <b>{title}</b>
       {children && <div className="flex max-w-[420px] flex-col items-center gap-3 text-muted">{children}</div>}
     </div>
@@ -456,29 +660,42 @@ export function Loaded<T>({
   query: { data: T | undefined; error: unknown; isPending: boolean; refetch: () => unknown };
   children: (data: T) => ReactNode;
 }) {
+  const t = useT();
   if (query.data !== undefined) return children(query.data);
   if (query.isPending) return <Loading />;
   const { error } = query;
   if (error instanceof ApiError && error.status === 403) {
-    return <Empty title="Bạn chưa có quyền xem mục này">Nhờ quản trị viên cấp quyền nếu bạn cần dùng.</Empty>;
+    return (
+      <Empty title={t("Bạn chưa có quyền xem mục này", "You don't have permission to view this")}>
+        {t("Nhờ quản trị viên cấp quyền nếu bạn cần dùng.", "Ask an administrator to grant access if you need it.")}
+      </Empty>
+    );
   }
   if (error instanceof ApiError && error.status === 404) {
-    return <Empty title="Không tìm thấy">Mục này không tồn tại, hoặc bạn không có quyền xem.</Empty>;
+    return (
+      <Empty title={t("Không tìm thấy", "Not found")}>
+        {t("Mục này không tồn tại, hoặc bạn không có quyền xem.", "This item doesn't exist, or you don't have access to it.")}
+      </Empty>
+    );
   }
   return (
-    <Empty title="Chưa tải được dữ liệu">
-      <span>{error instanceof Error ? error.message : "Máy chủ không phản hồi."} Dữ liệu của bạn không bị mất.</span>
+    <Empty title={t("Chưa tải được dữ liệu", "Could not load data")}>
+      <span>
+        {error instanceof Error ? error.message : t("Máy chủ không phản hồi.", "The server did not respond.")}{" "}
+        {t("Dữ liệu của bạn không bị mất.", "Your data is safe.")}
+      </span>
       <Button variant="primary" onClick={() => query.refetch()}>
-        Thử lại
+        {t("Thử lại", "Retry")}
       </Button>
     </Empty>
   );
 }
 
-/** Counts up to a number once, so a changed total catches the eye. */
+/** Counts to the new number when a total changes while on screen. */
 export function Count({ value }: { value: number }) {
+  useLang();
   const [shown, setShown] = useState(value);
-  const last = useRef(0);
+  const last = useRef(value);
   useEffect(() => {
     const from = last.current;
     last.current = value;
@@ -491,7 +708,25 @@ export function Count({ value }: { value: number }) {
     });
     return () => cancelAnimationFrame(frame);
   }, [value]);
-  return <b className="tabular-nums">{shown.toLocaleString("vi-VN")}</b>;
+  return <b className="tabular-nums">{number(shown)}</b>;
+}
+
+/** Compact VI / EN toggle for public screens and toolbars. */
+export function LangSwitch({ className = "", small = true }: { className?: string; small?: boolean }) {
+  const { lang, setLang, t } = useI18n();
+  return (
+    <Button
+      variant="quiet"
+      small={small}
+      className={`mono ${className}`}
+      aria-label={t("Chuyển sang tiếng Anh", "Switch to Vietnamese")}
+      title={t("Chuyển sang tiếng Anh (EN)", "Switch to Vietnamese (VI)")}
+      onClick={() => setLang(lang === "vi" ? "en" : "vi")}
+    >
+      <Icon name="globe" size={14} />
+      <span>{lang === "vi" ? "VI" : "EN"}</span>
+    </Button>
+  );
 }
 
 export function Popover({ label, open, onClose, children, className = "" }: { label: string; open: boolean; onClose: () => void; children: ReactNode; className?: string }) {
@@ -518,5 +753,384 @@ export function Popover({ label, open, onClose, children, className = "" }: { la
   );
 }
 
-/** CSS order for staggered entrances. */
-export const order = (index: number) => ({ "--i": index }) as CSSProperties;
+export function ExportMenu({
+  onExport,
+  disabled,
+  variant = "secondary",
+  label,
+  busy: externalBusy,
+}: {
+  onExport: (format: "xlsx" | "csv") => Promise<unknown> | void;
+  disabled?: boolean;
+  variant?: "secondary" | "primary";
+  label?: string;
+  busy?: string | null;
+}) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const [internalBusy, setInternalBusy] = useState(false);
+  const isBusy = !!externalBusy || internalBusy;
+  const run = async (format: "xlsx" | "csv") => {
+    setOpen(false);
+    setInternalBusy(true);
+    try {
+      await onExport(format);
+    } finally {
+      setInternalBusy(false);
+    }
+  };
+  return (
+    <div className="relative inline-flex">
+      <Button
+        variant={variant}
+        disabled={disabled || isBusy}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        onClick={() => setOpen((was) => !was)}
+      >
+        <Icon name="download" size={14} />
+        <span>{isBusy ? t("Đang xuất…", "Exporting…") : label ?? "Export"}</span>
+        <Icon name="down" size={13} className={`transition-transform ${open ? "rotate-180" : ""}`} />
+      </Button>
+      <Popover label={t("Chọn định dạng xuất", "Choose export format")} open={open} onClose={() => setOpen(false)} className="top-[calc(100%+6px)] right-0 w-[184px]">
+        <button type="button" className="export-menu-item" onClick={() => void run("xlsx")}>
+          <span className="export-menu-item__title">Excel</span>
+          <span className="export-menu-item__ext">.xlsx</span>
+        </button>
+        <button type="button" className="export-menu-item" onClick={() => void run("csv")}>
+          <span className="export-menu-item__title">CSV</span>
+          <span className="export-menu-item__ext">.csv</span>
+        </button>
+      </Popover>
+    </div>
+  );
+}
+
+const DEFAULT_PAGE_SIZES = [10, 15, 25, 50, 100] as const;
+
+export function usePagination<T>(items: T[], defaultSize = 25) {
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(defaultSize);
+  const total = items.length;
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  const safePage = Math.min(page, pages - 1);
+  const start = safePage * pageSize;
+  return {
+    items: items.slice(start, start + pageSize),
+    page: safePage,
+    pages,
+    pageSize,
+    total,
+    start,
+    end: Math.min(start + pageSize, total),
+    setPage,
+    setPageSize: (next: number) => {
+      setPageSize(next);
+      setPage(0);
+    },
+  };
+}
+
+export function Pagination({
+  page,
+  pages,
+  pageSize,
+  total,
+  start,
+  end,
+  onPage,
+  onPageSize,
+  unit,
+  extra,
+}: {
+  page: number;
+  pages: number;
+  pageSize: number;
+  total: number;
+  start: number;
+  end: number;
+  onPage: (page: number) => void;
+  onPageSize: (size: number) => void;
+  unit?: string;
+  extra?: ReactNode;
+}) {
+  const t = useT();
+  const label = unit ?? t("mục", "items");
+  return (
+    <div className="pagination-bar">
+      <span className="text-muted tabular-nums">
+        {total > 0
+          ? t(`Đang hiện ${number(start + 1)}–${number(end)} / ${number(total)} ${label}`, `Showing ${number(start + 1)}–${number(end)} of ${number(total)} ${label}`)
+          : t(`0 ${label}`, `0 ${label}`)}
+      </span>
+      <div className="flex flex-wrap items-center gap-2">
+        {extra}
+        <label className="flex items-center gap-1.5 text-[12px] text-muted">
+          <span>{t("Hiển thị", "Rows")}</span>
+          <Dropdown
+            compact
+            className="!w-[68px]"
+            aria-label={t("Số dòng mỗi trang", "Rows per page")}
+            value={String(pageSize)}
+            options={DEFAULT_PAGE_SIZES.map((size) => ({ value: String(size), label: String(size) }))}
+            onChange={(next) => onPageSize(Number(next))}
+          />
+        </label>
+        {pages > 1 && (
+          <div className="flex items-center gap-1">
+            <Button
+              small
+              className="!w-7 !px-0"
+              aria-label={t("Trang trước", "Previous page")}
+              title={t("Trang trước", "Previous page")}
+              disabled={page === 0}
+              onClick={() => onPage(page - 1)}
+            >
+              <Icon name="right" size={14} className="rotate-180" />
+            </Button>
+            <span className="px-1.5 text-[12px] text-muted tabular-nums">
+              {page + 1}/{pages}
+            </span>
+            <Button
+              small
+              className="!w-7 !px-0"
+              aria-label={t("Trang sau", "Next page")}
+              title={t("Trang sau", "Next page")}
+              disabled={page >= pages - 1}
+              onClick={() => onPage(page + 1)}
+            >
+              <Icon name="right" size={14} />
+            </Button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Guards against losing unsaved edits in side panels or forms when closing,
+ * switching items/tabs, or navigating to another route.
+ */
+export function useUnsavedGuard({
+  dirty,
+  onSave,
+  onDiscard,
+}: {
+  dirty: boolean;
+  onSave: () => Promise<boolean>;
+  onDiscard?: () => void;
+}) {
+  const t = useT();
+  const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
+  const [saving, setSaving] = useState(false);
+  const blocker = useBlocker(dirty);
+
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
+  const guard = (action: () => void) => {
+    if (!dirty) {
+      action();
+      return;
+    }
+    setPendingAction(() => action);
+  };
+
+  const open = blocker.state === "blocked" || pendingAction !== null;
+
+  const stay = () => {
+    setPendingAction(null);
+    if (blocker.state === "blocked") blocker.reset();
+  };
+
+  const discard = () => {
+    const next = pendingAction;
+    setPendingAction(null);
+    onDiscard?.();
+    if (blocker.state === "blocked") blocker.proceed();
+    else next?.();
+  };
+
+  const saveAndContinue = async () => {
+    setSaving(true);
+    try {
+      const ok = await onSave();
+      if (!ok) return;
+      const next = pendingAction;
+      setPendingAction(null);
+      if (blocker.state === "blocked") blocker.proceed();
+      else next?.();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const modal = open ? (
+    <Dialog title={t("Có thay đổi chưa lưu", "Unsaved changes")} onClose={stay}>
+      <p className="text-muted">
+        {t(
+          "Bạn đang chỉnh sửa thông tin nhưng chưa lưu. Bạn muốn lưu trước khi rời đi hay bỏ các thay đổi?",
+          "You have unsaved edits. Would you like to save before leaving or discard your changes?",
+        )}
+      </p>
+      <div className="flex flex-wrap justify-end gap-2 pt-2">
+        <Button disabled={saving} onClick={stay}>
+          {t("Ở lại", "Stay")}
+        </Button>
+        <Button variant="danger" disabled={saving} onClick={discard}>
+          {t("Bỏ thay đổi", "Discard")}
+        </Button>
+        <Button variant="primary" disabled={saving} onClick={() => void saveAndContinue()}>
+          {saving ? t("Đang lưu…", "Saving…") : t("Lưu & tiếp tục", "Save & continue")}
+        </Button>
+      </div>
+    </Dialog>
+  ) : null;
+
+  return { guard, modal };
+}
+
+export type SortState<K extends string = string> = { key: K; dir: "asc" | "desc" } | null;
+
+const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:\/\d+)?$/;
+
+function compareValues(a: string | number | boolean | null | undefined, b: string | number | boolean | null | undefined): number {
+  const emptyA = a === null || a === undefined || a === "";
+  const emptyB = b === null || b === undefined || b === "";
+  if (emptyA && emptyB) return 0;
+  if (emptyA) return 1;
+  if (emptyB) return -1;
+  if (typeof a === "number" && typeof b === "number") return a - b;
+  if (typeof a === "boolean" && typeof b === "boolean") return Number(a) - Number(b);
+  const sa = String(a);
+  const sb = String(b);
+  const ma = IPV4.exec(sa);
+  const mb = IPV4.exec(sb);
+  if (ma && mb) {
+    for (let i = 1; i <= 4; i++) {
+      const diff = Number(ma[i]) - Number(mb[i]);
+      if (diff !== 0) return diff;
+    }
+  }
+  return sa.localeCompare(sb, undefined, { numeric: true, sensitivity: "base" });
+}
+
+export function useSort<T, K extends string>(
+  items: readonly T[],
+  accessor: (item: T, key: K) => string | number | boolean | null | undefined,
+  initial: SortState<K> = null,
+) {
+  const [sort, setSort] = useState<SortState<K>>(initial);
+  const toggle = (key: K) => {
+    setSort((prev) => {
+      if (!prev || prev.key !== key) return { key, dir: "asc" };
+      if (prev.dir === "asc") return { key, dir: "desc" };
+      return null;
+    });
+  };
+  const sorted = useMemo(() => {
+    if (!sort) return [...items];
+    const dir = sort.dir === "asc" ? 1 : -1;
+    return [...items].sort((x, y) => {
+      const ax = accessor(x, sort.key);
+      const ay = accessor(y, sort.key);
+      const emptyX = ax === null || ax === undefined || ax === "";
+      const emptyY = ay === null || ay === undefined || ay === "";
+      if (emptyX && emptyY) return 0;
+      if (emptyX) return 1;
+      if (emptyY) return -1;
+      return compareValues(ax, ay) * dir;
+    });
+  }, [items, sort, accessor]);
+  return { sorted, sort, toggle };
+}
+
+export function SortTh<K extends string>({
+  col,
+  sort,
+  onSort,
+  className = "",
+  children,
+}: {
+  col: K;
+  sort: SortState<K>;
+  onSort: (key: K) => void;
+  className?: string;
+  children: ReactNode;
+}) {
+  const active = sort?.key === col ? sort.dir : null;
+  return (
+    <th className={className} aria-sort={active === "asc" ? "ascending" : active === "desc" ? "descending" : "none"}>
+      <button type="button" className={`sort-th ${active ? "is-active" : ""}`} onClick={() => onSort(col)}>
+        <span className="truncate">{children}</span>
+        <span className="sort-th__arrows" aria-hidden="true">
+          <Icon name="up" size={11} className={active === "desc" ? "rotate-180" : ""} />
+        </span>
+      </button>
+    </th>
+  );
+}
+
+export type CrumbItem = { label: string; to?: string };
+
+let currentCrumbs: readonly CrumbItem[] = [];
+const crumbListeners = new Set<() => void>();
+const notifyCrumbs = () => {
+  for (const fn of crumbListeners) fn();
+};
+
+export function useTopbarCrumbs(): readonly CrumbItem[] {
+  return useSyncExternalStore(
+    (cb) => {
+      crumbListeners.add(cb);
+      return () => crumbListeners.delete(cb);
+    },
+    () => currentCrumbs,
+  );
+}
+
+/** Publishes page breadcrumbs into the Shell topbar (saving vertical page space). */
+export function Breadcrumb({ items }: { items: readonly CrumbItem[] }) {
+  const key = items.map((i) => `${i.label}|${i.to ?? ""}`).join("\0");
+  useEffect(() => {
+    currentCrumbs = items;
+    notifyCrumbs();
+    return () => {
+      currentCrumbs = [];
+      notifyCrumbs();
+    };
+  }, [key]);
+  return null;
+}
+
+export function TopbarBreadcrumb({ items }: { items: readonly CrumbItem[] }) {
+  if (!items.length) return null;
+  return (
+    <nav className="app-crumb" aria-label="Breadcrumb">
+      {items.map((item, idx) => {
+        const last = idx === items.length - 1;
+        return (
+          <span key={`${item.label}-${idx}`} className="app-crumb__seg">
+            {idx > 0 && <Icon name="right" size={13} className="app-crumb__sep" />}
+            {item.to && !last ? (
+              <Link to={item.to} className="app-crumb__link">
+                {item.label}
+              </Link>
+            ) : (
+              <span className="app-crumb__cur">{item.label}</span>
+            )}
+          </span>
+        );
+      })}
+    </nav>
+  );
+}
+

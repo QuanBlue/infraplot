@@ -1,43 +1,80 @@
 import type { AuditEntry } from "../api/types";
-import { ACTIONS, ENTITIES } from "./labels";
+import { type Lang, getLang } from "./i18n";
+import { actionLabels, entityLabels } from "./labels";
 
-const FIELDS: Record<string, string> = {
-  name: "tên",
-  code: "mã",
-  vmid: "VMID",
-  source_id: "nguồn",
-  project_id: "dự án",
-  owner_id: "owner",
-  bo_id: "BO",
-  role_id: "chức năng",
-  location_id: "vị trí",
-  environment: "môi trường",
-  status: "trạng thái",
-  os: "hệ điều hành",
-  cpu: "CPU",
-  ram_gb: "RAM",
-  disk_gb: "ổ đĩa",
-  access: "cách truy cập",
-  note: "ghi chú",
-  review_months: "chu kỳ rà soát",
-  ips: "IP",
-  ports: "port",
-  depends_on: "phụ thuộc",
-  description: "mô tả",
-  archived: "lưu trữ",
-  role: "vai trò",
-  active: "hoạt động",
-  permissions: "quyền",
-  holder_id: "người giữ",
-  email: "email",
+const FIELDS_BY_LANG: Record<Lang, Record<string, string>> = {
+  vi: {
+    name: "tên",
+    code: "mã",
+    vmid: "VMID",
+    source_id: "nguồn",
+    project_id: "dự án",
+    owner_id: "owner",
+    bo_id: "BO",
+    role_id: "chức năng",
+    location_id: "vị trí",
+    environment: "môi trường",
+    status: "trạng thái",
+    os: "hệ điều hành",
+    cpu: "CPU",
+    ram_gb: "RAM",
+    disk_gb: "ổ đĩa",
+    access: "cách truy cập",
+    note: "ghi chú",
+    review_months: "chu kỳ rà soát",
+    ips: "IP",
+    ports: "port",
+    depends_on: "phụ thuộc",
+    description: "mô tả",
+    archived: "lưu trữ",
+    role: "vai trò",
+    active: "hoạt động",
+    permissions: "quyền",
+    holder_id: "người giữ",
+    email: "email",
+  },
+  en: {
+    name: "name",
+    code: "code",
+    vmid: "VMID",
+    source_id: "source",
+    project_id: "project",
+    owner_id: "owner",
+    bo_id: "BO",
+    role_id: "role",
+    location_id: "location",
+    environment: "environment",
+    status: "status",
+    os: "OS",
+    cpu: "CPU",
+    ram_gb: "RAM",
+    disk_gb: "disk",
+    access: "access",
+    note: "note",
+    review_months: "review cycle",
+    ips: "IPs",
+    ports: "ports",
+    depends_on: "dependencies",
+    description: "description",
+    archived: "archived",
+    role: "role",
+    active: "active",
+    permissions: "permissions",
+    holder_id: "holder",
+    email: "email",
+  },
 };
+
 const IGNORED = ["version", "updated_at", "created_at", "id", "reviewed_at"];
 
 type Values = Record<string, unknown>;
 const isValues = (value: unknown): value is Values => typeof value === "object" && value !== null;
 
 /** What an entry of the history says after the person's name. */
-export function describe(entry: AuditEntry) {
+export function describe(entry: AuditEntry, lang: Lang = getLang()) {
+  const fields = FIELDS_BY_LANG[lang];
+  const actions = actionLabels(lang);
+  const entities = entityLabels(lang);
   const { before, after } = entry.detail;
   const now: Values = isValues(after) ? after : entry.detail;
   const inner = isValues(now.server) ? now.server : now;
@@ -48,10 +85,10 @@ export function describe(entry: AuditEntry) {
     isValues(before) && isValues(after)
       ? Object.keys(after)
           .filter((key) => !IGNORED.includes(key) && JSON.stringify(before[key]) !== JSON.stringify(after[key]))
-          .map((key) => FIELDS[key] ?? key)
+          .map((key) => fields[key] ?? key)
       : [];
-  const action = ACTIONS[entry.action] ?? entry.action;
+  const action = actions[entry.action] ?? entry.action;
   const self = ["login", "change_password", "export", "rotate_key"].includes(entry.action) || entry.action.endsWith("_two_factor");
-  const target = self && entry.action !== "reset_two_factor" ? "" : ` ${ENTITIES[entry.entity] ?? entry.entity} ${name ?? ""}`;
+  const target = self && entry.action !== "reset_two_factor" ? "" : ` ${entities[entry.entity] ?? entry.entity} ${name ?? ""}`;
   return `${action}${target.trimEnd()}${changed.length ? `: ${changed.join(", ")}` : ""}`.trim();
 }

@@ -319,7 +319,7 @@ pub async fn verify(file: &Path, key: &[u8; 32]) -> Result<Manifest> {
 
 /// Replaces the current database. The old one is kept under another name, which is returned.
 /// The server must be stopped.
-pub async fn restore(config: &Config, file: &Path) -> Result<(Manifest, String)> {
+pub async fn restore(cipher: &crate::crypto::Cipher, config: &Config, file: &Path) -> Result<(Manifest, String)> {
     let manifest = verify(file, &config.key).await?;
     let options: PgConnectOptions = config.database_url.parse()?;
     let target = options.get_database().ok_or("the database URL has no database name")?.to_owned();
@@ -338,7 +338,7 @@ pub async fn restore(config: &Config, file: &Path) -> Result<(Manifest, String)>
     }
 
     execute(&mut maintenance, format!("CREATE DATABASE \"{fresh}\"")).await?;
-    let filled = fill(config, file, &options.clone().database(&fresh), &fresh, &manifest).await;
+    let filled = fill(cipher,config, file, &options.clone().database(&fresh), &fresh, &manifest).await;
     if let Err(error) = filled {
         let _ = execute(&mut maintenance, format!("DROP DATABASE \"{fresh}\"")).await;
         return Err(error);
@@ -361,7 +361,7 @@ async fn execute(db: &mut PgConnection, sql: String) -> Result<()> {
 }
 
 async fn fill(
-    config: &Config,
+    cipher: &crate::crypto::Cipher, config: &Config,
     file: &Path,
     options: &PgConnectOptions,
     name: &str,
@@ -389,9 +389,13 @@ async fn fill(
         return Err("the restored data does not match the backup; nothing was replaced".into());
     }
     MIGRATOR.run(&mut db).await?;
+    let pool=PgPool::connect_with(options.clone()).await?;
+    let migrated=crate::crypto_migrate::encrypt_existing_rows(&pool,cipher).await;
+    pool.close().await;
+    migrated?;
     // Old sign-ins must not come back to life.
     sqlx::query("DELETE FROM sessions").execute(&mut db).await?;
-    audit::record(&mut db, None, "restore", "backup", "", json!({ "from": manifest.created_at }))
+    audit::record(cipher,&mut db, None, "restore", "backup", "", json!({ "from": manifest.created_at }))
         .await?;
     db.close().await?;
     Ok(())
@@ -555,7 +559,7 @@ async fn start(user: User, State(state): State<AppState>) -> ApiResult<StatusCod
     let path = create(config, "manual").await.map_err(ApiError::internal)?;
     let file = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
     let mut db = state.db.acquire().await?;
-    audit::record(&mut db, Some(&user), "create", "backup", file, json!({})).await?;
+    audit::record(&state.cipher, &mut db, Some(&user), "create", "backup", file, json!({})).await?;
     Ok(StatusCode::CREATED)
 }
 

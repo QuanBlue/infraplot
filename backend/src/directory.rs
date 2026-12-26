@@ -19,11 +19,14 @@ pub fn routes() -> Router<AppState> {
 }
 
 /// Anyone who can open a project or an asset sees these names already.
-fn may_edit(user: &User) -> ApiResult<()> {
+pub(crate) fn may_edit(user: &User) -> ApiResult<()> {
     user.require_any(&[Permission::ProjectsEdit, Permission::ServersEdit, Permission::AssetsEdit])
 }
 
 fn may_view(user: &User) -> ApiResult<()> {
+    if user.has_any_project_admin() {
+        return Ok(());
+    }
     user.require_any(&[
         Permission::ProjectsView,
         Permission::ServersEdit,
@@ -44,6 +47,9 @@ pub enum ContactKind {
 #[ts(export, export_to = "types.ts")]
 pub struct Contact {
     pub kind: ContactKind,
+    #[serde(default)]
+    #[ts(optional, as = "Option<String>")]
+    pub employee_code: String,
     pub name: String,
     pub email: String,
     pub phone: String,
@@ -55,7 +61,7 @@ impl Resource for Contact {
     const TABLE: Table = table!(
         "contact",
         "contacts",
-        "kind, name, email, phone, department, active",
+        "kind, employee_code, name, email, phone, department, active, name_email_bidx, name_bidx, email_bidx",
         "SELECT to_jsonb(t) FROM contacts t ORDER BY active DESC, lower(name), email",
         ("name", "Đã có người hoặc nhóm này với cùng email.")
     );
@@ -66,6 +72,7 @@ impl Resource for Contact {
         may_edit(user)
     }
     fn clean(&mut self) -> ApiResult<()> {
+        self.employee_code = text("employee_code", &self.employee_code, 0, 40)?;
         self.name = text("name", &self.name, 1, 200)?;
         self.email = text("email", &self.email, 0, 254)?.to_lowercase();
         self.phone = text("phone", &self.phone, 0, 50)?;
@@ -99,7 +106,7 @@ impl Resource for CatalogItem {
     const TABLE: Table = table!(
         "catalog",
         "catalog",
-        "kind, name, cloud, active",
+        "kind, name, cloud, active, name_bidx",
         "SELECT to_jsonb(t) FROM catalog t ORDER BY kind, active DESC, lower(name)",
         ("name", "Mục này đã tồn tại.")
     );

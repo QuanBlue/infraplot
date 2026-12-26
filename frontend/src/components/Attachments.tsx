@@ -3,10 +3,12 @@ import { useRef, useState } from "react";
 import { api, upload } from "../api/client";
 import type { Attachment } from "../api/types";
 import { date, fileSize } from "../lib/format";
+import { useT } from "../lib/i18n";
 import { ActionButton, Button, ErrorMessage } from "./ui";
 
 /** Files kept with a server or a device. */
 export function Attachments({ parent, editable }: { parent: `server_id=${string}` | `asset_id=${string}`; editable: boolean }) {
+  const t = useT();
   const input = useRef<HTMLInputElement>(null);
   const files = useQuery({
     queryKey: ["attachments", parent],
@@ -31,7 +33,7 @@ export function Attachments({ parent, editable }: { parent: `server_id=${string}
   return (
     <section>
       <div className="cluster pb-1">
-        <h3 className="flex-1">File đính kèm</h3>
+        <h3 className="flex-1">{t("File đính kèm", "Attachments")}</h3>
         {editable && (
           <>
             <input
@@ -39,12 +41,12 @@ export function Attachments({ parent, editable }: { parent: `server_id=${string}
               type="file"
               className="sr-only"
               tabIndex={-1}
-              aria-label="Chọn file đính kèm"
+              aria-label={t("Chọn file đính kèm", "Choose attachment")}
               accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.md,.csv,.docx,.xlsx"
               onChange={(event) => send(event.target.files?.[0])}
             />
             <Button small disabled={!!sending} onClick={() => input.current?.click()}>
-              {sending ? "Đang tải lên…" : "Thêm file"}
+              {sending ? t("Đang tải lên…", "Uploading…") : t("Thêm file", "Add file")}
             </Button>
           </>
         )}
@@ -62,18 +64,25 @@ export function Attachments({ parent, editable }: { parent: `server_id=${string}
             <ActionButton
               small
               variant="quiet"
-              ask={`Xóa ${file.name}?`}
+              ask={t(`Xóa ${file.name}?`, `Delete ${file.name}?`)}
               action={async () => {
                 await api("DELETE", `/attachments/${file.id}`);
                 await files.refetch();
               }}
             >
-              Xóa
+              {t("Xóa", "Delete")}
             </ActionButton>
           )}
         </div>
       ))}
-      {files.data?.length === 0 && <p className="text-muted">Chưa có file. Tối đa 10 MB mỗi file: PDF, ảnh, Word, Excel, văn bản.</p>}
+      {files.data?.length === 0 && (
+        <p className="text-muted">
+          {t(
+            "Chưa có file. Tối đa 10 MB mỗi file: PDF, ảnh, Word, Excel, văn bản.",
+            "No files yet. Up to 10 MB per file: PDF, images, Word, Excel, text.",
+          )}
+        </p>
+      )}
     </section>
   );
 }

@@ -1,16 +1,22 @@
 import { useQuery } from "@tanstack/react-query";
-import { type ComponentType, Suspense, lazy } from "react";
+import { type ComponentType, Suspense, lazy, useEffect } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router";
 import { ApiError, api } from "./api/client";
-import type { Me, Permission } from "./api/types";
+import type { AppAppearance, Me, Permission } from "./api/types";
 import { Shell, useMenu } from "./components/Shell";
 import { Button, Empty, Loading } from "./components/ui";
+import { applyAppearance } from "./lib/appearance";
+import { useT } from "./lib/i18n";
 import { MeContext, useMe } from "./me";
 import { Login, PendingStep } from "./pages/SignIn";
 
+const loaders: (() => Promise<unknown>)[] = [];
+
 /** Screens load on demand, so the first one opens quickly. */
-const page = <K extends string>(load: () => Promise<Record<K, ComponentType>>, name: K) =>
-  lazy(() => load().then((module) => ({ default: module[name] })));
+const page = <K extends string>(load: () => Promise<Record<K, ComponentType>>, name: K) => {
+  loaders.push(load);
+  return lazy(() => load().then((module) => ({ default: module[name] })));
+};
 
 const Landing = page(() => import("./pages/Landing"), "Landing");
 const Overview = page(() => import("./pages/Overview"), "Overview");
@@ -19,6 +25,8 @@ const ServerDetail = page(() => import("./pages/ServerDetail"), "ServerDetail");
 const ServerForm = page(() => import("./pages/ServerForm"), "ServerForm");
 const Import = page(() => import("./pages/Import"), "Import");
 const Ip = page(() => import("./pages/Ip"), "Ip");
+const Domains = page(() => import("./pages/Domains"), "Domains");
+const Firewall = page(() => import("./pages/Firewall"), "Firewall");
 const Projects = page(() => import("./pages/Projects"), "Projects");
 const ProjectDetail = page(() => import("./pages/ProjectDetail"), "ProjectDetail");
 const ServerMap = page(() => import("./pages/ServerMap"), "ServerMap");
@@ -33,7 +41,13 @@ const System = page(() => import("./pages/System"), "System");
 const Profile = page(() => import("./pages/Profile"), "Profile");
 
 export function App() {
+  const t = useT();
   const location = useLocation();
+  useEffect(() => {
+    void api<AppAppearance>("GET", "/settings/appearance")
+      .then((settings) => applyAppearance(settings))
+      .catch(() => undefined);
+  }, []);
   const me = useQuery({
     queryKey: ["me"],
     queryFn: () =>
@@ -43,14 +57,27 @@ export function App() {
       }),
   });
 
-  if (me.isPending) return <div className="app" />;
+  // The other screens follow once the first one is up, so switching does not wait.
+  const ready = !!me.data && !me.data.next_step;
+  useEffect(() => {
+    if (!ready) return;
+    const timer = setTimeout(() => loaders.forEach((load) => void load().catch(() => undefined)), 1500);
+    return () => clearTimeout(timer);
+  }, [ready]);
+
+  if (me.isPending) return <Starting />;
   if (me.data === undefined) {
     return (
       <main className="app auth">
-        <Empty title="Chưa kết nối được tới máy chủ">
-          <span>Dữ liệu của bạn không bị mất. Nếu thử lại vẫn lỗi, hãy báo cho nhóm IT.</span>
+        <Empty title={t("Chưa kết nối được tới máy chủ", "Could not connect to the server")}>
+          <span>
+            {t(
+              "Dữ liệu của bạn không bị mất. Nếu thử lại vẫn lỗi, hãy báo cho nhóm IT.",
+              "Your data is safe. If retrying still fails, please contact your IT team.",
+            )}
+          </span>
           <Button variant="primary" onClick={() => me.refetch()}>
-            Thử lại
+            {t("Thử lại", "Retry")}
           </Button>
         </Empty>
       </main>
@@ -58,9 +85,11 @@ export function App() {
   }
   if (me.data === null) {
     return (
-      <Suspense fallback={<div className="app" />}>
+      <Suspense fallback={<Starting />}>
         <Routes>
           <Route path="/" element={<Landing />} />
+          <Route path="/about" element={<Landing />} />
+          <Route path="/landing" element={<Landing />} />
           <Route path="*" element={<Login />} />
         </Routes>
       </Suspense>
@@ -72,6 +101,7 @@ export function App() {
     <MeContext value={me.data}>
       <Routes>
         <Route path="about" element={<Suspense><Landing /></Suspense>} />
+        <Route path="landing" element={<Suspense><Landing /></Suspense>} />
         <Route element={<Shell />}>
           <Route path="overview" element={<Screen of={Overview} />} />
           <Route path="servers" element={<Screen of={Servers} />} />
@@ -79,7 +109,9 @@ export function App() {
           <Route path="servers/:id" element={<Screen of={ServerDetail} />} />
           <Route path="servers/:id/edit" element={<Screen of={ServerForm} />} />
           <Route path="import/:kind" element={<Screen of={Import} />} />
-          <Route path="ip" element={<Screen of={Ip} need={["networks.view"]} />} />
+          <Route path="ip" element={<Screen of={Ip} need="ipam" />} />
+          <Route path="domains" element={<Screen of={Domains} />} />
+          <Route path="firewall" element={<Screen of={Firewall} />} />
           <Route path="projects" element={<Screen of={Projects} />} />
           <Route path="projects/:id" element={<Screen of={ProjectDetail} />} />
           <Route path="projects/:id/maps/:map" element={<Screen of={ServerMap} />} />
@@ -100,13 +132,25 @@ export function App() {
   );
 }
 
+function Starting() {
+  return (
+    <main className="app auth">
+      <Loading />
+    </main>
+  );
+}
+
 /** `need` names who may open the screen: administrators, or anyone with one of the permissions. */
-function Screen({ of: Page, need }: { of: ComponentType; need?: "admin" | Permission[] }) {
-  const { can, isAdmin } = useMe();
-  if (need && !(need === "admin" ? isAdmin : need.some(can))) {
+function Screen({ of: Page, need }: { of: ComponentType; need?: "admin" | "ipam" | Permission[] }) {
+  const t = useT();
+  const { can, isAdmin, canViewIpam } = useMe();
+  const allowed = !need || (need === "admin" ? isAdmin : need === "ipam" ? canViewIpam() : need.some(can));
+  if (!allowed) {
     return (
       <section className="panel flex-1">
-        <Empty title="Bạn chưa có quyền xem mục này">Nhờ quản trị viên cấp quyền nếu bạn cần dùng.</Empty>
+        <Empty title={t("Bạn chưa có quyền xem mục này", "You don't have permission to view this page")}>
+          {t("Nhờ quản trị viên cấp quyền nếu bạn cần dùng.", "Ask an administrator to grant access if you need it.")}
+        </Empty>
       </section>
     );
   }
@@ -124,14 +168,15 @@ function Screen({ of: Page, need }: { of: ComponentType; need?: "admin" | Permis
 }
 
 function Home() {
+  const t = useT();
   const [first] = useMenu();
   const { pathname } = useLocation();
   if (pathname === "/" || pathname === "/login") return <Navigate to={first?.[0] ?? "/profile"} replace />;
   return (
     <section className="panel flex-1">
-      <Empty title="Không tìm thấy trang này">
+      <Empty title={t("Không tìm thấy trang này", "Page not found")}>
         <a className="btn btn--primary" href="/">
-          Về trang đầu
+          {t("Về trang đầu", "Go home")}
         </a>
       </Empty>
     </section>

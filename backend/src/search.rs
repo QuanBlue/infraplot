@@ -6,6 +6,7 @@ use axum::{
     routing::get,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use ts_rs::TS;
 use uuid::Uuid;
 
@@ -24,7 +25,7 @@ struct Search {
     q: String,
 }
 
-#[derive(Serialize, sqlx::FromRow, TS)]
+#[derive(Serialize, TS)]
 #[ts(export, export_to = "types.ts")]
 pub struct SearchHit {
     /// `server`, `project` or `asset`.
@@ -32,6 +33,14 @@ pub struct SearchHit {
     id: Uuid,
     name: String,
     detail: String,
+}
+
+fn str_field(v: &Value, key: &str) -> String {
+    v.get(key).and_then(Value::as_str).unwrap_or("").to_owned()
+}
+
+fn join_non_empty(parts: &[&str]) -> String {
+    parts.iter().copied().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ")
 }
 
 async fn search(
@@ -43,34 +52,109 @@ async fn search(
     if q.is_empty() {
         return Ok(Json(Vec::new()));
     }
-    // '%' and '_' are ordinary characters to the person typing.
-    let escaped = q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
-    let hits = sqlx::query_as(
-        "SELECT * FROM (
-            (SELECT 'server' AS entity, id, name,
-                    concat_ws(' · ', primary_ip, project, owner) AS detail
-             FROM server_rows
-             WHERE ($1 OR project_id IN
-                    (SELECT project_id FROM project_members WHERE user_id = $2))
-               AND concat_ws(' ', name, vmid, ips, project, project_name, owner, bo) ILIKE $4
-             ORDER BY name ILIKE $5 DESC, status = 'retired', lower(name) LIMIT 12)
-            UNION ALL
-            (SELECT 'project', id, code, name FROM projects
-             WHERE ($1 OR id IN (SELECT project_id FROM project_members WHERE user_id = $2))
-               AND concat_ws(' ', code, name) ILIKE $4
-             ORDER BY archived, lower(code) LIMIT 5)
-            UNION ALL
-            (SELECT 'asset', id, tag, concat_ws(' · ', type, model, holder) FROM asset_rows
-             WHERE $3 AND concat_ws(' ', tag, serial, model, holder) ILIKE $4
-             ORDER BY lower(tag) LIMIT 8)
-         ) hits",
+    let needle = q.to_lowercase();
+    let mut hits = Vec::new();
+
+    // 1. Servers (authorized projects only)
+    let raw_servers: Vec<Value> = sqlx::query_scalar(
+        "SELECT to_jsonb(r) FROM server_rows r
+         WHERE $1 OR project_id IN (SELECT project_id FROM project_members WHERE user_id = $2)",
     )
     .bind(user.sees_all_projects())
     .bind(user.id)
-    .bind(user.can(Permission::AssetsView))
-    .bind(format!("%{escaped}%"))
-    .bind(format!("{escaped}%"))
     .fetch_all(&state.db)
     .await?;
+    let mut server_matches = Vec::new();
+    for raw in raw_servers {
+        let row = state.cipher.open_record("servers", raw)?;
+        let id = row["id"].as_str().and_then(|s| Uuid::parse_str(s).ok()).unwrap_or_default();
+        let name = str_field(&row, "name");
+        let vmid = str_field(&row, "vmid");
+        let ips = str_field(&row, "ips");
+        let primary_ip = str_field(&row, "primary_ip");
+        let project = str_field(&row, "project");
+        let project_name = str_field(&row, "project_name");
+        let owner = str_field(&row, "owner");
+        let bo = str_field(&row, "bo");
+        let status = str_field(&row, "status");
+        let hay = format!("{name} {vmid} {ips} {project} {project_name} {owner} {bo}").to_lowercase();
+        if hay.contains(&needle) {
+            let prefix = name.to_lowercase().starts_with(&needle);
+            let retired = status == "retired";
+            server_matches.push((
+                !prefix,
+                retired,
+                name.to_lowercase(),
+                SearchHit {
+                    entity: "server".into(),
+                    id,
+                    name,
+                    detail: join_non_empty(&[&primary_ip, &project, &owner]),
+                },
+            ));
+        }
+    }
+    server_matches.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    hits.extend(server_matches.into_iter().take(12).map(|x| x.3));
+
+    // 2. Projects (authorized projects only)
+    let raw_projects: Vec<Value> = sqlx::query_scalar(
+        "SELECT to_jsonb(p) FROM projects p
+         WHERE $1 OR id IN (SELECT project_id FROM project_members WHERE user_id = $2)",
+    )
+    .bind(user.sees_all_projects())
+    .bind(user.id)
+    .fetch_all(&state.db)
+    .await?;
+    let mut project_matches = Vec::new();
+    for raw in raw_projects {
+        let row = state.cipher.open_record("projects", raw)?;
+        let id = row["id"].as_str().and_then(|s| Uuid::parse_str(s).ok()).unwrap_or_default();
+        let code = str_field(&row, "code");
+        let name = str_field(&row, "name");
+        let archived = row["archived"].as_bool().unwrap_or(false);
+        let hay = format!("{code} {name}").to_lowercase();
+        if hay.contains(&needle) {
+            project_matches.push((
+                archived,
+                code.to_lowercase(),
+                SearchHit { entity: "project".into(), id, name: code, detail: name },
+            ));
+        }
+    }
+    project_matches.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+    hits.extend(project_matches.into_iter().take(5).map(|x| x.2));
+
+    // 3. Assets (requires AssetsView permission)
+    if user.can(Permission::AssetsView) {
+        let raw_assets: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(r) FROM asset_rows r")
+            .fetch_all(&state.db)
+            .await?;
+        let mut asset_matches = Vec::new();
+        for raw in raw_assets {
+            let row = state.cipher.open_record("assets", raw)?;
+            let id = row["id"].as_str().and_then(|s| Uuid::parse_str(s).ok()).unwrap_or_default();
+            let tag = str_field(&row, "tag");
+            let serial = str_field(&row, "serial");
+            let model = str_field(&row, "model");
+            let kind = str_field(&row, "type");
+            let holder = str_field(&row, "holder");
+            let hay = format!("{tag} {serial} {model} {holder}").to_lowercase();
+            if hay.contains(&needle) {
+                asset_matches.push((
+                    tag.to_lowercase(),
+                    SearchHit {
+                        entity: "asset".into(),
+                        id,
+                        name: tag,
+                        detail: join_non_empty(&[&kind, &model, &holder]),
+                    },
+                ));
+            }
+        }
+        asset_matches.sort_by(|a, b| a.0.cmp(&b.0));
+        hits.extend(asset_matches.into_iter().take(8).map(|x| x.1));
+    }
+
     Ok(Json(hits))
 }

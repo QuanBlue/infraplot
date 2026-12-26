@@ -1,5 +1,6 @@
-/** Vietnamese names for the fixed values the API uses. */
-import type { AssetStatus, Environment, NodeKind, Permission, Role, SecretKind, ServerStatus } from "../api/types";
+/** Localized names for the fixed values the API uses. */
+import type { AssetStatus, Environment, NodeKind, Permission, ProjectRole, Role, SecretKind, ServerStatus } from "../api/types";
+import { type Lang, getLang } from "./i18n";
 
 export type Tone = "ok" | "warn" | "error" | "off";
 
@@ -11,145 +12,342 @@ export const ENVIRONMENTS: Record<Environment, string> = {
   dr: "DR",
 };
 
-export const SERVER_STATUS: Record<ServerStatus, [string, Tone]> = {
-  active: ["Đang chạy", "ok"],
-  maintenance: ["Bảo trì", "warn"],
-  planned: ["Dự kiến", "off"],
-  retired: ["Ngừng dùng", "off"],
+const SERVER_STATUS_BY_LANG: Record<Lang, Record<ServerStatus, [string, Tone]>> = {
+  vi: {
+    active: ["Đang chạy", "ok"],
+    maintenance: ["Bảo trì", "warn"],
+    planned: ["Dự kiến", "off"],
+    retired: ["Ngừng dùng", "off"],
+  },
+  en: {
+    active: ["Active", "ok"],
+    maintenance: ["Maintenance", "warn"],
+    planned: ["Planned", "off"],
+    retired: ["Retired", "off"],
+  },
 };
 
-export const ASSET_STATUS: Record<AssetStatus, [string, Tone]> = {
-  in_use: ["Đang dùng", "ok"],
-  in_stock: ["Trong kho", "off"],
-  repair: ["Đang sửa", "warn"],
-  lost: ["Thất lạc", "error"],
-  retired: ["Ngừng dùng", "off"],
+export const serverStatuses = (lang: Lang = getLang()) => SERVER_STATUS_BY_LANG[lang];
+export const SERVER_STATUS = SERVER_STATUS_BY_LANG.vi;
+
+const ASSET_STATUS_BY_LANG: Record<Lang, Record<AssetStatus, [string, Tone]>> = {
+  vi: {
+    in_use: ["Đang dùng", "ok"],
+    in_stock: ["Trong kho", "off"],
+    repair: ["Đang sửa", "warn"],
+    lost: ["Thất lạc", "error"],
+    retired: ["Ngừng dùng", "off"],
+  },
+  en: {
+    in_use: ["In use", "ok"],
+    in_stock: ["In stock", "off"],
+    repair: ["In repair", "warn"],
+    lost: ["Lost", "error"],
+    retired: ["Retired", "off"],
+  },
 };
 
-export const ROLES: Record<Role, [string, string]> = {
-  admin: ["Quản trị", "Toàn quyền, gồm người dùng, phân quyền và sao lưu."],
-  it: ["Nhân viên IT", "Sửa server, IP, dự án, thiết bị. Xem mật khẩu server chỉ khi được cấp thêm."],
-  project: ["Thành viên dự án", "Chỉ xem server và sơ đồ của dự án được chọn."],
-  hr: ["HCNS, kế toán", "Quản lý PC, thiết bị và báo cáo tài sản."],
-  employee: ["Nhân viên", "Chỉ xem và xác nhận thiết bị mình đang giữ."],
+export const assetStatuses = (lang: Lang = getLang()) => ASSET_STATUS_BY_LANG[lang];
+export const ASSET_STATUS = ASSET_STATUS_BY_LANG.vi;
+
+const ROLES_BY_LANG: Record<Lang, Record<Role, [string, string]>> = {
+  vi: {
+    admin: ["Super Admin", "Toàn quyền quản lý ứng dụng, người dùng, sao lưu và tất cả dự án."],
+    user: ["Người dùng", "Quyền theo từng dự án được gán (Thành viên hoặc Admin dự án) và nhóm quyền bổ sung."],
+  },
+  en: {
+    admin: ["Super Admin", "Full access to application settings, users, backups, and all projects."],
+    user: ["User", "Permissions based on assigned projects (Member or Project Admin) and additional permission groups."],
+  },
 };
 
-export const PERMISSIONS: [string, [Permission, string][]][] = [
-  [
-    "Dự án và server",
+export const roleLabels = (lang: Lang = getLang()) => ROLES_BY_LANG[lang];
+export const ROLES = ROLES_BY_LANG.vi;
+
+const PROJECT_ROLES_BY_LANG: Record<Lang, Record<ProjectRole, [string, string]>> = {
+  vi: {
+    admin: ["Admin dự án", "Quản lý thành viên, server, sơ đồ, thông tin và mật khẩu của dự án này."],
+    member: ["Thành viên", "Xem server, sơ đồ và xuất báo cáo của dự án này."],
+  },
+  en: {
+    admin: ["Project Admin", "Manage members, servers, maps, details, and secrets for this project."],
+    member: ["Member", "View servers, maps, and export reports for this project."],
+  },
+};
+
+export const projectRoleLabels = (lang: Lang = getLang()) => PROJECT_ROLES_BY_LANG[lang];
+export const PROJECT_ROLES = PROJECT_ROLES_BY_LANG.vi;
+
+const PERMISSIONS_BY_LANG: Record<Lang, [string, [Permission, string][]][]> = {
+  vi: [
     [
-      ["projects.view", "Xem mọi dự án"],
-      ["projects.edit", "Thêm, sửa dự án và thành viên"],
-      ["servers.edit", "Thêm, sửa server"],
-      ["maps.edit", "Vẽ server map"],
+      "Dự án và server",
+      [
+        ["projects.view", "Xem mọi dự án"],
+        ["projects.edit", "Thêm, sửa dự án và thành viên"],
+        ["servers.edit", "Thêm, sửa server"],
+        ["maps.edit", "Vẽ server map"],
+      ],
+    ],
+    [
+      "Mạng",
+      [
+        ["networks.view", "Xem dải mạng và IP"],
+        ["networks.edit", "Sửa dải mạng và IP"],
+      ],
+    ],
+    [
+      "Thiết bị và báo cáo",
+      [
+        ["assets.view", "Xem PC, thiết bị"],
+        ["assets.edit", "Thêm, bàn giao, kiểm kê thiết bị"],
+        ["reports.edit", "Lưu mẫu báo cáo"],
+      ],
+    ],
+    [
+      "Mật khẩu server",
+      [
+        ["secrets.view", "Xem mật khẩu, khóa SSH"],
+        ["secrets.edit", "Thêm, đổi mật khẩu, khóa SSH"],
+      ],
     ],
   ],
-  [
-    "Mạng",
+  en: [
     [
-      ["networks.view", "Xem dải mạng và IP"],
-      ["networks.edit", "Sửa dải mạng và IP"],
+      "Projects & servers",
+      [
+        ["projects.view", "View all projects"],
+        ["projects.edit", "Create/edit projects and members"],
+        ["servers.edit", "Create/edit servers"],
+        ["maps.edit", "Edit server maps"],
+      ],
+    ],
+    [
+      "Network",
+      [
+        ["networks.view", "View prefixes and IPs"],
+        ["networks.edit", "Edit prefixes and IPs"],
+      ],
+    ],
+    [
+      "Assets & reports",
+      [
+        ["assets.view", "View PCs and devices"],
+        ["assets.edit", "Add, hand over, and inventory devices"],
+        ["reports.edit", "Save report templates"],
+      ],
+    ],
+    [
+      "Server secrets",
+      [
+        ["secrets.view", "View passwords and SSH keys"],
+        ["secrets.edit", "Add or update passwords and SSH keys"],
+      ],
     ],
   ],
-  [
-    "Thiết bị và báo cáo",
-    [
-      ["assets.view", "Xem PC, thiết bị"],
-      ["assets.edit", "Thêm, bàn giao, kiểm kê thiết bị"],
-      ["reports.edit", "Lưu mẫu báo cáo"],
-    ],
-  ],
-  [
-    "Mật khẩu server",
-    [
-      ["secrets.view", "Xem mật khẩu, khóa SSH"],
-      ["secrets.edit", "Thêm, đổi mật khẩu, khóa SSH"],
-    ],
-  ],
-];
+};
+
+export const permissionGroups = (lang: Lang = getLang()) => PERMISSIONS_BY_LANG[lang];
+export const PERMISSIONS = PERMISSIONS_BY_LANG.vi;
 
 /** Mirrors `User::can` on the server, only to explain what each role includes. */
 export const ROLE_PERMISSIONS: Record<Role, (permission: Permission) => boolean> = {
   admin: () => true,
-  it: (permission) => !permission.startsWith("secrets."),
-  project: () => false,
-  hr: (permission) => permission.startsWith("assets.") || permission === "reports.edit",
-  employee: () => false,
+  user: () => false,
 };
 
-export const SECRET_KINDS: Record<SecretKind, string> = {
-  password: "Mật khẩu",
-  ssh_key: "Khóa SSH",
-  other: "Khác",
+const SECRET_KINDS_BY_LANG: Record<Lang, Record<SecretKind, string>> = {
+  vi: {
+    password: "Mật khẩu",
+    ssh_key: "Khóa SSH",
+    other: "Khác",
+  },
+  en: {
+    password: "Password",
+    ssh_key: "SSH key",
+    other: "Other",
+  },
 };
 
-export const NODE_KINDS: Record<NodeKind, string> = {
-  server: "Server",
-  internet: "Internet",
-  firewall: "Firewall",
-  load_balancer: "Load balancer",
-  vpn: "VPN",
-  zone: "Vùng mạng",
-  note: "Ghi chú",
+export const secretKinds = (lang: Lang = getLang()) => SECRET_KINDS_BY_LANG[lang];
+export const SECRET_KINDS = SECRET_KINDS_BY_LANG.vi;
+
+const NODE_KINDS_BY_LANG: Record<Lang, Record<NodeKind, string>> = {
+  vi: {
+    server: "Server",
+    internet: "Internet",
+    firewall: "Firewall",
+    load_balancer: "Load balancer",
+    vpn: "VPN",
+    database: "Database",
+    cache: "Cache / Redis",
+    queue: "Message Queue",
+    object_storage: "Object Storage / Bucket",
+    cluster: "Cluster / K8s",
+    switch: "Router / Switch",
+    cdn: "Cloud / CDN",
+    cloudflare: "Cloudflare",
+    domain: "Domain",
+    monitoring: "Monitoring",
+    zone: "Vùng mạng",
+    note: "Ghi chú",
+  },
+  en: {
+    server: "Server",
+    internet: "Internet",
+    firewall: "Firewall",
+    load_balancer: "Load balancer",
+    vpn: "VPN",
+    database: "Database",
+    cache: "Cache / Redis",
+    queue: "Message Queue",
+    object_storage: "Object Storage / Bucket",
+    cluster: "Cluster / K8s",
+    switch: "Router / Switch",
+    cdn: "Cloud / CDN",
+    cloudflare: "Cloudflare",
+    domain: "Domain",
+    monitoring: "Monitoring",
+    zone: "Network zone",
+    note: "Note",
+  },
 };
 
-export const ISSUES: Record<string, string> = {
-  not_reviewed: "Quá hạn rà soát",
-  no_ports: "Chưa khai báo port",
-  retired_with_ip: "Ngừng dùng, còn giữ IP",
-  inactive_contact: "Người phụ trách đã nghỉ",
-  warranty_ending: "Sắp hết bảo hành",
+export const nodeKinds = (lang: Lang = getLang()) => NODE_KINDS_BY_LANG[lang];
+export const NODE_KINDS = NODE_KINDS_BY_LANG.vi;
+
+const ISSUES_BY_LANG: Record<Lang, Record<string, string>> = {
+  vi: {
+    not_reviewed: "Quá hạn rà soát",
+    no_ports: "Chưa khai báo port",
+    retired_with_ip: "Ngừng dùng, còn giữ IP",
+    inactive_contact: "Người phụ trách đã nghỉ",
+    warranty_ending: "Sắp hết bảo hành",
+    domain_expiring: "Domain / SSL sắp hết hạn",
+  },
+  en: {
+    not_reviewed: "Review overdue",
+    no_ports: "No ports declared",
+    retired_with_ip: "Retired, still holding IP",
+    inactive_contact: "Inactive contact",
+    warranty_ending: "Warranty ending soon",
+    domain_expiring: "Domain / SSL expiring",
+  },
 };
 
-export const ACTIONS: Record<string, string> = {
-  create: "đã thêm",
-  update: "đã sửa",
-  delete: "đã xóa",
-  review: "đã rà soát",
-  release_ips: "đã thu hồi IP của",
-  login: "đã đăng nhập",
-  export: "đã xuất báo cáo",
-  set_members: "đã đổi thành viên",
-  set_projects: "đã đổi dự án được xem",
-  change_password: "đã đổi mật khẩu",
-  reset_password: "đã cấp lại mật khẩu cho",
-  reset_two_factor: "đã đặt lại xác thực hai lớp cho",
-  enable_two_factor: "đã bật xác thực hai lớp",
-  disable_two_factor: "đã tắt xác thực hai lớp",
-  hand_over: "đã bàn giao",
-  return: "đã nhận lại",
-  restore: "đã khôi phục",
-  rotate_key: "đã đổi khóa mã hóa",
-  archive: "đã lưu trữ",
-  attach: "đã đính kèm file vào",
-  detach: "đã gỡ file khỏi",
-  close: "đã chốt",
-  confirm: "đã xác nhận nhận",
-  release: "đã bỏ giữ chỗ",
-  reserve: "đã giữ chỗ",
-  set_ips: "đã đổi IP của",
-  verify_two_factor: "đã nhập mã hai lớp",
+export const issueLabels = (lang: Lang = getLang()) => ISSUES_BY_LANG[lang];
+export const ISSUES = ISSUES_BY_LANG.vi;
+
+const ACTIONS_BY_LANG: Record<Lang, Record<string, string>> = {
+  vi: {
+    create: "đã thêm",
+    update: "đã sửa",
+    delete: "đã xóa",
+    review: "đã rà soát",
+    release_ips: "đã thu hồi IP của",
+    login: "đã đăng nhập",
+    export: "đã xuất báo cáo",
+    set_members: "đã đổi thành viên",
+    set_projects: "đã đổi dự án được xem",
+    change_password: "đã đổi mật khẩu",
+    reset_password: "đã cấp lại mật khẩu cho",
+    reset_two_factor: "đã đặt lại xác thực hai lớp cho",
+    enable_two_factor: "đã bật xác thực hai lớp",
+    disable_two_factor: "đã tắt xác thực hai lớp",
+    hand_over: "đã bàn giao",
+    return: "đã nhận lại",
+    restore: "đã khôi phục",
+    rotate_key: "đã đổi khóa mã hóa",
+    archive: "đã lưu trữ",
+    attach: "đã đính kèm file vào",
+    detach: "đã gỡ file khỏi",
+    close: "đã chốt",
+    confirm: "đã xác nhận nhận",
+    release: "đã bỏ giữ chỗ",
+    reserve: "đã giữ chỗ",
+    set_ips: "đã đổi IP của",
+    verify_two_factor: "đã nhập mã hai lớp",
+  },
+  en: {
+    create: "created",
+    update: "updated",
+    delete: "deleted",
+    review: "reviewed",
+    release_ips: "released IPs of",
+    login: "signed in",
+    export: "exported a report",
+    set_members: "updated members of",
+    set_projects: "updated visible projects of",
+    change_password: "changed password",
+    reset_password: "reset password for",
+    reset_two_factor: "reset 2FA for",
+    enable_two_factor: "enabled 2FA",
+    disable_two_factor: "disabled 2FA",
+    hand_over: "handed over",
+    return: "received back",
+    restore: "restored",
+    rotate_key: "rotated encryption key",
+    archive: "archived",
+    attach: "attached a file to",
+    detach: "removed a file from",
+    close: "closed",
+    confirm: "confirmed receipt of",
+    release: "released reservation",
+    reserve: "reserved",
+    set_ips: "updated IPs of",
+    verify_two_factor: "verified 2FA code",
+  },
 };
 
-export const ENTITIES: Record<string, string> = {
-  server: "server",
-  project: "dự án",
-  asset: "thiết bị",
-  user: "tài khoản",
-  contact: "người phụ trách",
-  catalog: "danh mục",
-  network: "vùng mạng",
-  prefix: "dải mạng",
-  ip: "IP",
-  internet_link: "đường internet",
-  map: "sơ đồ",
-  report: "",
-  report_template: "mẫu báo cáo",
-  permission_group: "nhóm quyền",
-  secret: "thông tin đăng nhập",
-  attachment: "file",
-  inventory: "đợt kiểm kê",
-  api_token: "mã API",
-  backup: "bản sao lưu",
-  system: "",
+export const actionLabels = (lang: Lang = getLang()) => ACTIONS_BY_LANG[lang];
+export const ACTIONS = ACTIONS_BY_LANG.vi;
+
+const ENTITIES_BY_LANG: Record<Lang, Record<string, string>> = {
+  vi: {
+    server: "server",
+    project: "dự án",
+    asset: "thiết bị",
+    user: "tài khoản",
+    contact: "người phụ trách",
+    catalog: "danh mục",
+    network: "vùng mạng",
+    prefix: "dải mạng",
+    ip: "IP",
+    internet_link: "đường internet",
+    map: "sơ đồ",
+    report: "",
+    report_template: "mẫu báo cáo",
+    permission_group: "nhóm quyền",
+    secret: "thông tin đăng nhập",
+    attachment: "file",
+    inventory: "đợt kiểm kê",
+    api_token: "mã API",
+    backup: "bản sao lưu",
+    system: "",
+  },
+  en: {
+    server: "server",
+    project: "project",
+    asset: "device",
+    user: "user",
+    contact: "contact",
+    catalog: "catalog",
+    network: "network",
+    prefix: "prefix",
+    ip: "IP",
+    internet_link: "internet link",
+    map: "map",
+    report: "",
+    report_template: "report template",
+    permission_group: "permission group",
+    secret: "credential",
+    attachment: "file",
+    inventory: "inventory",
+    api_token: "API token",
+    backup: "backup",
+    system: "",
+  },
 };
+
+export const entityLabels = (lang: Lang = getLang()) => ENTITIES_BY_LANG[lang];
+export const ENTITIES = ENTITIES_BY_LANG.vi;

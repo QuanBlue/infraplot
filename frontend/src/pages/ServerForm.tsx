@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { ApiError, api } from "../api/client";
 import {
@@ -13,17 +14,42 @@ import {
   useRefresh,
   useServers,
 } from "../api/queries";
-import type { AssignedIp, CatalogItem, CatalogKind, Contact, Port, ServerDetail, ServerInput } from "../api/types";
-import { Icon } from "../components/Icon";
+import type { AssignedIp, CatalogItem, CatalogKind, Contact, DiskKind, ProjectSecurityGroup, ProjectServerGroup, ProjectVpc, ServerDetail, ServerDisk, ServerInput } from "../api/types";
+import { Icon, type IconName } from "../components/Icon";
 import { Picker } from "../components/Picker";
 import { useServer } from "../components/ServerPanel";
 import { toast } from "../components/toast";
-import { Button, ErrorMessage, Field, FormError, IconButton, Loaded, Panel, SelectField, TextField, order } from "../components/ui";
+import { Breadcrumb, Button, Dropdown, ErrorMessage, Field, FormError, IconButton, Loaded, Panel, SelectField, TextField } from "../components/ui";
+import { useI18n, useT } from "../lib/i18n";
 import { contains, range } from "../lib/ip";
-import { ENVIRONMENTS, SERVER_STATUS } from "../lib/labels";
+import { ENVIRONMENTS, serverStatuses } from "../lib/labels";
 import { useProjectScope } from "../lib/store";
 
-type Draft = Omit<ServerInput, "cpu" | "ram_gb" | "disk_gb"> & { cpu: string; ram_gb: string; disk_gb: string };
+type Draft = Omit<ServerInput, "zone" | "gpu" | "gpu_ram_gb" | "cpu" | "ram_gb" | "disk_gb" | "disks" | "bandwidth" | "vip_ip" | "vpc_id" | "security_group_ids" | "server_group_id"> & {
+  zone: string;
+  gpu: string;
+  gpu_ram_gb: string;
+  cpu: string;
+  ram_gb: string;
+  disk_gb: string;
+  bandwidth: string;
+  vip_ip: string;
+  vpc_id: string | null;
+  security_group_ids: string[];
+  server_group_id: string | null;
+  disks: ServerDisk[];
+};
+
+const DISK_KINDS: { value: DiskKind; label: string }[] = [
+  { value: "hdd", label: "HDD" },
+  { value: "ssd", label: "SSD" },
+  { value: "san", label: "SAN" },
+  { value: "ceph", label: "Ceph" },
+  { value: "local", label: "Local" },
+  { value: "nvme", label: "NVMe" },
+  { value: "nas", label: "NAS / NFS" },
+  { value: "other", label: "Khác" },
+];
 
 const EMPTY: Draft = {
   name: "",
@@ -37,24 +63,42 @@ const EMPTY: Draft = {
   environment: "production",
   status: "active",
   os: "",
+  zone: "",
+  gpu: "",
+  gpu_ram_gb: "",
   cpu: "",
   ram_gb: "",
   disk_gb: "",
+  bandwidth: "",
+  vip_ip: "",
+  vpc_id: null,
+  security_group_ids: [],
+  server_group_id: null,
   access: "",
   note: "",
   review_months: 3,
   ips: [],
   ports: [],
+  disks: [],
   depends_on: [],
 };
 
-const toDraft = ({ server, ips, ports, depends_on }: ServerDetail): Draft => ({
+const toDraft = ({ server, ips, ports, disks, depends_on }: ServerDetail): Draft => ({
   ...server,
+  zone: server.zone ?? "",
+  gpu: String(server.gpu ?? ""),
+  gpu_ram_gb: String(server.gpu_ram_gb ?? ""),
   cpu: String(server.cpu ?? ""),
   ram_gb: String(server.ram_gb ?? ""),
   disk_gb: String(server.disk_gb ?? ""),
-  ips,
+  bandwidth: server.bandwidth ?? "",
+  vip_ip: server.vip_ip ?? "",
+  vpc_id: server.vpc_id ?? null,
+  security_group_ids: server.security_group_ids ?? [],
+  server_group_id: server.server_group_id ?? null,
+  ips: ips.map((ip) => ({ ...ip, mac: ip.mac ?? "" })),
   ports,
+  disks: disks ?? [],
   depends_on: depends_on.map(({ server_id, note }) => ({ server_id, note })),
 });
 
@@ -95,11 +139,14 @@ export function ServerForm() {
   );
 }
 
-const blankIp = (network = ""): AssignedIp => ({ network_id: network, address: "", is_primary: true, note: "" });
+const blankIp = (network = ""): AssignedIp => ({ network_id: network, address: "", mac: "", is_primary: true, note: "", external_id: "" });
+const blankDisk = (): ServerDisk => ({ disk_id: "", partition: "", size_gb: null, kind: "san", note: "" });
 
 const toNumber = (value: string) => (value.trim() ? Number(value) : null);
 
 function Editor({ id, version, initial }: { id?: string; version?: number; initial: Draft }) {
+  const { lang, t } = useI18n();
+  const statuses = serverStatuses(lang);
   const navigate = useNavigate();
   const refresh = useRefresh();
   const form = useRef<HTMLFormElement>(null);
@@ -108,6 +155,7 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
   const [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [prefix, setPrefix] = useState("");
+  const [section, setSection] = useState<"general" | "network" | "ownership" | "specs" | "deps">("general");
 
   const projects = useProjects();
   const contacts = useContacts();
@@ -117,12 +165,27 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
   const networks = useNetworks();
   const prefixes = usePrefixes();
   const servers = useServers();
+  const projectVpcs = useQuery({
+    queryKey: ["project-vpcs", draft.project_id],
+    queryFn: () => api<ProjectVpc[]>("GET", `/projects/${draft.project_id}/vpcs`),
+    enabled: !!draft.project_id,
+  });
+  const projectSgs = useQuery({
+    queryKey: ["project-sgs", draft.project_id],
+    queryFn: () => api<ProjectSecurityGroup[]>("GET", `/projects/${draft.project_id}/security-groups`),
+    enabled: !!draft.project_id,
+  });
+  const projectServerGroups = useQuery({
+    queryKey: ["project-server-groups", draft.project_id],
+    queryFn: () => api<ProjectServerGroup[]>("GET", `/projects/${draft.project_id}/server-groups`),
+    enabled: !!draft.project_id,
+  });
 
   const change = (part: Partial<Draft>) => {
     setDraft((now) => ({ ...now, ...part }));
     setDirty(true);
   };
-  const text = (key: "name" | "vmid" | "os" | "access" | "note" | "cpu" | "ram_gb" | "disk_gb") => ({
+  const text = (key: "name" | "vmid" | "os" | "bandwidth" | "vip_ip" | "access" | "note" | "cpu" | "ram_gb" | "disk_gb" | "zone" | "gpu" | "gpu_ram_gb") => ({
     name: key,
     value: draft[key],
     onChange: (event: { target: { value: string } }) => change({ [key]: event.target.value }),
@@ -136,23 +199,49 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
   }, [dirty]);
 
   const cloud = !!sources.data?.find((item) => item.id === draft.source_id)?.cloud;
-  const missing = {
-    "Thông tin chung": [draft.name, draft.project_id, draft.role_id, draft.source_id, cloud ? draft.vmid : "-"],
-    Mạng: [draft.ips.some((ip) => ip.address.trim())],
-    "Phụ trách": [draft.owner_id, draft.bo_id],
+  const missingBySection = {
+    general: [draft.name, draft.project_id, draft.role_id, draft.source_id, cloud ? draft.vmid : "-"].filter((v) => !v).length,
+    network: [draft.ips.some((ip) => ip.address.trim())].filter((v) => !v).length,
+    ownership: [draft.owner_id, draft.bo_id].filter((v) => !v).length,
+  };
+
+  const sectionForField = (field: string): typeof section => {
+    if (["ips", "vpc_id", "security_group_ids", "vip_ip", "ports"].includes(field)) return "network";
+    if (["owner_id", "bo_id", "review_months"].includes(field)) return "ownership";
+    if (["os", "cpu", "ram_gb", "disk_gb", "bandwidth", "zone", "gpu", "gpu_ram_gb", "disks", "access", "note"].includes(field)) return "specs";
+    if (field === "depends_on") return "deps";
+    return "general";
   };
 
   const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (missingBySection.general > 0 && section !== "general") {
+      setSection("general");
+      toast(t("Vui lòng điền đủ các trường bắt buộc trong Thông tin chung.", "Please fill in required fields in General."));
+      return;
+    }
+    if (missingBySection.network > 0 && section !== "network") {
+      setSection("network");
+      toast(t("Vui lòng khai báo ít nhất 1 địa chỉ IP trong Mạng.", "Please add at least 1 IP address in Network."));
+      return;
+    }
+    if (missingBySection.ownership > 0 && section !== "ownership") {
+      setSection("ownership");
+      toast(t("Vui lòng chọn Owner và BO trong Phụ trách.", "Please select Owner and BO in Ownership."));
+      return;
+    }
     const again = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "again";
     setBusy(true);
     setError(null);
     try {
+      const diskSum = draft.disks.reduce((sum, d) => sum + (d.size_gb ?? 0), 0);
       const body = {
         ...draft,
         cpu: toNumber(draft.cpu),
+        gpu: toNumber(draft.gpu),
+        gpu_ram_gb: toNumber(draft.gpu_ram_gb),
         ram_gb: toNumber(draft.ram_gb),
-        disk_gb: toNumber(draft.disk_gb),
+        disk_gb: draft.disks.length > 0 ? (diskSum > 0 ? diskSum : null) : toNumber(draft.disk_gb),
         ips: draft.ips.filter((ip) => ip.address.trim()),
       };
       const saved = id
@@ -160,10 +249,11 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
         : await api<ServerDetail>("POST", "/servers", body);
       setDirty(false);
       await refresh();
-      toast(`Đã lưu ${saved.server.name}`);
+      toast(t(`Đã lưu ${saved.server.name}`, `Saved ${saved.server.name}`));
       if (again) {
         // The next server usually shares everything except its name and addresses.
         setDraft({ ...draft, name: "", vmid: "", note: "", depends_on: [], ips: [blankIp(draft.ips[0]?.network_id)] });
+        setSection("general");
         form.current?.querySelector<HTMLInputElement>("[name=name]")?.focus();
       } else {
         void navigate(`/servers/${saved.server.id}`);
@@ -171,6 +261,7 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
     } catch (failure) {
       setError(failure);
       const field = failure instanceof ApiError && failure.field;
+      if (field) setSection(sectionForField(field));
       const target = field && form.current?.querySelector(`[name="${field}"], [data-field="${field}"]`);
       (target || form.current)?.scrollIntoView({ block: "center", behavior: "smooth" });
     } finally {
@@ -207,8 +298,8 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
         ...(part.is_primary ? { is_primary: at === index } : {}),
       })),
     });
-  const setPort = (index: number, part: Partial<Port>) =>
-    change({ ports: draft.ports.map((port, at) => (at === index ? { ...port, ...part } : port)) });
+  const setDisk = (index: number, part: Partial<ServerDisk>) =>
+    change({ disks: draft.disks.map((disk, at) => (at === index ? { ...disk, ...part } : disk)) });
 
   /** Fills the first empty row, or adds one. */
   const fillAddress = (address: string, network: string) => {
@@ -217,45 +308,114 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
     else change({ ips: [...draft.ips, { ...blankIp(network), address, is_primary: false }] });
   };
 
+  const currentProject = projects.data?.find((item) => item.id === draft.project_id);
+  const navItems: {
+    key: typeof section;
+    icon: IconName;
+    label: string;
+    badge?: ReactNode;
+  }[] = [
+    {
+      key: "general",
+      icon: "server",
+      label: t("Thông tin chung", "General"),
+      badge: missingBySection.general ? (
+        <span className="text-[11px] font-medium text-warn">{missingBySection.general}</span>
+      ) : (
+        <Icon name="check" size={13} className="text-ok" />
+      ),
+    },
+    {
+      key: "network",
+      icon: "globe",
+      label: t("Mạng & IP", "Network & IP"),
+      badge: missingBySection.network ? (
+        <span className="text-[11px] font-medium text-warn">{missingBySection.network}</span>
+      ) : (
+        <Icon name="check" size={13} className="text-ok" />
+      ),
+    },
+    {
+      key: "ownership",
+      icon: "user",
+      label: t("Phụ trách", "Ownership"),
+      badge: missingBySection.ownership ? (
+        <span className="text-[11px] font-medium text-warn">{missingBySection.ownership}</span>
+      ) : (
+        <Icon name="check" size={13} className="text-ok" />
+      ),
+    },
+    {
+      key: "specs",
+      icon: "cpu",
+      label: t("Cấu hình & Ổ đĩa", "Specs & Storage"),
+      badge: draft.disks.length > 0 ? <span className="subnav-item__count">{draft.disks.length}</span> : undefined,
+    },
+    {
+      key: "deps",
+      icon: "link",
+      label: t("Phụ thuộc", "Dependencies"),
+      badge: draft.depends_on.length > 0 ? <span className="subnav-item__count">{draft.depends_on.length}</span> : undefined,
+    },
+  ];
+
   return (
-    <>
-      <section className="panel hide-mobile flex w-[200px] flex-none flex-col gap-3.5 self-start p-4">
-        <h2>{id ? "Sửa server" : "Thêm server"}</h2>
-        <div>
-          {Object.entries(missing).map(([name, values]) => {
-            const left = values.filter((value) => !value).length;
+    <div className="flex w-full min-w-0 flex-col gap-4 md:grid md:grid-cols-[214px_minmax(0,1fr)] md:items-start">
+      <Breadcrumb
+        items={[
+          ...(currentProject
+            ? [
+                { label: t("Dự án", "Projects"), to: "/projects" },
+                { label: currentProject.name, to: `/projects/${currentProject.id}` },
+                { label: "Servers", to: `/projects/${currentProject.id}?tab=servers` },
+              ]
+            : [{ label: t("Dự án", "Projects"), to: "/projects" }]),
+          ...(id && draft.name ? [{ label: draft.name, to: `/servers/${id}` }] : []),
+          { label: id ? t("Chỉnh sửa", "Edit") : t("Thêm server", "Add server") },
+        ]}
+      />
+      <nav aria-label={t("Mục chỉnh sửa server", "Server editor sections")} className="subnav md:sticky md:top-4">
+        <div className="subnav-group">
+          <div className="subnav-group__label">{id ? t("Sửa server", "Edit server") : t("Thêm server", "New server")}</div>
+          {navItems.map((item) => {
+            const active = section === item.key;
             return (
-              <div key={name} className="field-row">
-                <span>{name}</span>
-                <span key={left} className={`swap ${left ? "" : "text-ok"}`}>
-                  {left ? `Còn ${left}` : "Đủ"}
-                </span>
-              </div>
+              <button
+                key={item.key}
+                type="button"
+                aria-current={active ? "page" : undefined}
+                className={`subnav-item ${active ? "is-active" : ""}`}
+                onClick={() => setSection(item.key)}
+              >
+                <Icon name={item.icon} size={15} />
+                <span className="min-w-0 flex-1 truncate whitespace-nowrap">{item.label}</span>
+                {item.badge && <span className="ml-auto flex items-center">{item.badge}</span>}
+              </button>
             );
           })}
         </div>
-        <p className="text-muted">Các mục bắt buộc phải có đủ mới lưu được.</p>
-      </section>
+      </nav>
+      <div className="flex min-w-0 items-start gap-4">
       <Panel>
-        <form ref={form} onSubmit={save} className="flex flex-col gap-6">
-          <h1 className="sm:hidden">{id ? "Sửa server" : "Thêm server"}</h1>
+        <form ref={form} noValidate onSubmit={save} className="flex flex-col gap-6">
           {!inForm && <ErrorMessage error={error} />}
           <FormError value={inForm ? fieldError : null}>
-            <Section title="Thông tin chung">
-              <div className="form-grid">
-                <Field label="Tên" {...text("name")} required maxLength={200} placeholder="vd: app-02" autoComplete="off" autoFocus={!id} />
+            {section === "general" && (
+            <Section title={t("Thông tin chung", "General")}>
+              <div className="grid grid-cols-1 gap-x-4 gap-y-3.5 sm:grid-cols-2 lg:grid-cols-3">
+                <Field label={t("Tên", "Name")} {...text("name")} required maxLength={200} placeholder={t("vd: app-02", "e.g. app-02")} autoComplete="off" autoFocus={!id} />
                 <Picker
-                  label="Dự án"
+                  label={t("Dự án", "Project")}
                   name="project_id"
                   required
                   value={draft.project_id}
-                  onChange={(value) => change({ project_id: value })}
+                  onChange={(value) => change({ project_id: value, vpc_id: null, security_group_ids: [], server_group_id: null })}
                   options={(projects.data ?? [])
                     .filter((project) => !project.archived || project.id === draft.project_id)
                     .map((project) => ({ id: project.id, name: project.name, detail: project.code }))}
                 />
                 <Picker
-                  label="Chức năng"
+                  label={t("Chức năng", "Role")}
                   name="role_id"
                   required
                   value={draft.role_id}
@@ -263,8 +423,19 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
                   options={items(roles.data, draft.role_id)}
                   onCreate={addItem("server_role", roles.refetch)}
                 />
+                <div className="form-field">
+                  <label>{t("Nhóm server", "Server group")}</label>
+                  <Dropdown
+                    value={draft.server_group_id ?? ""}
+                    options={[
+                      { value: "", label: t("Tự động theo chức năng (Role)", "Auto by Role") },
+                      ...(projectServerGroups.data ?? []).map((g) => ({ value: g.id, label: g.name })),
+                    ]}
+                    onChange={(next) => change({ server_group_id: next || null })}
+                  />
+                </div>
                 <SelectField
-                  label="Môi trường"
+                  label={t("Môi trường", "Environment")}
                   name="environment"
                   value={draft.environment}
                   onChange={(event) => change({ environment: event.target.value as Draft["environment"] })}
@@ -276,26 +447,32 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
                   ))}
                 </SelectField>
                 <SelectField
-                  label="Trạng thái"
+                  label={t("Trạng thái", "Status")}
                   name="status"
                   value={draft.status}
                   onChange={(event) => change({ status: event.target.value as Draft["status"] })}
                 >
-                  {Object.entries(SERVER_STATUS).map(([key, [name]]) => (
+                  {Object.entries(statuses).map(([key, [name]]) => (
                     <option key={key} value={key}>
                       {name}
                     </option>
                   ))}
                 </SelectField>
                 <SelectField
-                  label="Nguồn"
+                  label={t("Nguồn", "Source")}
                   name="source_id"
                   required
                   value={draft.source_id}
                   onChange={(event) => change({ source_id: event.target.value })}
-                  hint={sources.data?.length === 0 ? <Link className="link" to="/lists">Tạo nguồn đầu tiên trong Danh mục</Link> : undefined}
+                  hint={
+                    sources.data?.length === 0 ? (
+                      <Link className="link" to="/lists">
+                        {t("Tạo nguồn đầu tiên trong Danh mục", "Create the first source in Lists")}
+                      </Link>
+                    ) : undefined
+                  }
                 >
-                  <option value="">Chọn</option>
+                  <option value="">{t("Chọn", "Select")}</option>
                   {items(sources.data, draft.source_id).map((item) => (
                     <option key={item.id} value={item.id}>
                       {item.name}
@@ -309,10 +486,10 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
                   className="mono"
                   maxLength={100}
                   autoComplete="off"
-                  hint={cloud ? "Server cloud cần có VMID." : undefined}
+                  hint={cloud ? t("Server cloud cần có VMID.", "Cloud servers require a VMID.") : undefined}
                 />
                 <Picker
-                  label="Vị trí"
+                  label={t("Vị trí", "Location")}
                   name="location_id"
                   value={draft.location_id ?? ""}
                   onChange={(value) => change({ location_id: value || null })}
@@ -321,56 +498,128 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
                 />
               </div>
             </Section>
-            <Section title="Mạng">
+            )}
+            {section === "network" && (
+            <Section title={t("Mạng", "Network")}>
               <div className="flex flex-col gap-3.5">
-                <SelectField
-                  label="Dải mạng để gợi ý IP trống"
-                  name="prefix"
-                  value={prefix}
-                  onChange={(event) => setPrefix(event.target.value)}
-                >
-                  <option value="">Chọn</option>
-                  {prefixes.data?.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.cidr} {item.note}
-                    </option>
-                  ))}
-                </SelectField>
+                <div className="form-grid">
+                  <div className="form-field">
+                    <label>VPC</label>
+                    <Dropdown
+                      value={draft.vpc_id ?? ""}
+                      options={[
+                        { value: "", label: t("Không chọn / On-Prem", "None / On-Prem") },
+                        ...(projectVpcs.data ?? []).map((v) => ({
+                          value: v.id,
+                          label: `${v.name}${v.cidr ? ` (${v.cidr})` : ""}${v.provider ? ` · ${v.provider}` : ""}`,
+                        })),
+                      ]}
+                      onChange={(next) => change({ vpc_id: next || null })}
+                    />
+                    {draft.project_id && (projectVpcs.data?.length ?? 0) === 0 && (
+                      <span className="text-[11.5px] text-muted">
+                        <Link className="link" to={`/projects/${draft.project_id}?tab=network`}>
+                          {t("Cấu hình VPC trong Mạng & Cloud của dự án", "Configure VPCs in project Cloud & Network")}
+                        </Link>
+                      </span>
+                    )}
+                  </div>
+                  <div className="form-field">
+                    <label>Security Groups</label>
+                    {(projectSgs.data?.length ?? 0) > 0 ? (
+                      <MultiSelectDropdown
+                        placeholder={t("Chọn Security Groups…", "Select Security Groups…")}
+                        selected={draft.security_group_ids}
+                        options={(projectSgs.data ?? []).map((sg) => ({
+                          value: sg.id,
+                          label: sg.name,
+                          detail: sg.vpc_name || sg.sg_id || undefined,
+                        }))}
+                        onChange={(next) => change({ security_group_ids: next })}
+                      />
+                    ) : (
+                      <span className="pt-1 text-[12px] text-muted">
+                        {draft.project_id ? (
+                          <Link className="link" to={`/projects/${draft.project_id}?tab=network&section=sgs`}>
+                            {t("Chưa có Security Group — tạo trong Mạng & Cloud", "No Security Groups — create in Cloud & Network")}
+                          </Link>
+                        ) : (
+                          t("Chọn dự án trước để chọn Security Group.", "Select a project first to pick Security Groups.")
+                        )}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div className="form-grid">
+                  <SelectField
+                    label={t("Dải mạng để gợi ý IP trống", "Prefix for free IP suggestions")}
+                    name="prefix"
+                    value={prefix}
+                    onChange={(event) => setPrefix(event.target.value)}
+                  >
+                    <option value="">{t("Chọn", "Select")}</option>
+                    {[...(prefixes.data ?? [])]
+                      .sort((a, b) => Number(b.project_id === draft.project_id) - Number(a.project_id === draft.project_id))
+                      .map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.cidr} {item.note}
+                        </option>
+                      ))}
+                  </SelectField>
+                  <Field
+                    label="IP VIP"
+                    {...text("vip_ip")}
+                    className="mono"
+                    maxLength={200}
+                    placeholder={t("vd: 10.20.20.100 (Keepalived / HA)", "e.g. 10.20.20.100 (Keepalived / HA)")}
+                  />
+                </div>
                 <Rows
-                  title="Địa chỉ IP"
+                  title={t("Địa chỉ IP & MAC", "IP & MAC addresses")}
                   field="ips"
                   error={fieldError}
-                  add="Thêm IP"
+                  add={t("Thêm IP", "Add IP")}
                   onAdd={() => change({ ips: [...draft.ips, { ...blankIp(draft.ips[0]?.network_id), is_primary: draft.ips.length === 0 }] })}
                 >
                   {draft.ips.map((ip, index) => (
-                    <div key={index} style={order(index)} className="swap grid grid-cols-[1fr_1fr_34px] items-center gap-2 sm:grid-cols-[1.1fr_1fr_1fr_84px_34px]">
-                      <select
-                        className="input"
-                        aria-label="Vùng mạng"
+                    <div key={index} className="swap grid grid-cols-[1fr_1fr_34px] items-center gap-2 sm:grid-cols-[1fr_1fr_1.05fr_1fr_0.8fr_84px_34px]">
+                      <Dropdown
+                        aria-label={t("Vùng mạng", "Network")}
                         required
                         value={ip.network_id}
-                        onChange={(event) => setIp(index, { network_id: event.target.value })}
-                      >
-                        <option value="">Vùng mạng</option>
-                        {networks.data?.map((network) => (
-                          <option key={network.id} value={network.id}>
-                            {network.name}
-                          </option>
-                        ))}
-                      </select>
+                        options={[
+                          { value: "", label: t("Vùng mạng", "Network") },
+                          ...(networks.data ?? []).map((network) => ({ value: network.id, label: network.name })),
+                        ]}
+                        onChange={(next) => setIp(index, { network_id: next })}
+                      />
                       <input
                         className="input mono"
-                        aria-label="Địa chỉ IP"
+                        aria-label={t("Địa chỉ IP", "IP address")}
                         placeholder="10.20.20.48"
                         autoComplete="off"
                         value={ip.address}
                         onChange={(event) => setIp(index, { address: event.target.value })}
                       />
                       <input
+                        className="input mono max-sm:col-span-2"
+                        aria-label={t("Địa chỉ MAC", "MAC address")}
+                        placeholder="MAC: 00:50:56:xx:xx:xx"
+                        autoComplete="off"
+                        value={ip.mac ?? ""}
+                        onChange={(event) => setIp(index, { mac: event.target.value })}
+                      />
+                      <input
+                        className="input mono max-sm:col-span-2"
+                        aria-label={t("ID của IP / NIC", "IP / NIC ID")}
+                        placeholder="IP / NIC ID"
+                        value={ip.external_id ?? ""}
+                        onChange={(event) => setIp(index, { external_id: event.target.value })}
+                      />
+                      <input
                         className="input hide-mobile"
-                        aria-label="Ghi chú IP"
-                        placeholder="Ghi chú"
+                        aria-label={t("Ghi chú IP", "IP note")}
+                        placeholder={t("Ghi chú", "Note")}
                         value={ip.note}
                         onChange={(event) => setIp(index, { note: event.target.value })}
                       />
@@ -382,10 +631,10 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
                           checked={ip.is_primary}
                           onChange={() => setIp(index, { is_primary: true })}
                         />
-                        IP chính
+                        {t("IP chính", "Primary")}
                       </label>
                       <IconButton
-                        label="Xóa IP"
+                        label={t("Xóa IP", "Remove IP")}
                         onClick={() => {
                           const rest = draft.ips.filter((_, at) => at !== index);
                           if (ip.is_primary && rest[0]) rest[0] = { ...rest[0], is_primary: true };
@@ -398,63 +647,18 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
                   ))}
                   {networks.data?.length === 0 && (
                     <p className="text-muted">
-                      Chưa có vùng mạng nào.{" "}
+                      {t("Chưa có vùng mạng nào.", "No networks yet.")}{" "}
                       <Link className="link" to="/ip">
-                        Tạo trong trang IP
+                        {t("Tạo trong trang IP", "Create in IPAM")}
                       </Link>
                     </p>
                   )}
                 </Rows>
-                <Rows
-                  title="Port"
-                  field="ports"
-                  error={fieldError}
-                  add="Thêm port"
-                  onAdd={() => change({ ports: [...draft.ports, { port: 0, protocol: "tcp", service: "", allowed_from: "" }] })}
-                >
-                  {draft.ports.map((port, index) => (
-                    <div key={index} style={order(index)} className="swap grid grid-cols-[84px_84px_1fr_34px] gap-2 sm:grid-cols-[90px_90px_1fr_1fr_34px]">
-                      <input
-                        className="input mono"
-                        aria-label="Port"
-                        inputMode="numeric"
-                        placeholder="443"
-                        required
-                        value={port.port || ""}
-                        onChange={(event) => setPort(index, { port: Number(event.target.value.replace(/\D/g, "")) })}
-                      />
-                      <select
-                        className="input"
-                        aria-label="Giao thức"
-                        value={port.protocol}
-                        onChange={(event) => setPort(index, { protocol: event.target.value as Port["protocol"] })}
-                      >
-                        <option value="tcp">TCP</option>
-                        <option value="udp">UDP</option>
-                      </select>
-                      <input
-                        className="input"
-                        aria-label="Dịch vụ"
-                        placeholder="Dịch vụ, vd: HTTPS"
-                        value={port.service}
-                        onChange={(event) => setPort(index, { service: event.target.value })}
-                      />
-                      <input
-                        className="input max-sm:order-last max-sm:col-span-4"
-                        aria-label="Cho phép từ"
-                        placeholder="Cho phép từ, vd: Internet"
-                        value={port.allowed_from}
-                        onChange={(event) => setPort(index, { allowed_from: event.target.value })}
-                      />
-                      <IconButton label="Xóa port" onClick={() => change({ ports: draft.ports.filter((_, at) => at !== index) })}>
-                        <Icon name="close" />
-                      </IconButton>
-                    </div>
-                  ))}
-                </Rows>
               </div>
             </Section>
-            <Section title="Phụ trách">
+            )}
+            {section === "ownership" && (
+            <Section title={t("Phụ trách", "Ownership")}>
               <div className="form-grid">
                 <Picker
                   label="Owner"
@@ -475,47 +679,133 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
                   onCreate={addPerson}
                 />
                 <SelectField
-                  label="Chu kỳ rà soát"
+                  label={t("Chu kỳ rà soát", "Review cycle")}
                   name="review_months"
                   value={draft.review_months}
                   onChange={(event) => change({ review_months: Number(event.target.value) })}
                 >
                   {[...new Set([1, 3, 6, 12, draft.review_months ?? 3])].sort((a, b) => a - b).map((months) => (
                     <option key={months} value={months}>
-                      {months} tháng
+                      {t(`${months} tháng`, `${months} ${months === 1 ? "month" : "months"}`)}
                     </option>
                   ))}
                 </SelectField>
               </div>
             </Section>
-            <Section title="Cấu hình và truy cập">
-              <div className="form-grid">
-                <Field label="Hệ điều hành" {...text("os")} maxLength={200} placeholder="vd: Ubuntu 24.04" />
-                <Field label="CPU (nhân)" {...text("cpu")} type="number" min={1} />
+            )}
+            {section === "specs" && (
+            <Section title={t("Cấu hình và truy cập", "Specs & access")}>
+              <div className="grid grid-cols-1 gap-x-4 gap-y-3.5 sm:grid-cols-2 lg:grid-cols-4">
+                <Field label={t("Hệ điều hành", "Operating system")} {...text("os")} maxLength={200} placeholder={t("vd: Ubuntu 24.04", "e.g. Ubuntu 24.04")} />
+                <Field label={t("CPU (nhân)", "CPU (cores)")} {...text("cpu")} type="number" min={1} />
                 <Field label="RAM (GB)" {...text("ram_gb")} type="number" min={1} />
-                <Field label="Ổ đĩa (GB)" {...text("disk_gb")} type="number" min={1} />
+                <Field
+                  label={t("Tổng ổ đĩa (GB)", "Total disk (GB)")}
+                  name="disk_gb"
+                  className="mono"
+                  value={
+                    draft.disks.length > 0
+                      ? String(draft.disks.reduce((sum, d) => sum + (d.size_gb ?? 0), 0))
+                      : draft.disk_gb
+                  }
+                  readOnly={draft.disks.length > 0}
+                  type={draft.disks.length > 0 ? "text" : "number"}
+                  min={1}
+                  onChange={(event) => {
+                    if (draft.disks.length === 0) change({ disk_gb: event.target.value });
+                  }}
+                  hint={
+                    draft.disks.length > 0
+                      ? t("Tự tính từ ổ đĩa bên dưới.", "Auto from Disks below.")
+                      : undefined
+                  }
+                />
+                <Field label={t("Băng thông", "Bandwidth")} {...text("bandwidth")} maxLength={100} placeholder={t("vd: 1 Gbps, 300 Mbps", "e.g. 1 Gbps, 300 Mbps")} />
+                <Field label="Zone" {...text("zone")} maxLength={100} placeholder={t("vd: vn-central-1a", "e.g. vn-central-1a")} />
+                <Field label="GPU" {...text("gpu")} type="number" min={1} placeholder="0" />
+                <Field label="GPU RAM (GB)" {...text("gpu_ram_gb")} type="number" min={1} placeholder="0" />
+              </div>
+              <div className="pt-4">
+                <Rows
+                  title={t("Ổ đĩa & Partition", "Disks & Partitions")}
+                  field="disks"
+                  error={fieldError}
+                  add={t("Thêm ổ đĩa", "Add disk")}
+                  onAdd={() => change({ disks: [...draft.disks, blankDisk()] })}
+                >
+                  {draft.disks.map((disk, index) => (
+                    <div key={index} className="swap grid grid-cols-[1fr_1fr_34px] items-center gap-2 sm:grid-cols-[0.9fr_1.1fr_104px_112px_1fr_34px]">
+                      <input
+                        className="input mono"
+                        aria-label={t("ID ổ đĩa", "Disk ID")}
+                        placeholder={t("ID (vd: scsi0, lun-01)", "ID (e.g. scsi0)")}
+                        value={disk.disk_id}
+                        onChange={(event) => setDisk(index, { disk_id: event.target.value })}
+                      />
+                      <input
+                        className="input mono"
+                        aria-label="Partition"
+                        placeholder={t("Partition (vd: /data, /dev/sdb1)", "Partition (e.g. /data)")}
+                        value={disk.partition}
+                        onChange={(event) => setDisk(index, { partition: event.target.value })}
+                      />
+                      <input
+                        className="input mono"
+                        aria-label={t("Dung lượng (GB)", "Size (GB)")}
+                        inputMode="numeric"
+                        placeholder="GB"
+                        value={disk.size_gb ?? ""}
+                        onChange={(event) => {
+                          const digits = event.target.value.replace(/\D/g, "");
+                          setDisk(index, { size_gb: digits ? Number(digits) : null });
+                        }}
+                      />
+                      <Dropdown
+                        aria-label={t("Loại lưu trữ", "Storage type")}
+                        value={disk.kind}
+                        options={DISK_KINDS}
+                        onChange={(next) => setDisk(index, { kind: next as DiskKind })}
+                      />
+                      <input
+                        className="input max-sm:col-span-2"
+                        aria-label={t("Ghi chú ổ đĩa", "Disk note")}
+                        placeholder={t("Ghi chú (Pool / RAID…)", "Note (Pool / RAID…)")}
+                        value={disk.note}
+                        onChange={(event) => setDisk(index, { note: event.target.value })}
+                      />
+                      <IconButton label={t("Xóa ổ đĩa", "Remove disk")} onClick={() => change({ disks: draft.disks.filter((_, at) => at !== index) })}>
+                        <Icon name="close" />
+                      </IconButton>
+                    </div>
+                  ))}
+                </Rows>
               </div>
               <div className="form-grid pt-3.5">
                 <TextField
-                  label="Cách truy cập"
+                  label={t("Cách truy cập", "Access")}
                   {...text("access")}
-                  placeholder="vd: SSH qua VPN công ty"
-                  hint="Không ghi mật khẩu ở đây. Mật khẩu lưu riêng, có mã hóa, ở tab Đăng nhập của server."
+                  placeholder={t("vd: SSH qua VPN công ty", "e.g. SSH via company VPN")}
+                  hint={t(
+                    "Không ghi mật khẩu ở đây. Mật khẩu lưu riêng, có mã hóa, ở tab Đăng nhập của server.",
+                    "Do not put passwords here. Store them encrypted in the server's Credentials tab.",
+                  )}
                 />
-                <TextField label="Ghi chú" {...text("note")} />
+                <TextField label={t("Ghi chú", "Notes")} {...text("note")} />
               </div>
             </Section>
-            <Section title="Server này gọi tới">
+            )}
+            {section === "deps" && (
+            <Section title={t("Server này gọi tới", "Dependencies")}>
               <Rows title="" field="depends_on" error={fieldError}>
                 {draft.depends_on.map((link, index) => (
                   <div key={link.server_id} className="swap grid grid-cols-[1fr_1fr_34px] items-center gap-2">
                     <span className="truncate font-medium">
-                      {servers.data?.find((server) => server.id === link.server_id)?.name ?? "Server khác"}
+                      {servers.data?.find((server) => server.id === link.server_id)?.name ?? t("Server khác", "Other server")}
                     </span>
                     <input
                       className="input"
-                      aria-label="Kết nối"
-                      placeholder="Kết nối, vd: TCP 5432"
+                      aria-label={t("Kết nối", "Connection")}
+                      placeholder={t("Kết nối, vd: TCP 5432", "Connection, e.g. TCP 5432")}
                       value={link.note}
                       onChange={(event) =>
                         change({
@@ -523,13 +813,13 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
                         })
                       }
                     />
-                    <IconButton label="Bỏ" onClick={() => change({ depends_on: draft.depends_on.filter((_, at) => at !== index) })}>
+                    <IconButton label={t("Bỏ", "Remove")} onClick={() => change({ depends_on: draft.depends_on.filter((_, at) => at !== index) })}>
                       <Icon name="close" />
                     </IconButton>
                   </div>
                 ))}
                 <Picker
-                  label="Thêm server"
+                  label={t("Thêm server", "Add server")}
                   name="dependency"
                   value=""
                   onChange={(value) => value && change({ depends_on: [...draft.depends_on, { server_id: value, note: "" }] })}
@@ -539,24 +829,26 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
                 />
               </Rows>
             </Section>
+            )}
           </FormError>
           <div className="cluster sticky bottom-0 -mx-4 -mb-4 border-t border-border bg-surface px-4 py-3">
             <Button type="submit" variant="primary" disabled={busy}>
-              {busy ? "Đang lưu…" : "Lưu"}
+              {busy ? t("Đang lưu…", "Saving…") : t("Lưu", "Save")}
             </Button>
             {!id && (
               <Button type="submit" value="again" disabled={busy}>
-                Lưu và thêm tiếp
+                {t("Lưu và thêm tiếp", "Save & add another")}
               </Button>
             )}
-            <Link className="btn btn--quiet" to={id ? `/servers/${id}` : "/servers"}>
-              Hủy
+            <Link className="btn btn--quiet" to={id ? `/servers/${id}` : currentProject ? `/projects/${currentProject.id}?tab=servers` : "/projects"}>
+              {t("Hủy", "Cancel")}
             </Link>
           </div>
         </form>
       </Panel>
-      <FreeAddresses prefix={prefix} onPick={fillAddress} />
-    </>
+      {section === "network" && <FreeAddresses prefix={prefix} onPick={fillAddress} />}
+      </div>
+    </div>
   );
 }
 
@@ -601,6 +893,7 @@ function Rows(props: {
 }
 
 function FreeAddresses({ prefix, onPick }: { prefix: string; onPick: (address: string, network: string) => void }) {
+  const t = useT();
   const chosen = usePrefixes().data?.find((item) => item.id === prefix);
   const ips = useIps();
   const free = useQuery({
@@ -612,27 +905,22 @@ function FreeAddresses({ prefix, onPick }: { prefix: string; onPick: (address: s
   const size = range(chosen.cidr);
   const used = (ips.data ?? []).filter((ip) => ip.network_id === chosen.network_id && contains(chosen.cidr, ip.address)).length;
   return (
-    <section className="panel quick-panel flex w-[272px] flex-none flex-col gap-3.5 self-start p-4" aria-label="IP trống">
+    <section className="panel quick-panel flex w-[272px] flex-none flex-col gap-3.5 self-start p-4" aria-label={t("IP trống", "Free IPs")}>
       <div>
-        <h3>Dải mạng đang chọn</h3>
+        <h3>{t("Dải mạng đang chọn", "Selected prefix")}</h3>
         <div className="mono !text-base leading-[26px]">{chosen.cidr}</div>
         <p className="text-muted">
           {[chosen.note, chosen.vlan && `VLAN ${chosen.vlan}`, chosen.gateway && `gateway ${chosen.gateway}`].filter(Boolean).join(", ")}
         </p>
-        {size && (
-          <p>
-            {used} đã dùng, {size.usable - used} trống
-          </p>
-        )}
+        {size && <p>{t(`${used} đã dùng, ${size.usable - used} trống`, `${used} used, ${size.usable - used} free`)}</p>}
       </div>
       <div>
-        <h3 className="pb-1.5">IP trống, bấm để điền</h3>
-        <div className="list-in">
-          {free.data?.map((address, index) => (
+        <h3 className="pb-1.5">{t("IP trống, bấm để điền", "Free IPs, click to fill")}</h3>
+        <div>
+          {free.data?.map((address) => (
             <button
               key={address}
               type="button"
-              style={order(index)}
               className="list-item mono -mx-2.5 !w-[calc(100%+20px)]"
               onClick={() => onPick(address, chosen.network_id)}
             >
@@ -640,9 +928,144 @@ function FreeAddresses({ prefix, onPick }: { prefix: string; onPick: (address: s
             </button>
           ))}
         </div>
-        {free.data?.length === 0 && <p>Dải này đã hết IP trống.</p>}
+        {free.data?.length === 0 && <p>{t("Dải này đã hết IP trống.", "No free IPs left in this prefix.")}</p>}
         <ErrorMessage error={free.error} />
       </div>
     </section>
+  );
+}
+
+/** Multi-select portal dropdown matching the app's shared <Dropdown /> aesthetic. */
+function MultiSelectDropdown({
+  placeholder,
+  selected,
+  options,
+  onChange,
+}: {
+  placeholder: string;
+  selected: string[];
+  options: { value: string; label: string; detail?: string }[];
+  onChange: (next: string[]) => void;
+}) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const [rect, setRect] = useState<{ left: number; top: number; width: number; maxHeight: number; openUp: boolean } | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  const measure = () => {
+    const box = triggerRef.current?.getBoundingClientRect();
+    if (!box) return;
+    const spaceBelow = window.innerHeight - box.bottom - 12;
+    const spaceAbove = box.top - 12;
+    const openUp = spaceBelow < 180 && spaceAbove > spaceBelow;
+    const maxHeight = Math.max(140, Math.min(280, openUp ? spaceAbove : spaceBelow));
+    setRect({ left: box.left, top: openUp ? box.top - 4 : box.bottom + 4, width: Math.max(box.width, 220), maxHeight, openUp });
+  };
+
+  useLayoutEffect(() => {
+    if (open) measure();
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", measure, true);
+    window.addEventListener("resize", measure);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", measure, true);
+      window.removeEventListener("resize", measure);
+    };
+  }, [open]);
+
+  const selectedItems = options.filter((o) => selected.includes(o.value));
+  const toggleItem = (val: string) => {
+    onChange(selected.includes(val) ? selected.filter((x) => x !== val) : [...selected, val]);
+  };
+
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className={`dd-trigger w-full ${open ? "is-open" : ""}`}
+      >
+        <span className="min-w-0 flex-1 truncate text-left">
+          {selectedItems.length === 0 ? (
+            <span className="text-muted">{placeholder}</span>
+          ) : selectedItems.length <= 2 ? (
+            selectedItems.map((item) => item.label).join(", ")
+          ) : (
+            `${selectedItems[0]?.label}, ${selectedItems[1]?.label} (+${selectedItems.length - 2})`
+          )}
+        </span>
+        {selectedItems.length > 0 && (
+          <span className="proj-count-pill !h-[18px] !min-w-[18px] !px-1.5 !text-[10.5px]">
+            {selectedItems.length}
+          </span>
+        )}
+        <Icon name="down" size={14} className={`dd-caret ${open ? "rotate-180" : ""}`} />
+      </button>
+      {open &&
+        rect &&
+        createPortal(
+          <div
+            ref={menuRef}
+            className="dd-menu"
+            style={{
+              position: "fixed",
+              left: rect.left,
+              top: rect.top,
+              width: rect.width,
+              maxHeight: rect.maxHeight,
+              transform: rect.openUp ? "translateY(-100%)" : undefined,
+              zIndex: 90,
+            }}
+          >
+            {options.map((opt) => {
+              const checked = selected.includes(opt.value);
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => toggleItem(opt.value)}
+                  className={`dd-option ${checked ? "is-selected" : ""}`}
+                >
+                  <input type="checkbox" readOnly tabIndex={-1} checked={checked} className="checkbox pointer-events-none" />
+                  <span className="min-w-0 flex-1 truncate text-left">
+                    <span className="font-medium">{opt.label}</span>
+                    {opt.detail && <span className="ml-1.5 text-[11px] text-muted">{opt.detail}</span>}
+                  </span>
+                </button>
+              );
+            })}
+            {selected.length > 0 && (
+              <div className="border-t border-border p-1">
+                <button
+                  type="button"
+                  onClick={() => onChange([])}
+                  className="w-full cursor-pointer rounded-md border-0 bg-transparent px-2 py-1 text-left text-[12px] text-muted hover:bg-hover hover:text-text"
+                >
+                  {t("Bỏ chọn tất cả", "Clear selection")}
+                </button>
+              </div>
+            )}
+          </div>,
+          document.body,
+        )}
+    </>
   );
 }

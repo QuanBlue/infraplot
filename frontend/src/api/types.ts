@@ -12,20 +12,36 @@ export type AccountWithPassword = { account: Account,
  */
 one_time_password: string, };
 
+export type AlertSettings = { enabled: boolean, warn_days: number, smtp_enabled: boolean, smtp_host: string, smtp_port: number, smtp_from: string, smtp_to: string, webhook_enabled: boolean, webhook_url: string, updated_at: string | null, };
+
+export type AlertSettingsInput = { enabled: boolean, warn_days: number, smtp_enabled: boolean, smtp_host: string, smtp_port: number, smtp_from: string, smtp_to: string, webhook_enabled: boolean, webhook_url: string, };
+
+export type AlertTestResult = { ok: boolean, message: string, };
+
 export type ApiToken = { id: string, name: string, allowed_ips: Array<string>, expires_at: string, last_used_at: string | null, };
+
+export type AppAppearance = { theme_color: string, icon_version: number, };
+
+export type AppearanceUpdate = { theme_color: string, };
 
 export type AssetDetail = { asset: AssetRow, ips: Array<AssignedIp>, assignments: Array<Assignment>, };
 
-export type AssetInput = { tag: string, type_id: string, model: string, serial: string, status: AssetStatus, location_id: string | null, purchased_on: string | null, price: number | null, supplier: string, warranty_until: string | null, note: string, };
+export type AssetInput = { tag: string, type_id: string, model: string, serial: string, status: AssetStatus, location_id: string | null, purchased_on: string | null, price: number | null, currency: string, supplier: string, warranty_until: string | null, note: string, };
 
-export type AssetRow = { id: string, tag: string, type_id: string, type: string, model: string, serial: string, status: AssetStatus, holder_id: string | null, holder: string | null, department: string | null, location_id: string | null, location: string | null, purchased_on: string | null, price: number | null, supplier: string, warranty_until: string | null, note: string, version: number, updated_at: string, };
+export type AssetRow = { id: string, tag: string, type_id: string, type: string, model: string, serial: string, status: AssetStatus, holder_id: string | null, holder: string | null, department: string | null, location_id: string | null, location: string | null, purchased_on: string | null, price: number | null, currency: string, supplier: string, warranty_until: string | null, note: string, version: number, updated_at: string, };
 
 export type AssetStatus = "in_stock" | "in_use" | "repair" | "lost" | "retired";
+
+export type AssignGroupInput = { server_group_id: string | null, };
 
 /**
  * An address given to a server or asset.
  */
-export type AssignedIp = { network_id: string, address: string, is_primary: boolean, note: string, };
+export type AssignedIp = { network_id: string, address: string, mac: string, is_primary: boolean, note: string, 
+/**
+ * The provider's ID of the network interface or elastic IP.
+ */
+external_id: string, };
 
 export type Assignment = { id: string, contact: string, note: string, assigned_by: string, assigned_at: string, confirmed_at: string | null, returned_by: string | null, returned_at: string | null, return_note: string, };
 
@@ -34,6 +50,10 @@ export type Attachment = { id: string, name: string, size: number, uploaded_by: 
 export type AuditEntry = { id: number, at: string, actor_id: string | null, actor_email: string, action: string, entity: string, entity_id: string, detail: Record<string, unknown>, };
 
 export type AuditPage = { entries: Array<AuditEntry>, next: number | null, };
+
+export type AvatarCrop = { zoom: number, x: number, y: number, };
+
+export type AvatarMeta = { has_avatar: boolean, crop: AvatarCrop | null, };
 
 export type BackupFile = { name: string, at: string, size: number, };
 
@@ -64,7 +84,7 @@ export type CheckResult = "pending" | "found" | "missing" | "mismatch";
 
 export type Column = { field: string, title: string, };
 
-export type Contact = { kind: ContactKind, name: string, email: string, phone: string, department: string, active: boolean, };
+export type Contact = { kind: ContactKind, employee_code?: string, name: string, email: string, phone: string, department: string, active: boolean, };
 
 export type ContactKind = "person" | "team";
 
@@ -77,6 +97,16 @@ token: string, };
 export type Dataset = "servers" | "ips" | "assets" | "issues";
 
 export type Dependency = { server_id: string, note: string, };
+
+export type DiskKind = "local" | "hdd" | "ssd" | "san" | "ceph" | "nas" | "nvme" | "other";
+
+export type DomainFile = { id: string, domain_id: string, name: string, kind: string, size: number, uploaded_by: string, created_at: string, };
+
+export type DomainInput = { kind: DomainKind, name: string, project_id: string | null, server_id: string | null, target: string, provider: string, expires_on: string | null, auto_renew: boolean, cost: number | null, currency: string, note: string, };
+
+export type DomainKind = "domain" | "ssl" | "license";
+
+export type DomainRow = { id: string, kind: DomainKind, name: string, project_id: string | null, project: string | null, project_name: string | null, server_id: string | null, server: string | null, target: string, provider: string, expires_on: string | null, auto_renew: boolean, cost: number | null, currency: string, note: string, file_count: number, version: number, created_at: string, updated_at: string, };
 
 export type Environment = "production" | "staging" | "development" | "test" | "dr";
 
@@ -91,6 +121,16 @@ ids?: Array<string>, };
 export type FileFormat = "csv" | "xlsx";
 
 export type Filter = { field: string, operator: Operator, value: string, };
+
+export type FirewallInput = { project_id: string | null, direction: string, action: string, source: string, destination: string, port: string, protocol: string, nat_public: string, nat_private: string, status: string, ticket: string, requester: string, note: string, };
+
+export type FirewallRow = { id: string, project_id: string | null, project: string | null, project_name: string | null, direction: string, action: string, source: string, destination: string, port: string, protocol: string, nat_public: string, nat_private: string, status: "draft" | "pending" | "active" | "closed", ticket: string, requester: string, note: string, version: number, created_at: string, updated_at: string, };
+
+export type FsAccessRule = { cidr: string, 
+/**
+ * `rw` or `ro`
+ */
+level: string, };
 
 export type Group = { name: string, permissions: Array<Permission>, };
 
@@ -126,11 +166,13 @@ export type InventorySummary = { id: string, name: string, created_by: string, c
 
 export type IpRow = { id: string, network_id: string, network: string, address: string, 
 /**
- * `server`, `asset` or `reserved`.
+ * `server`, `asset`, `contact` or `reserved`.
  */
-used_by: string, server_id: string | null, server: string | null, project: string | null, asset_id: string | null, asset: string | null, is_primary: boolean, note: string, prefix: string | null, };
+used_by: string, server_id: string | null, server: string | null, project: string | null, asset_id: string | null, asset: string | null, contact_id: string | null, contact: string | null, contact_code: string | null, contact_department: string | null, mac: string, is_primary: boolean, note: string, prefix: string | null, };
 
 export type ItemCheck = { result: CheckResult, note: string, };
+
+export type LbListener = { protocol: string, port: string, target_port: string, server_ids: Array<string>, };
 
 /**
  * The other end of a dependency. The name is missing when the user may not see it.
@@ -139,7 +181,7 @@ export type LinkedServer = { server_id: string, name: string | null, primary_ip:
 
 export type MapData = { nodes: Array<MapNode>, edges: Array<MapEdge>, };
 
-export type MapEdge = { id: string, source: string, target: string, label: string, both_ways: boolean, };
+export type MapEdge = { id: string, source: string, target: string, label: string, source_port: string, target_port: string, protocol: string, style?: string, both_ways: boolean, };
 
 export type MapNode = { id: string, kind: NodeKind, 
 /**
@@ -164,7 +206,9 @@ export type MapVersion = { version: number, saved_by: string, saved_at: string, 
 
 export type MapView = { map: MapSummary, data: MapData, servers: Array<MapServer>, };
 
-export type Me = { user: User, next_step: NextStep | null, permissions: Array<Permission>, };
+export type Me = { user: User, next_step: NextStep | null, permissions: Array<Permission>, admin_projects: Array<string>, };
+
+export type MemberEntry = { user_id: string, role: ProjectRole, };
 
 export type MemberList = { user_ids: Array<string>, };
 
@@ -180,9 +224,11 @@ export type NewInventory = { name: string,
  */
 location_id: string | null, };
 
-export type NewMap = { name: string, };
+export type NewMap = { name: string, data: MapData | null, };
 
-export type NewProject = { code: string, name: string, description: string, owner_id: string | null, bo_id: string | null, };
+export type NewProject = { code: string, name: string, category: string, summary: string, description: string, icon_name: string | null, icon_color: string | null, icon_data: string | null, links: Array<ProjectLink>, owner_id: string | null, bo_id: string | null, pm_id: string | null, app_bo_id: string | null, };
+
+export type NewProjectMemberUser = { email: string, name: string, };
 
 export type NewSecret = { kind: SecretKind, label: string, username: string, value: string, };
 
@@ -197,9 +243,11 @@ allowed_ips: Array<string>, current_password: string, };
  */
 export type NextStep = "enter_code" | "change_password" | "setup_two_factor";
 
-export type NodeKind = "server" | "internet" | "firewall" | "load_balancer" | "vpn" | "zone" | "note";
+export type NodeKind = "server" | "internet" | "firewall" | "load_balancer" | "vpn" | "database" | "cache" | "queue" | "object_storage" | "cluster" | "switch" | "cdn" | "cloudflare" | "domain" | "monitoring" | "zone" | "note";
 
 export type Operator = "is" | "is_not" | "contains" | "empty" | "not_empty";
+
+export type PeeringInput = { name: string, kind: string, local_vpc: string, remote_vpc: string, remote_cidr: string, status: string, note: string, };
 
 /**
  * What someone may do. Roles grant a fixed set; permission groups add to it.
@@ -217,23 +265,45 @@ export type Port = { port: number, protocol: Protocol, service: string,
  */
 allowed_from: string, };
 
-export type Prefix = { network_id: string, cidr: string, vlan: number | null, gateway: string | null, note: string, };
+export type Prefix = { network_id: string, project_id: string | null, cidr: string, vlan: number | null, gateway: string | null, note: string, };
 
-export type Project = { id: string, code: string, name: string, description: string, archived: boolean, 
+export type Project = { id: string, code: string, name: string, category: string, summary: string, description: string, icon_name: string | null, icon_color: string | null, icon_data: string | null, links: Array<ProjectLink>, archived: boolean, 
 /**
- * Suggested owner and back office contact for new servers.
+ * Suggested owner, PM, infra BO, and application BO contacts for the project.
  */
-owner_id: string | null, bo_id: string | null, version: number, updated_at: string, };
+owner_id: string | null, bo_id: string | null, pm_id: string | null, app_bo_id: string | null, version: number, updated_at: string, };
+
+export type ProjectDependency = { server_id: string, depends_on_id: string, note: string, };
+
+export type ProjectLink = { kind: string, label: string, url: string, };
 
 export type ProjectList = { project_ids: Array<string>, };
 
-export type ProjectRow = { owner: string | null, bo: string | null, servers: number, maps: number, id: string, code: string, name: string, description: string, archived: boolean, 
-/**
- * Suggested owner and back office contact for new servers.
- */
-owner_id: string | null, bo_id: string | null, version: number, updated_at: string, };
+export type ProjectMember = { id: string, name: string, email: string, role: ProjectRole, };
 
-export type ProjectUpdate = { code: string, name: string, description: string, owner_id: string | null, bo_id: string | null, archived: boolean, version: number, };
+export type ProjectMemberList = { members: Array<MemberEntry>, };
+
+export type ProjectPeering = { id: string, project_id: string, name: string, kind: "peering" | "transit_gw" | "vpn" | "direct_connect", local_vpc: string, remote_vpc: string, remote_cidr: string, status: "active" | "pending" | "inactive", note: string, version: number, created_at: string, updated_at: string, };
+
+export type ProjectRole = "member" | "admin";
+
+export type ProjectRow = { owner: string | null, bo: string | null, pm: string | null, app_bo: string | null, servers: number, maps: number, id: string, code: string, name: string, category: string, summary: string, description: string, icon_name: string | null, icon_color: string | null, icon_data: string | null, links: Array<ProjectLink>, archived: boolean, 
+/**
+ * Suggested owner, PM, infra BO, and application BO contacts for the project.
+ */
+owner_id: string | null, bo_id: string | null, pm_id: string | null, app_bo_id: string | null, version: number, updated_at: string, };
+
+export type ProjectSecurityGroup = { id: string, project_id: string, name: string, sg_id: string, vpc_name: string, description: string, rules: Array<SgRule>, version: number, created_at: string, updated_at: string, };
+
+export type ProjectServerGroup = { id: string, project_id: string, name: string, icon: string, note: string, sort_order: number, version: number, };
+
+export type ProjectService = { id: string, project_id: string, kind: "load_balancer" | "object_storage" | "file_storage" | "nas", name: string, external_id: string, region: string, status: "active" | "pending" | "inactive", vpc_id: string | null, subnet_id: string | null, endpoint: string, public_ip: string, size_gb: number | null, details: ServiceDetails, note: string, version: number, };
+
+export type ProjectSubnet = { id: string, vpc_id: string, vpc_name: string, network_id: string, name: string, external_id: string, cidr: string, note: string, };
+
+export type ProjectUpdate = { code: string, name: string, category: string, summary: string, description: string, icon_name: string | null, icon_color: string | null, icon_data: string | null, links: Array<ProjectLink>, owner_id: string | null, bo_id: string | null, pm_id: string | null, app_bo_id: string | null, archived: boolean, version: number, };
+
+export type ProjectVpc = { id: string, project_id: string, name: string, provider: string, region: string, vpc_id: string, cidr: string, subnets: string, note: string, version: number, created_at: string, updated_at: string, };
 
 export type Protocol = "tcp" | "udp";
 
@@ -253,7 +323,7 @@ export type ReportField = { field: string, title: string, };
 
 export type ReportTemplate = { name: string, definition: ReportDefinition, };
 
-export type Reservation = { network_id: string, address: string, note: string, };
+export type Reservation = { network_id: string, address: string, contact_id: string | null, note: string, };
 
 export type Return = { 
 /**
@@ -263,7 +333,7 @@ status: AssetStatus, note: string, version: number, };
 
 export type RevealedSecret = { value: string, };
 
-export type Role = "admin" | "it" | "project" | "hr" | "employee";
+export type Role = "admin" | "user";
 
 export type SavedAsset = { id: string, };
 
@@ -288,18 +358,47 @@ export type SecretUpdate = { label: string, username: string,
  */
 value: string | null, version: number, };
 
-export type ServerDetail = { server: ServerRow, ips: Array<AssignedIp>, ports: Array<Port>, depends_on: Array<LinkedServer>, used_by: Array<LinkedServer>, };
+export type SecurityGroupInput = { name: string, sg_id: string, vpc_name: string, description: string, rules: Array<SgRule>, };
 
-export type ServerInput = { name: string, vmid: string, source_id: string, project_id: string, owner_id: string, bo_id: string, role_id: string, location_id: string | null, environment: Environment, status: ServerStatus, os: string, cpu: number | null, ram_gb: number | null, disk_gb: number | null, access: string, note: string, review_months: number, ips: Array<AssignedIp>, ports: Array<Port>, depends_on: Array<Dependency>, };
+export type ServerDetail = { server: ServerRow, ips: Array<AssignedIp>, ports: Array<Port>, disks: Array<ServerDisk>, depends_on: Array<LinkedServer>, used_by: Array<LinkedServer>, };
+
+export type ServerDisk = { disk_id: string, partition: string, size_gb: number | null, kind: DiskKind, note: string, };
+
+export type ServerGroupInput = { name: string, icon: string, note: string, sort_order: number, };
+
+export type ServerInput = { name: string, vmid: string, source_id: string, project_id: string, owner_id: string, bo_id: string, role_id: string, location_id: string | null, environment: Environment, status: ServerStatus, os: string, cpu: number | null, ram_gb: number | null, disk_gb: number | null, bandwidth: string, zone: string, gpu: number | null, gpu_ram_gb: number | null, vip_ip: string, vpc_id: string | null, security_group_ids: Array<string>, server_group_id: string | null, access: string, note: string, review_months: number, ips: Array<AssignedIp>, ports: Array<Port>, disks?: Array<ServerDisk>, depends_on: Array<Dependency>, };
 
 /**
  * A server with every name resolved, as in the `server_rows` view.
  */
-export type ServerRow = { id: string, name: string, vmid: string, source_id: string, source: string, project_id: string, project: string, project_name: string, owner_id: string, owner: string, bo_id: string, bo: string, role_id: string, role: string, location_id: string | null, location: string | null, environment: Environment, status: ServerStatus, primary_ip: string | null, ips: string, ports: string, os: string, cpu: number | null, ram_gb: number | null, disk_gb: number | null, access: string, note: string, reviewed_at: string, review_months: number, review_due: string, created_at: string, version: number, updated_at: string, };
+export type ServerRow = { id: string, name: string, vmid: string, source_id: string, source: string, project_id: string, project: string, project_name: string, owner_id: string, owner: string, bo_id: string, bo: string, role_id: string, role: string, location_id: string | null, location: string | null, environment: Environment, status: ServerStatus, primary_ip: string | null, ips: string, ports: string, os: string, cpu: number | null, ram_gb: number | null, disk_gb: number | null, bandwidth: string, zone: string, gpu: number | null, gpu_ram_gb: number | null, vip_ip: string, vpc_id: string | null, vpc_name: string | null, security_group_ids: Array<string>, server_group_id: string | null, server_group_name: string | null, server_group_icon: string | null, access: string, note: string, reviewed_at: string, review_months: number, review_due: string, created_at: string, version: number, updated_at: string, };
 
 export type ServerStatus = "planned" | "active" | "maintenance" | "retired";
 
+/**
+ * Fields that only some kinds use; the rest stay empty.
+ */
+export type ServiceDetails = { 
+/**
+ * Load balancer type, or file system tier (Classic, ...).
+ */
+flavor: string, algorithm: string, listeners: Array<LbListener>, 
+/**
+ * Bucket access: `private` or `public`.
+ */
+access: string, encryption: string, storage_class: string, used: string, objects: number | null, ip_restriction: boolean, 
+/**
+ * `nfs`, `smb` or `iscsi`.
+ */
+protocol: string, zone: string, access_rules: Array<FsAccessRule>, };
+
+export type ServiceInput = { kind: string, name: string, external_id: string, region: string, status: string, vpc_id: string | null, subnet_id: string | null, endpoint: string, public_ip: string, size_gb: number | null, details: ServiceDetails, note: string, };
+
 export type Session = { id: string, ip: string, user_agent: string, created_at: string, last_seen_at: string, current: boolean, };
+
+export type SgRule = { direction: string, protocol: string, port: string, cidr_or_sg: string, note: string, rule_id: string, };
+
+export type SubnetInput = { vpc_id: string, name: string, external_id: string, cidr: string, note: string, };
 
 export type TwoFactorSetup = { 
 /**
@@ -315,4 +414,10 @@ export type User = { id: string, email: string, name: string, role: Role, must_c
 /**
  * Whether two-factor authentication is on.
  */
-two_factor: boolean, };
+two_factor: boolean, 
+/**
+ * Incremented whenever the avatar changes, for cache busting (0 = no avatar).
+ */
+avatar_version: number, };
+
+export type VpcInput = { name: string, provider: string, region: string, vpc_id: string, cidr: string, subnets: string, note: string, };

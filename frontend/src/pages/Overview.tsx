@@ -1,31 +1,37 @@
 import { useQuery } from "@tanstack/react-query";
-import { type KeyboardEvent, useMemo, useState } from "react";
-import { Link } from "react-router";
+import { useMemo, useState } from "react";
+import { Link, useNavigate } from "react-router";
 import { api } from "../api/client";
 import { useIssues, useProjects, useServers } from "../api/queries";
 import type { AuditEntry, ServerRow } from "../api/types";
 import { History } from "../components/History";
 import { Icon } from "../components/Icon";
-import { ServerPanel, ServerStatusLabel } from "../components/ServerPanel";
-import { Button, Count, Empty, Loaded, Status, Tabs, order } from "../components/ui";
-import { matches } from "../lib/format";
-import { ENVIRONMENTS, ISSUES } from "../lib/labels";
+import { ProjectIcon } from "../components/ProjectIcon";
+import { ServerPanel, ServerStatusLabel, formatStorage, serverRoleIcon } from "../components/ServerPanel";
+import { Button, Empty, Loaded, Status, Tabs } from "../components/ui";
+import { matches, number } from "../lib/format";
+import { useI18n, useT } from "../lib/i18n";
+import { ENVIRONMENTS, issueLabels } from "../lib/labels";
 import { useProjectScope } from "../lib/store";
 import { useMe } from "../me";
 
 /** How many servers a project shows before linking to the full list. */
 const PER_PROJECT = 30;
+const ISSUE_KINDS = ["not_reviewed", "no_ports", "retired_with_ip", "inactive_contact"] as const;
 
 export function Overview() {
-  const { can } = useMe();
-  const [scope, setScope] = useProjectScope();
+  const { lang, t } = useI18n();
+  const navigate = useNavigate();
+  const issueMap = issueLabels(lang);
+  const { canEditServers } = useMe();
+  const [scope] = useProjectScope();
   const servers = useServers();
   const projects = useProjects();
   const issues = useIssues();
   const changes = useQuery({
     queryKey: ["changes"],
     queryFn: () => api<AuditEntry[]>("GET", "/changes"),
-    enabled: can("servers.edit"),
+    enabled: canEditServers(),
   });
   const [tab, setTab] = useState("all");
   const [query, setQuery] = useState("");
@@ -42,6 +48,11 @@ export function Overview() {
 
   const inScope = (servers.data ?? []).filter((server) => !scope || server.project_id === scope);
   const live = inScope.filter((server) => server.status !== "retired");
+  const activeCount = live.filter((server) => server.status === "active").length;
+  const totalCpu = live.reduce((sum, s) => sum + (s.cpu ?? 0), 0);
+  const totalRam = live.reduce((sum, s) => sum + (s.ram_gb ?? 0), 0);
+  const totalDisk = live.reduce((sum, s) => sum + (s.disk_gb ?? 0), 0);
+  const activeProjectCount = scope ? 1 : (projects.data ?? []).filter((project) => !project.archived).length;
   const withIssue = (kind: string) => inScope.filter((server) => byServer.get(server.id)?.some((issue) => issue.issue === kind));
   const shown = (tab === "all" ? live : withIssue(tab)).filter((server) =>
     matches(query, server.name, server.ips, server.vmid, server.owner, server.project, server.project_name),
@@ -55,168 +66,265 @@ export function Overview() {
   const setAll = (value: boolean) => setOpened(Object.fromEntries(groups.map((group) => [group.project.id, value])));
   const current = inScope.find((server) => server.id === selected);
   const needsWork = inScope.filter((server) => byServer.has(server.id)).length;
-
-  /** Arrow keys walk the tree the way file managers do. */
-  const walk = (event: KeyboardEvent<HTMLTableSectionElement>) => {
-    const button = (event.target as HTMLElement).closest<HTMLButtonElement>(".tree-node");
-    if (!button) return;
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-      const all = [...event.currentTarget.querySelectorAll<HTMLElement>(".tree-node")];
-      all[all.indexOf(button) + (event.key === "ArrowDown" ? 1 : -1)]?.focus();
-    }
-    const expanded = button.getAttribute("aria-expanded");
-    if ((event.key === "ArrowRight" && expanded === "false") || (event.key === "ArrowLeft" && expanded === "true")) {
-      event.preventDefault();
-      button.click();
-    }
-  };
+  const firstIssueKind = ISSUE_KINDS.find((kind) => withIssue(kind).length > 0);
 
   return (
     <>
-      <div className="panel flex min-w-0 flex-[1_1_0] flex-col gap-4 px-5 pt-4 pb-6">
-        <div className="cluster !gap-x-7 !items-baseline">
-          <h1 className="flex-1">Tổng quan</h1>
-          <span>
-            <Count value={live.length} /> <span className="text-muted">server</span>
-          </span>
-          <span>
-            <Count value={scope ? 1 : (projects.data ?? []).filter((project) => !project.archived).length} />{" "}
-            <span className="text-muted">dự án</span>
-          </span>
-          <span>
-            <Count value={needsWork} /> <span className="text-muted">cần xử lý</span>
-          </span>
+      <div className="panel panel--fill flex min-w-0 flex-[1_1_0] flex-col gap-3.5 px-5 pt-4 pb-5">
+        <div className="cluster flex-none">
+          <h1 className="flex-1">{t("Tổng quan", "Overview")}</h1>
+          {canEditServers() && (
+            <Link className="btn btn--primary btn--small" to="/servers/new">
+              <Icon name="plus" size={13} />
+              {t("Thêm server", "Add server")}
+            </Link>
+          )}
         </div>
+
+        {/* 4-Column Bento KPI Strip */}
+        {servers.data && projects.data && (
+          <div className="proj-stats flex-none">
+            <button
+              type="button"
+              onClick={() => {
+                setTab("all");
+                setOpened({});
+              }}
+              className="proj-stat text-left cursor-pointer"
+            >
+              <div className="proj-stat__head">
+                <span>{t("Server đang dùng", "Active servers")}</span>
+                <Icon name="server" size={14} className="!text-muted" />
+              </div>
+              <div className="proj-stat__val">{number(live.length)}</div>
+              <div className="proj-stat__sub">
+                {t(`${number(activeCount)} đang chạy`, `${number(activeCount)} running`)}
+              </div>
+            </button>
+
+            <Link to="/projects" className="proj-stat no-underline text-inherit">
+              <div className="proj-stat__head">
+                <span>{t("Dự án", "Projects")}</span>
+                <Icon name="folder" size={14} className="!text-muted" />
+              </div>
+              <div className="proj-stat__val">{number(activeProjectCount)}</div>
+              <div className="proj-stat__sub">{t("Đang hoạt động", "Active workspace")}</div>
+            </Link>
+
+            <div className="proj-stat">
+              <div className="proj-stat__head">
+                <span>{t("Tổng tài nguyên", "Compute footprint")}</span>
+                <Icon name="cpu" size={14} className="!text-muted" />
+              </div>
+              <div className="proj-stat__val mono">{totalCpu > 0 ? `${number(totalCpu)} vCPU` : "—"}</div>
+              <div className="proj-stat__sub mono truncate">
+                {[totalRam > 0 ? `${number(totalRam)} GB RAM` : "", totalDisk > 0 ? formatStorage(totalDisk) : ""]
+                  .filter(Boolean)
+                  .join(" · ") || t("Chưa khai báo cấu hình", "No specs recorded")}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={!firstIssueKind}
+              onClick={() => {
+                if (firstIssueKind) {
+                  setTab(firstIssueKind);
+                  setOpened({});
+                }
+              }}
+              className={`proj-stat text-left ${firstIssueKind ? "cursor-pointer" : "cursor-default"}`}
+            >
+              <div className="proj-stat__head">
+                <span>{t("Cần xử lý", "Needs attention")}</span>
+                <Icon name={needsWork > 0 ? "warning" : "check"} size={14} className={needsWork > 0 ? "!text-warn" : "!text-ok"} />
+              </div>
+              <div className={`proj-stat__val ${needsWork > 0 ? "text-warn" : ""}`}>{number(needsWork)}</div>
+              <div className="proj-stat__sub">
+                {needsWork > 0
+                  ? t("Bấm để lọc server cần rà soát", "Click to filter flagged servers")
+                  : t("Tất cả hệ thống ổn định", "All systems healthy")}
+              </div>
+            </button>
+          </div>
+        )}
+
         <Tabs
-          label="Lọc theo việc cần xử lý"
+          label={t("Lọc theo việc cần xử lý", "Filter by issues")}
           value={tab}
           onChange={(value) => {
             setTab(value);
             setOpened({});
+            if (value === "changes") setSelected("");
           }}
           items={[
-            ["all", `Tất cả ${live.length}`],
-            ...["not_reviewed", "no_ports", "retired_with_ip", "inactive_contact"]
+            ["all", servers.data ? t(`Tất cả (${live.length})`, `All (${live.length})`) : t("Tất cả", "All")],
+            ...ISSUE_KINDS
               .map((kind) => [kind, withIssue(kind).length] as const)
               .filter(([kind, count]) => count || kind === tab)
-              .map(([kind, count]) => [kind, `${ISSUES[kind]} ${count}`] as [string, string]),
+              .map(([kind, count]) => [kind, `${issueMap[kind]} (${count})`] as [string, string]),
+            ...(changes.data?.length || tab === "changes"
+              ? ([
+                  [
+                    "changes",
+                    changes.data
+                      ? t(`Lịch sử thay đổi (${changes.data.length})`, `Change history (${changes.data.length})`)
+                      : t("Lịch sử thay đổi", "Change history"),
+                  ],
+                ] as [string, string][])
+              : []),
           ]}
         />
-        <div className="cluster">
-          <input
-            className="input !w-[260px]"
-            type="search"
-            aria-label="Lọc cây dự án"
-            placeholder="Lọc dự án, server, IP, owner"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-          {filtering && (
-            <button type="button" className="link" onClick={() => (setQuery(""), setTab("all"))}>
-              Xóa bộ lọc
-            </button>
-          )}
-          <div className="flex-1" />
-          <Button variant="quiet" onClick={() => setAll(true)}>
-            Mở hết
-          </Button>
-          <Button variant="quiet" onClick={() => setAll(false)}>
-            Thu hết
-          </Button>
-        </div>
-        <Loaded query={servers.data && projects.data ? servers : projects.data ? servers : { ...projects, data: undefined }}>
-          {() =>
-            groups.length ? (
-              <div className="overflow-x-auto">
-                <table className={`table tree ${current ? "is-compact" : ""}`}>
-                  <thead>
-                    <tr>
-                      <th className="w-[31%]">Dự án, server</th>
-                      <th className="w-[12%]">IP</th>
-                      <th className="col-func w-[11%]">Chức năng</th>
-                      <th className="col-env w-[9%]">Môi trường</th>
-                      <th className="col-own w-[14%]">Owner</th>
-                      <th className="col-iss w-[14%]">Cần xử lý</th>
-                      <th className="w-[9%]">Trạng thái</th>
-                    </tr>
-                  </thead>
-                  <tbody onKeyDown={walk}>
-                    {groups.map(({ project, servers: rows }, index) => {
-                      const open = isOpen(project.id, index);
-                      const visible = open ? rows.slice(0, PER_PROJECT) : [];
-                      const broken = rows.filter((server) => byServer.has(server.id)).length;
-                      return [
-                        <tr
-                          key={project.id}
-                          className="tree-project"
-                          onClick={() => setOpened({ ...opened, [project.id]: !open })}
-                        >
-                          <th title={project.name}>
-                            <button type="button" className="tree-node" aria-expanded={open}>
-                              <Icon name="right" className={`chevron ${open ? "rotate-90" : ""}`} />
-                              <Icon name="folder" size={16} />
-                              <b>{project.name}</b>
-                              <span className="whitespace-nowrap text-muted">{rows.length}</span>
-                            </button>
-                          </th>
-                          <td />
-                          <td className="col-func" />
-                          <td className="col-env" />
-                          <td className="col-own">{project.owner}</td>
-                          <td className="col-iss">{broken > 0 && <Status tone="warn">{broken} server</Status>}</td>
-                          <td />
-                        </tr>,
-                        ...visible.map((server, row) => (
-                          <ServerLine
-                            key={server.id}
-                            server={server}
-                            index={row}
-                            last={row === visible.length - 1 && rows.length <= PER_PROJECT}
-                            issue={byServer.get(server.id)?.map((issue) => ISSUES[issue.issue]).join(", ")}
-                            selected={server.id === selected}
-                            onPick={() => setSelected(server.id === selected ? "" : server.id)}
-                          />
-                        )),
-                        open && rows.length > PER_PROJECT && (
-                          <tr key={`${project.id}more`} className="tree-server">
-                            <th colSpan={7}>
-                              <Link className="tree-node text-accent" to="/servers" onClick={() => setScope(project.id)}>
-                                <span className="tree-line is-last" />
-                                Xem đủ {rows.length} server
-                              </Link>
-                            </th>
-                          </tr>
-                        ),
-                        open && !rows.length && (
-                          <tr key={`${project.id}none`} className="tree-server">
-                            <th colSpan={7}>
-                              <span className="tree-node text-muted">
-                                <span className="tree-line is-last" />
-                                Chưa có server
-                              </span>
-                            </th>
-                          </tr>
-                        ),
-                      ];
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            ) : filtering ? (
-              <Empty title="Không có dự án hay server nào khớp">
-                <Button onClick={() => (setQuery(""), setTab("all"))}>Xóa bộ lọc</Button>
-              </Empty>
-            ) : (
-              <Start />
-            )
-          }
-        </Loaded>
-        {changes.data && changes.data.length > 0 && (
-          <section className="pt-2">
-            <h2 className="pb-1">Thay đổi gần đây</h2>
-            <History entries={changes.data.slice(0, 12)} />
-          </section>
+        {tab === "changes" ? (
+          <div className="table-scroll scroll-hover">
+            <Loaded query={changes}>{(entries) => <History entries={entries} />}</Loaded>
+          </div>
+        ) : (
+          <>
+            <div className="cluster flex-none">
+              <input
+                className="input !w-[280px]"
+                type="search"
+                aria-label={t("Lọc cây dự án", "Filter project tree")}
+                placeholder={t("Lọc dự án, server, IP, owner", "Filter projects, servers, IPs, owners")}
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+              {filtering && (
+                <button type="button" className="link" onClick={() => (setQuery(""), setTab("all"))}>
+                  {t("Xóa bộ lọc", "Clear filters")}
+                </button>
+              )}
+              <div className="flex-1" />
+              <Button small variant="quiet" onClick={() => setAll(true)}>
+                {t("Mở hết", "Expand all")}
+              </Button>
+              <Button small variant="quiet" onClick={() => setAll(false)}>
+                {t("Thu hết", "Collapse all")}
+              </Button>
+            </div>
+            <Loaded query={servers.data && projects.data ? servers : projects.data ? servers : { ...projects, data: undefined }}>
+              {() =>
+                groups.length ? (
+                  <div className="table-scroll scroll-hover">
+                    <table className={`table min-w-[760px] ${current ? "is-compact" : ""}`}>
+                      <thead>
+                        <tr>
+                          <th className="w-[29%]">{t("Dự án / Server", "Project / Server")}</th>
+                          <th className="w-[14%]">IP / VIP</th>
+                          <th className="col-func w-[13%]">{t("Chức năng", "Role")}</th>
+                          <th className="col-env w-[10%]">{t("Môi trường", "Env")}</th>
+                          <th className="col-own w-[13%]">Owner</th>
+                          <th className="col-iss w-[12%]">{t("Cần xử lý", "Attention")}</th>
+                          <th className="w-[9%]">{t("Trạng thái", "Status")}</th>
+                        </tr>
+                      </thead>
+                      {groups.map(({ project, servers: rows }, index) => {
+                        const open = isOpen(project.id, index);
+                        const visible = open ? rows.slice(0, PER_PROJECT) : [];
+                        const broken = rows.filter((server) => byServer.has(server.id)).length;
+                        return (
+                          <tbody key={project.id}>
+                            <tr
+                              role="button"
+                              tabIndex={0}
+                              aria-expanded={open}
+                              onClick={() => setOpened({ ...opened, [project.id]: !open })}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" || e.key === " ") {
+                                  e.preventDefault();
+                                  setOpened({ ...opened, [project.id]: !open });
+                                }
+                              }}
+                              className={`cursor-pointer select-none transition-colors ${
+                                open
+                                  ? "bg-surface shadow-[inset_3px_0_0_var(--accent)] hover:bg-subtle/40"
+                                  : "bg-surface hover:bg-subtle/40"
+                              }`}
+                            >
+                              <th colSpan={4} className="!py-2.5">
+                                <div className="flex min-w-0 items-center gap-2">
+                                  <Icon
+                                    name="right"
+                                    size={12}
+                                    className={`flex-none text-muted transition-transform ${open ? "rotate-90 text-text" : ""}`}
+                                  />
+                                  <ProjectIcon project={project} size="xs" />
+                                  <span className="truncate font-semibold text-[13px] text-text">{project.name}</span>
+                                  <span className="mono rounded bg-subtle px-1.5 py-0.5 text-[10.5px] font-medium text-muted">
+                                    {project.code}
+                                  </span>
+                                  {project.category && <span className="tag hide-mobile !text-[10.5px]">{project.category}</span>}
+                                </div>
+                              </th>
+                              <td className="col-own truncate text-[12.5px] text-muted" title={project.owner ?? ""}>
+                                {project.owner || "—"}
+                              </td>
+                              <td className="col-iss">
+                                {broken > 0 && (
+                                  <Status tone="warn">
+                                    {t(`${broken} server`, `${broken} ${broken === 1 ? "server" : "servers"}`)}
+                                  </Status>
+                                )}
+                              </td>
+                              <td onClick={(e) => e.stopPropagation()}>
+                                <div className="flex items-center justify-end gap-1.5">
+                                  <span className="proj-count-pill">{rows.length}</span>
+                                  <Link
+                                    to={`/projects/${project.id}`}
+                                    title={t(`Mở dự án ${project.name}`, `Open ${project.name}`)}
+                                    className="flex h-6 w-6 items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-text"
+                                  >
+                                    <Icon name="externalLink" size={12} />
+                                  </Link>
+                                </div>
+                              </td>
+                            </tr>
+                            {open &&
+                              (rows.length > 0 ? (
+                                <>
+                                  {visible.map((server) => (
+                                    <ServerLine
+                                      key={server.id}
+                                      server={server}
+                                      issue={byServer.get(server.id)?.map((issue) => issueMap[issue.issue]).join(", ")}
+                                      selected={server.id === selected}
+                                      onPick={() => setSelected(server.id === selected ? "" : server.id)}
+                                      onOpen={() => navigate(`/servers/${server.id}`)}
+                                    />
+                                  ))}
+                                  {rows.length > PER_PROJECT && (
+                                    <tr>
+                                      <td colSpan={7} className="!py-2 !pl-9 text-left">
+                                        <Link className="link text-[12px]" to={`/projects/${project.id}?tab=servers`}>
+                                          {t(`Xem đủ ${rows.length} server trong dự án →`, `View all ${rows.length} servers in project →`)}
+                                        </Link>
+                                      </td>
+                                    </tr>
+                                  )}
+                                </>
+                              ) : (
+                                <tr>
+                                  <td colSpan={7} className="!py-2.5 !pl-9 text-[12.5px] text-muted">
+                                    {t("Chưa có server nào.", "No servers yet.")}
+                                  </td>
+                                </tr>
+                              ))}
+                          </tbody>
+                        );
+                      })}
+                    </table>
+                  </div>
+                ) : filtering ? (
+                  <Empty title={t("Không có dự án hay server nào khớp", "No matching projects or servers")}>
+                    <Button onClick={() => (setQuery(""), setTab("all"))}>{t("Xóa bộ lọc", "Clear filters")}</Button>
+                  </Empty>
+                ) : (
+                  <Start />
+                )
+              }
+            </Loaded>
+          </>
         )}
       </div>
       {current && <ServerPanel key={current.id} server={current} issues={byServer.get(current.id) ?? []} onClose={() => setSelected("")} />}
@@ -226,25 +334,38 @@ export function Overview() {
 
 function ServerLine(props: {
   server: ServerRow;
-  index: number;
-  last: boolean;
   issue: string | undefined;
   selected: boolean;
   onPick: () => void;
+  onOpen: () => void;
 }) {
   const { server, issue } = props;
   return (
-    <tr className={`tree-server ${props.selected ? "is-selected" : ""}`} style={order(props.index)} onClick={props.onPick}>
-      <th title={server.name}>
-        <button type="button" className="tree-node">
-          <span className={`tree-line ${props.last ? "is-last" : ""}`} />
-          <Icon name="server" />
-          <span className="row-name">{server.name}</span>
-        </button>
+    <tr
+      className={`cursor-pointer select-none bg-subtle/30 hover:bg-subtle/65 ${props.selected ? "is-selected" : ""}`}
+      onClick={props.onPick}
+      onDoubleClick={props.onOpen}
+    >
+      <th title={server.name} className="!pl-7">
+        <span className="inline-flex items-center gap-2 border-l-2 border-border pl-3 font-medium">
+          <Icon name={serverRoleIcon(server.role)} size={14} className="flex-none text-muted" />
+          <span className="truncate">{server.name}</span>
+        </span>
       </th>
-      <td className="mono">{server.primary_ip}</td>
-      <td className="col-func">{server.role}</td>
-      <td className="col-env">{ENVIRONMENTS[server.environment]}</td>
+      <td className="mono">
+        <div className="flex items-center gap-1.5">
+          <span className="truncate">{server.primary_ip || "—"}</span>
+          {server.vip_ip && (
+            <span className="tag !px-1 !py-0 !text-[10px]" title={`VIP: ${server.vip_ip}`}>
+              VIP
+            </span>
+          )}
+        </div>
+      </td>
+      <td className="col-func text-muted">{server.role}</td>
+      <td className="col-env">
+        <span className="tag">{ENVIRONMENTS[server.environment]}</span>
+      </td>
       <td className="col-own" title={server.owner}>
         {server.owner}
       </td>
@@ -260,20 +381,27 @@ function ServerLine(props: {
 
 /** First steps for an empty installation. */
 function Start() {
-  const { can } = useMe();
-  if (!can("servers.edit")) return <Empty title="Bạn chưa được thêm vào dự án nào">Nhờ nhóm IT thêm bạn vào dự án cần xem.</Empty>;
+  const t = useT();
+  const { canEditServers } = useMe();
+  if (!canEditServers()) {
+    return (
+      <Empty title={t("Bạn chưa được thêm vào dự án nào", "You haven't been added to any projects")}>
+        {t("Nhờ quản trị viên thêm bạn vào dự án cần xem.", "Ask an administrator to add you to the projects you need.")}
+      </Empty>
+    );
+  }
   return (
-    <Empty title="Chưa có dữ liệu">
-      <span>Làm lần lượt ba bước này, mỗi bước chỉ vài phút.</span>
+    <Empty title={t("Chưa có dữ liệu", "No data yet")}>
+      <span>{t("Làm lần lượt ba bước này, mỗi bước chỉ vài phút.", "Follow these three quick steps to get started.")}</span>
       <div className="cluster justify-center">
         <Link className="btn" to="/lists">
-          1. Tạo danh mục
+          {t("1. Tạo danh mục", "1. Set up catalogs")}
         </Link>
         <Link className="btn" to="/projects?new">
-          2. Tạo dự án
+          {t("2. Tạo dự án", "2. Create a project")}
         </Link>
         <Link className="btn btn--primary" to="/servers/new">
-          3. Thêm server
+          {t("3. Thêm server", "3. Add a server")}
         </Link>
       </div>
     </Empty>

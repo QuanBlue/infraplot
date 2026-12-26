@@ -1,118 +1,451 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { api } from "../api/client";
 import { type Saved, useContacts, useProjects, useRefresh } from "../api/queries";
 import type { Contact, NewProject, Project, ProjectRow } from "../api/types";
+import { Icon } from "../components/Icon";
 import { Picker } from "../components/Picker";
+import { ProjectIcon } from "../components/ProjectIcon";
 import { toast } from "../components/toast";
-import { Button, Dialog, Empty, Field, Form, Loaded, Panel, Status, TextField, order } from "../components/ui";
+import { Button, Dialog, Dropdown, Empty, Field, Form, IconButton, Loaded, Pagination, Panel, SortTh, Status, TextField, usePagination, useSort } from "../components/ui";
 import { date, matches } from "../lib/format";
+import { useI18n, useT } from "../lib/i18n";
 import { useMe } from "../me";
 
 export function Projects() {
-  const { can } = useMe();
+  const { lang, t } = useI18n();
+  const { can, canManageProject } = useMe();
   const navigate = useNavigate();
   const projects = useProjects();
+  const refresh = useRefresh();
   const [params, setParams] = useSearchParams();
   const [query, setQuery] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("");
+  const [groupByCategory, setGroupByCategory] = useState(true);
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const [archived, setArchived] = useState(false);
+  const [editingCategoryProject, setEditingCategoryProject] = useState<ProjectRow | null>(null);
   const editable = can("projects.edit");
+
+  const allInMode = (projects.data ?? []).filter((project) => project.archived === archived);
+  const categories = useMemo(
+    () =>
+      [...new Set((projects.data ?? []).map((p) => p.category?.trim()).filter((c): c is string => !!c))].sort((a, b) =>
+        a.localeCompare(b, lang),
+      ),
+    [projects.data, lang],
+  );
+
+  const found = allInMode.filter((project) => {
+    if (categoryFilter === "__none__" && project.category?.trim()) return false;
+    if (categoryFilter && categoryFilter !== "__none__" && project.category?.trim() !== categoryFilter) return false;
+    return matches(query, project.name, project.code, project.category, project.owner, project.pm, project.bo, project.app_bo);
+  });
+
+  const { sorted, sort, toggle: toggleSort } = useSort(
+    found,
+    (project, key: "name" | "code" | "category" | "servers" | "owner" | "bo" | "maps" | "updated_at") => project[key],
+  );
+  const paged = usePagination(sorted, 25);
+
+  const grouped = useMemo(() => {
+    const map = new Map<string, { key: string; label: string; uncategorized: boolean; items: ProjectRow[] }>();
+    for (const p of sorted) {
+      const cat = p.category?.trim() || "";
+      const key = cat || "__none__";
+      const existing = map.get(key);
+      if (existing) existing.items.push(p);
+      else {
+        map.set(key, {
+          key,
+          label: cat || t("Chưa phân loại", "Uncategorized"),
+          uncategorized: !cat,
+          items: [p],
+        });
+      }
+    }
+    return [...map.values()].sort(
+      (a, b) => Number(a.uncategorized) - Number(b.uncategorized) || a.label.localeCompare(b.label, lang),
+    );
+  }, [sorted, lang, t]);
+
+  const toggleGroup = (key: string) =>
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+
+  const useGroups = groupByCategory && categories.length > 0 && !categoryFilter;
+
+  const renderProjectRow = (project: ProjectRow, showCategoryCol: boolean) => (
+    <tr
+      key={project.id}
+      data-href=""
+      onClick={() => navigate(`/projects/${project.id}`)}
+      className={showCategoryCol ? undefined : "bg-subtle/25 hover:bg-subtle/60"}
+    >
+      <th title={project.name} className={showCategoryCol ? "!py-2.5" : "!py-2.5 !pl-7"}>
+        <Link
+          to={`/projects/${project.id}`}
+          className={`flex items-center gap-2.5 !no-underline ${showCategoryCol ? "" : "border-l-2 border-border pl-3"}`}
+        >
+          <ProjectIcon project={project} size="sm" />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate font-medium text-text hover:text-accent">{project.name}</span>
+            {project.summary && <span className="block truncate text-[12px] font-normal text-muted">{project.summary}</span>}
+          </span>
+        </Link>
+      </th>
+      <td className="mono">{project.code}</td>
+      {showCategoryCol && (
+        <td onClick={(e) => e.stopPropagation()}>
+          {canManageProject(project.id) ? (
+            <button
+              type="button"
+              onClick={() => setEditingCategoryProject(project)}
+              title={t("Bấm để đổi nhóm / phân loại", "Click to change group / category")}
+              className={`cursor-pointer rounded-md border px-2 py-0.5 text-[12px] transition-colors ${
+                project.category
+                  ? "border-border bg-subtle/70 text-text hover:border-accent hover:text-accent"
+                  : "border-dashed border-border bg-transparent text-muted hover:border-accent hover:text-accent"
+              }`}
+            >
+              {project.category || t("+ Phân loại", "+ Group")}
+            </button>
+          ) : project.category ? (
+            <span className="tag">{project.category}</span>
+          ) : (
+            <span className="text-muted">—</span>
+          )}
+        </td>
+      )}
+      <td>{project.servers}</td>
+      <td>{project.owner ?? <Status tone="warn">{t("Chưa có", "Unassigned")}</Status>}</td>
+      <td>{project.bo ?? <Status tone="warn">{t("Chưa có", "Unassigned")}</Status>}</td>
+      <td>
+        {project.maps ? (
+          t(`${project.maps} sơ đồ`, `${project.maps} ${project.maps === 1 ? "map" : "maps"}`)
+        ) : (
+          <span className="text-muted">{t("Chưa vẽ", "None")}</span>
+        )}
+      </td>
+      <td>{date(project.updated_at)}</td>
+      <td className="!px-1 text-right" onClick={(event) => event.stopPropagation()}>
+        {canManageProject(project.id) && (
+          <div className="inline-flex items-center gap-0.5">
+            {!showCategoryCol && (
+              <IconButton
+                label={t("Đổi nhóm / phân loại", "Change group / category")}
+                onClick={() => setEditingCategoryProject(project)}
+              >
+                <Icon name="layers" size={13} />
+              </IconButton>
+            )}
+            <IconButton
+              label={t(`Cài đặt ${project.name}`, `${project.name} settings`)}
+              onClick={() => navigate(`/projects/${project.id}?tab=settings`)}
+            >
+              <Icon name="gear" size={14} />
+            </IconButton>
+          </div>
+        )}
+      </td>
+    </tr>
+  );
+
   return (
-    <Panel className="!gap-5 !px-6 !py-5">
-      <div className="cluster">
-        <h1 className="flex-1">Dự án</h1>
+    <Panel className="panel--fill !gap-4 !px-6 !py-5">
+      <div className="cluster flex-wrap">
+        <h1 className="flex-1">{t("Dự án", "Projects")}</h1>
         <input
-          className="input !w-[240px]"
+          className="input !w-[220px]"
           type="search"
-          aria-label="Lọc dự án"
-          placeholder="Tên, mã hoặc owner"
+          aria-label={t("Lọc dự án", "Filter projects")}
+          placeholder={t("Tên, mã, nhóm hoặc owner", "Name, code, group, or owner")}
           value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            paged.setPage(0);
+          }}
         />
-        <Button active={archived} onClick={() => setArchived(!archived)}>
-          Đã lưu trữ
+        {categories.length > 0 && (
+          <div className="w-[180px]">
+            <Dropdown
+              aria-label={t("Lọc theo nhóm dự án", "Filter by project group")}
+              value={categoryFilter}
+              options={[
+                { value: "", label: t("Mọi nhóm dự án", "All groups") },
+                ...categories.map((c) => ({ value: c, label: c })),
+                { value: "__none__", label: t("Chưa phân loại", "Uncategorized") },
+              ]}
+              onChange={(next) => {
+                setCategoryFilter(next);
+                paged.setPage(0);
+              }}
+            />
+          </div>
+        )}
+        {categories.length > 0 && !categoryFilter && (
+          <div
+            role="group"
+            aria-label={t("Chế độ hiển thị", "View mode")}
+            className="inline-flex h-[34px] items-center rounded-[7px] border border-border bg-subtle/70 p-0.5 text-[12.5px]"
+          >
+            <button
+              type="button"
+              onClick={() => setGroupByCategory(false)}
+              className={`inline-flex h-full cursor-pointer items-center gap-1.5 rounded-[5px] border-0 px-2.5 font-medium transition-colors ${
+                !groupByCategory ? "bg-surface text-text shadow-xs" : "bg-transparent text-muted hover:text-text"
+              }`}
+            >
+              {t("Danh sách", "List")}
+            </button>
+            <button
+              type="button"
+              onClick={() => setGroupByCategory(true)}
+              className={`inline-flex h-full cursor-pointer items-center gap-1.5 rounded-[5px] border-0 px-2.5 font-medium transition-colors ${
+                groupByCategory ? "bg-surface text-text shadow-xs" : "bg-transparent text-muted hover:text-text"
+              }`}
+            >
+              <Icon name="layers" size={13} />
+              {t("Theo nhóm", "Grouped")}
+            </button>
+          </div>
+        )}
+        <Button
+          active={archived}
+          onClick={() => {
+            setArchived(!archived);
+            paged.setPage(0);
+          }}
+        >
+          {t("Đã lưu trữ", "Archived")}
         </Button>
         {editable && (
           <Button variant="primary" onClick={() => setParams({ new: "" })}>
-            Tạo dự án
+            <Icon name="plus" size={14} />
+            {t("Tạo dự án", "New project")}
           </Button>
         )}
       </div>
+
       <Loaded query={projects}>
-        {(data) => {
-          const found = data.filter(
-            (project) => project.archived === archived && matches(query, project.name, project.code, project.owner, project.bo),
-          );
+        {() => {
           if (!found.length) {
-            return query ? (
-              <Empty title="Không có dự án nào khớp">
-                <Button onClick={() => setQuery("")}>Xóa bộ lọc</Button>
+            return query || categoryFilter ? (
+              <Empty title={t("Không có dự án nào khớp", "No matching projects")}>
+                <Button onClick={() => (setQuery(""), setCategoryFilter(""))}>{t("Xóa bộ lọc", "Clear filters")}</Button>
               </Empty>
             ) : (
-              <Empty title={archived ? "Không có dự án nào đã lưu trữ" : "Chưa có dự án nào"}>
-                {!archived && (editable ? "Mỗi server thuộc một dự án, nên hãy tạo dự án trước." : "Nhờ nhóm IT thêm bạn vào dự án cần xem.")}
+              <Empty title={archived ? t("Không có dự án nào đã lưu trữ", "No archived projects") : t("Chưa có dự án nào", "No projects yet")}>
+                {!archived &&
+                  (editable
+                    ? t("Mỗi server thuộc một dự án, nên hãy tạo dự án trước.", "Every server belongs to a project, so create a project first.")
+                    : t("Nhờ nhóm IT thêm bạn vào dự án cần xem.", "Ask IT to add you to the projects you need."))}
               </Empty>
             );
           }
-          return (
-            <>
-              <div className="overflow-x-auto">
-                <table className="table min-w-[640px]">
+
+          if (useGroups) {
+            return (
+              <div className="table-scroll scroll-hover">
+                <table className="table min-w-[720px]">
                   <thead>
                     <tr>
-                      <th className="w-[30%]">Dự án</th>
-                      <th className="w-[14%]">Mã</th>
-                      <th className="w-[9%]">Server</th>
+                      <th className="w-[30%]">{t("Dự án", "Project")}</th>
+                      <th className="w-[10%]">{t("Mã", "Code")}</th>
+                      <th className="w-[8%]">{t("Server", "Servers")}</th>
                       <th>Owner</th>
-                      <th>BO</th>
-                      <th className="w-[11%]">Server map</th>
-                      <th className="w-[11%]">Cập nhật</th>
+                      <th>{t("BO hạ tầng", "Infra BO")}</th>
+                      <th className="w-[11%]">{t("Server map", "Server maps")}</th>
+                      <th className="w-[10%]">{t("Cập nhật", "Updated")}</th>
+                      <th className="w-[74px]" aria-label={t("Thao tác", "Actions")} />
                     </tr>
                   </thead>
-                  <tbody>
-                    {found.map((project, index) => (
-                      <tr key={project.id} data-href="" style={order(index)} onClick={() => navigate(`/projects/${project.id}`)}>
-                        <th title={project.name}>
-                          <Link to={`/projects/${project.id}`}>{project.name}</Link>
-                        </th>
-                        <td className="mono">{project.code}</td>
-                        <td>{project.servers}</td>
-                        <td>{project.owner ?? <Status tone="warn">Chưa có</Status>}</td>
-                        <td>{project.bo ?? <Status tone="warn">Chưa có</Status>}</td>
-                        <td>{project.maps ? `${project.maps} sơ đồ` : <span className="text-muted">Chưa vẽ</span>}</td>
-                        <td>{date(project.updated_at)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
+                  {grouped.map((g) => {
+                    const isClosed = collapsed.has(g.key);
+                    const totalServers = g.items.reduce((sum, p) => sum + p.servers, 0);
+                    return (
+                      <tbody key={g.key}>
+                        <tr
+                          role="button"
+                          tabIndex={0}
+                          aria-expanded={!isClosed}
+                          onClick={() => toggleGroup(g.key)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              toggleGroup(g.key);
+                            }
+                          }}
+                          className={`cursor-pointer select-none bg-surface transition-colors hover:bg-subtle/45 ${
+                            !isClosed && !g.uncategorized ? "shadow-[inset_3px_0_0_var(--accent)]" : ""
+                          }`}
+                        >
+                          <td colSpan={8} className="!py-2.5 !px-3.5">
+                            <div className="flex items-center justify-between gap-3">
+                              <div className="flex items-center gap-2">
+                                <Icon
+                                  name="right"
+                                  size={12}
+                                  className={`text-muted transition-transform ${isClosed ? "" : "rotate-90 text-text"}`}
+                                />
+                                <Icon name="layers" size={13} className="text-muted" />
+                                <span className={`font-semibold text-[13px] ${g.uncategorized ? "text-muted" : "text-text"}`}>
+                                  {g.label}
+                                </span>
+                                <span className="proj-count-pill">{g.items.length}</span>
+                              </div>
+                              <span className="text-[11.5px] text-muted">
+                                {t(`${totalServers} server`, `${totalServers} ${totalServers === 1 ? "server" : "servers"}`)}
+                              </span>
+                            </div>
+                          </td>
+                        </tr>
+                        {!isClosed && g.items.map((project) => renderProjectRow(project, false))}
+                      </tbody>
+                    );
+                  })}
                 </table>
               </div>
-              <p className="text-muted">{found.length} dự án</p>
+            );
+          }
+
+          return (
+            <>
+              <div className="table-scroll scroll-hover">
+                <table className="table min-w-[740px]">
+                  <thead>
+                    <tr>
+                      <SortTh col="name" sort={sort} onSort={toggleSort} className="w-[28%]">{t("Dự án", "Project")}</SortTh>
+                      <SortTh col="code" sort={sort} onSort={toggleSort} className="w-[10%]">{t("Mã", "Code")}</SortTh>
+                      <SortTh col="category" sort={sort} onSort={toggleSort} className="w-[14%]">{t("Nhóm", "Group")}</SortTh>
+                      <SortTh col="servers" sort={sort} onSort={toggleSort} className="w-[7%]">{t("Server", "Servers")}</SortTh>
+                      <SortTh col="owner" sort={sort} onSort={toggleSort}>Owner</SortTh>
+                      <SortTh col="bo" sort={sort} onSort={toggleSort}>{t("BO hạ tầng", "Infra BO")}</SortTh>
+                      <SortTh col="maps" sort={sort} onSort={toggleSort} className="w-[10%]">{t("Server map", "Server maps")}</SortTh>
+                      <SortTh col="updated_at" sort={sort} onSort={toggleSort} className="w-[10%]">{t("Cập nhật", "Updated")}</SortTh>
+                      <th className="w-[44px]" aria-label={t("Cài đặt", "Settings")} />
+                    </tr>
+                  </thead>
+                  <tbody>{paged.items.map((project) => renderProjectRow(project, true))}</tbody>
+                </table>
+              </div>
+              <Pagination
+                page={paged.page}
+                pages={paged.pages}
+                pageSize={paged.pageSize}
+                total={paged.total}
+                start={paged.start}
+                end={paged.end}
+                onPage={paged.setPage}
+                onPageSize={paged.setPageSize}
+                unit={t("dự án", "projects")}
+              />
             </>
           );
         }}
       </Loaded>
+
       {params.has("new") && editable && (
-        <ProjectDialog onClose={() => setParams({})} onSaved={(project) => navigate(`/projects/${project.id}`)} />
+        <ProjectDialog categories={categories} onClose={() => setParams({})} onSaved={(project) => navigate(`/projects/${project.id}`)} />
+      )}
+      {editingCategoryProject && (
+        <ProjectCategoryDialog
+          project={editingCategoryProject}
+          categories={categories}
+          onClose={() => setEditingCategoryProject(null)}
+          onSaved={async () => {
+            await refresh();
+            setEditingCategoryProject(null);
+          }}
+        />
       )}
     </Panel>
   );
 }
 
+function ProjectCategoryDialog({
+  project,
+  categories,
+  onClose,
+  onSaved,
+}: {
+  project: ProjectRow;
+  categories: string[];
+  onClose: () => void;
+  onSaved: () => Promise<void>;
+}) {
+  const t = useT();
+  const [value, setValue] = useState(project.category ?? "");
+  return (
+    <Dialog title={t(`Phân loại dự án: ${project.name}`, `Group project: ${project.name}`)} onClose={onClose}>
+      <Form
+        submit={t("Lưu", "Save")}
+        actions={<Button onClick={onClose}>{t("Hủy", "Cancel")}</Button>}
+        onSubmit={async () => {
+          await api("PATCH", `/projects/${project.id}/category`, { category: value.trim() });
+          toast(t("Đã cập nhật nhóm dự án", "Project group updated"));
+          await onSaved();
+        }}
+      >
+        <div className="form-field">
+          <label htmlFor="quick-proj-cat">{t("Nhóm / Phân loại (tự nhập hoặc chọn nhanh)", "Group / Category (custom or pick below)")}</label>
+          <input
+            id="quick-proj-cat"
+            className="input"
+            autoFocus
+            maxLength={80}
+            placeholder={t("vd: SaaS, Khách hàng Viettel, Nội bộ…", "e.g. SaaS, Customer A, Internal…")}
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+          />
+          <span className="text-[11.5px] text-muted">
+            {t("Để trống nếu muốn bỏ phân loại.", "Leave blank to uncategorize.")}
+          </span>
+        </div>
+        {categories.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {categories.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setValue(cat)}
+                className={`btn btn--small ${value.trim() === cat ? "btn--primary" : ""}`}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+        )}
+      </Form>
+    </Dialog>
+  );
+}
+
 export function ProjectDialog({
   project,
+  categories = [],
   onClose,
   onSaved,
 }: {
   project?: ProjectRow;
+  categories?: string[];
   onClose: () => void;
   onSaved: (project: Project) => void;
 }) {
+  const t = useT();
   const refresh = useRefresh();
   const contacts = useContacts();
   const [owner, setOwner] = useState(project?.owner_id ?? "");
+  const [pm, setPm] = useState(project?.pm_id ?? "");
   const [bo, setBo] = useState(project?.bo_id ?? "");
+  const [appBo, setAppBo] = useState(project?.app_bo_id ?? "");
+  const [category, setCategory] = useState(project?.category ?? "");
   const people = (contacts.data ?? [])
-    .filter((item) => item.active || item.id === owner || item.id === bo)
+    .filter((item) => item.active || item.id === owner || item.id === pm || item.id === bo || item.id === appBo)
     .map((item) => ({ id: item.id, name: item.name, detail: item.email || item.department }));
   const addPerson = async (name: string) => {
     const contact: Contact = { kind: "person", name, email: "", phone: "", department: "", active: true };
@@ -121,31 +454,75 @@ export function ProjectDialog({
     return saved.id;
   };
   return (
-    <Dialog title={project ? "Sửa dự án" : "Tạo dự án"} onClose={onClose}>
+    <Dialog title={project ? t("Sửa dự án", "Edit project") : t("Tạo dự án", "New project")} onClose={onClose}>
       <Form
-        submit={project ? "Lưu" : "Tạo dự án"}
-        actions={<Button onClick={onClose}>Hủy</Button>}
+        submit={project ? t("Lưu", "Save") : t("Tạo dự án", "Create project")}
+        actions={<Button onClick={onClose}>{t("Hủy", "Cancel")}</Button>}
         onSubmit={async (values) => {
           const input: NewProject = {
             code: values.code ?? "",
             name: values.name ?? "",
+            category: category.trim(),
+            summary: values.summary ?? project?.summary ?? "",
             description: values.description ?? "",
+            icon_name: project?.icon_name ?? null,
+            icon_color: project?.icon_color ?? null,
+            icon_data: project?.icon_data ?? null,
+            links: project?.links ?? [],
             owner_id: owner || null,
+            pm_id: pm || null,
             bo_id: bo || null,
+            app_bo_id: appBo || null,
           };
           const saved = project
             ? await api<Project>("PATCH", `/projects/${project.id}`, { ...input, archived: project.archived, version: project.version })
             : await api<Project>("POST", "/projects", input);
           await refresh();
-          toast(`Đã lưu ${saved.name}`);
+          toast(t(`Đã lưu ${saved.name}`, `Saved ${saved.name}`));
           onSaved(saved);
         }}
       >
-        <Field label="Tên dự án" name="name" defaultValue={project?.name} required maxLength={200} autoFocus />
-        <Field label="Mã dự án" name="code" defaultValue={project?.code} className="mono" required maxLength={40} hint="Ngắn, không trùng, dùng trong báo cáo và file CSV." />
-        <Picker label="Owner" name="owner_id" value={owner} onChange={setOwner} options={people} onCreate={addPerson} />
-        <Picker label="BO" name="bo_id" value={bo} onChange={setBo} options={people} onCreate={addPerson} />
-        <TextField label="Mô tả" name="description" defaultValue={project?.description} />
+        <Field label={t("Tên dự án", "Project name")} name="name" defaultValue={project?.name} required maxLength={200} autoFocus />
+        <Field
+          label={t("Mã dự án", "Project code")}
+          name="code"
+          defaultValue={project?.code}
+          className="mono"
+          required
+          maxLength={40}
+          hint={t("Ngắn, không trùng, dùng trong báo cáo và file CSV.", "Short and unique, used in reports and CSV exports.")}
+        />
+        <div className="form-field">
+          <label htmlFor="new-proj-category">{t("Nhóm / Phân loại", "Group / Category")}</label>
+          <input
+            id="new-proj-category"
+            list="new-proj-category-list"
+            className="input"
+            maxLength={80}
+            placeholder={t("vd: SaaS, Khách hàng A, Nội bộ…", "e.g. SaaS, Customer A, Internal…")}
+            value={category}
+            onChange={(e) => setCategory(e.target.value)}
+          />
+          <datalist id="new-proj-category-list">
+            {categories.map((c) => (
+              <option key={c} value={c} />
+            ))}
+          </datalist>
+        </div>
+        <Field
+          label={t("Tóm tắt ngắn", "Short summary")}
+          name="summary"
+          defaultValue={project?.summary}
+          maxLength={200}
+          placeholder={t("Một dòng mô tả nhanh mục đích dự án", "One-line summary of the project")}
+        />
+        <TextField label={t("Mô tả chi tiết", "Description")} name="description" defaultValue={project?.description} maxLength={5000} />
+        <div className="form-grid">
+          <Picker label="Owner" name="owner_id" value={owner} onChange={setOwner} options={people} onCreate={addPerson} />
+          <Picker label="PM" name="pm_id" value={pm} onChange={setPm} options={people} onCreate={addPerson} />
+          <Picker label={t("BO hạ tầng", "Infra BO")} name="bo_id" value={bo} onChange={setBo} options={people} onCreate={addPerson} />
+          <Picker label={t("BO ứng dụng", "App BO")} name="app_bo_id" value={appBo} onChange={setAppBo} options={people} onCreate={addPerson} />
+        </div>
       </Form>
     </Dialog>
   );

@@ -1,5 +1,5 @@
-/* Movement explains what changed: things enter, connect and settle. Nothing loops except
-   small signs of live state, and everything stops when the system asks for less motion. */
+/* Movement explains what changed after an action. Opening a page moves nothing: people do it
+   all day. Everything stops when the system asks for less motion. */
 @keyframes rise {
   from {
     opacity: 0;
@@ -23,14 +23,32 @@
     transform: scale(0.6);
   }
 }
-@keyframes grow-x {
-  from {
-    transform: scaleX(0);
-  }
-}
 @keyframes breathe {
   50% {
     opacity: 0.45;
+  }
+}
+@keyframes draw-link {
+  0% {
+    stroke-dashoffset: 1;
+  }
+  45%,
+  70% {
+    stroke-dashoffset: 0;
+  }
+  100% {
+    stroke-dashoffset: -1;
+  }
+}
+@keyframes arrive {
+  0%,
+  35%,
+  100% {
+    opacity: 0.3;
+  }
+  50%,
+  75% {
+    opacity: 1;
   }
 }
 @keyframes ping {
@@ -88,26 +106,11 @@
     transition: transform 0.18s ease;
   }
 
-  /* A page enters once per navigation. */
-  .enter > * {
-    animation: rise 0.32s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
-  }
-  .enter > :nth-child(2) {
-    animation-delay: 0.05s;
-  }
-  .enter > :nth-child(3) {
-    animation-delay: 0.1s;
-  }
-  .table tbody tr,
-  .list-in > * {
-    animation: fade 0.24s ease backwards;
-    animation-delay: calc(min(var(--i, 0), 14) * 18ms);
-  }
   .quick-panel {
     animation: slide-in 0.24s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
   }
   .swap {
-    animation: rise 0.2s ease backwards;
+    animation: fade 0.12s ease backwards;
   }
   dialog.sheet[open] {
     animation: rise 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -126,21 +129,26 @@
     animation: shake 0.24s ease;
   }
   .meter i {
-    transform-origin: left;
-    animation: grow-x 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
-    animation-delay: calc(var(--i, 0) * 50ms);
     transition: width 0.4s ease;
-  }
-  .ip-cell {
-    animation: pop 0.22s ease backwards;
-    animation-delay: calc(var(--i, 0) * 1.6ms);
   }
   .ip-cell:hover {
     border-color: var(--color-accent);
   }
+  .loading {
+    /* Hidden as a whole at first, so a quick load shows nothing instead of a flash. */
+    animation: fade 0.2s ease 0.25s backwards;
+  }
+  .loading-link {
+    animation: draw-link 1.6s ease-in-out infinite;
+  }
+  .loading-end {
+    animation: arrive 1.6s ease-in-out infinite;
+  }
   .skeleton {
-    animation: breathe 1.4s ease-in-out infinite;
-    animation-delay: calc(var(--i, 0) * 70ms);
+    /* Hidden at first, so a quick load does not flash. */
+    animation:
+      fade 0.15s ease 0.25s backwards,
+      breathe 1.4s ease-in-out 0.4s infinite;
   }
 
   /* The underline that glides between tabs. */
@@ -192,27 +200,5 @@
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
-  }
-}
-
-@keyframes draw {
-  from {
-    stroke-dashoffset: 1;
-  }
-  to {
-    stroke-dashoffset: 0;
-  }
-}
-@layer components {
-  .map-pop {
-    transform-box: fill-box;
-    transform-origin: center;
-    animation: pop 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
-    animation-delay: calc(min(var(--i, 0), 20) * 35ms);
-  }
-  .map-draw {
-    stroke-dasharray: 1;
-    animation: draw 0.6s ease-out backwards;
-    animation-delay: calc(0.25s + min(var(--i, 0), 20) * 45ms);
   }
 }

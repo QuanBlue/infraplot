@@ -1,3 +1,4 @@
+import { tx } from "../lib/i18n";
 import type { ErrorBody, ExportRequest } from "./types";
 
 export class ApiError extends Error {
@@ -13,11 +14,11 @@ export class ApiError extends Error {
   }
 }
 
-const offline: ErrorBody = {
+const offline = (): ErrorBody => ({
   code: "network",
-  message: "Không kết nối được tới máy chủ. Hãy thử lại.",
+  message: tx("Không kết nối được tới máy chủ. Hãy thử lại.", "Unable to reach the server. Please try again."),
   field: null,
-};
+});
 
 async function send(method: string, path: string, body?: BodyInit, type?: string) {
   let response: Response;
@@ -28,13 +29,13 @@ async function send(method: string, path: string, body?: BodyInit, type?: string
       body,
     });
   } catch {
-    throw new ApiError(0, offline);
+    throw new ApiError(0, offline());
   }
   if (!response.ok) {
     const error = (await response.json().catch(() => null)) as ErrorBody | null;
     throw new ApiError(
       response.status,
-      error ?? { code: "unknown", message: `Máy chủ trả về lỗi ${response.status}.`, field: null },
+      error ?? { code: "unknown", message: tx(`Máy chủ trả về lỗi ${response.status}.`, `Server returned error ${response.status}.`), field: null },
     );
   }
   return response;

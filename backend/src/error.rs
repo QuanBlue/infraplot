@@ -95,6 +95,12 @@ impl IntoResponse for ApiError {
     }
 }
 
+impl From<rust_xlsxwriter::XlsxError> for ApiError {
+    fn from(error: rust_xlsxwriter::XlsxError) -> Self {
+        Self::internal(error)
+    }
+}
+
 impl From<sqlx::Error> for ApiError {
     fn from(error: sqlx::Error) -> Self {
         match error {

@@ -14,7 +14,8 @@ use sqlx::PgPool;
 #[sqlx::test]
 async fn one_time_password_must_be_changed_first(db: PgPool) {
     let app = App::new(db, TwoFactorPolicy::Optional);
-    let one_time = users::create_first_admin(&app.db, "a@example.com", "A").await.unwrap();
+    let one_time =
+        users::create_first_admin(&app.cipher, &app.db, "a@example.com", "A").await.unwrap();
     let session = app.login("A@example.com ", &one_time).await;
     assert!(session.cookie.starts_with("__Host-infraplot="));
     app.get(&session.cookie, "/projects")

@@ -1,17 +1,24 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { useMemo, useState } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { api } from "../api/client";
-import { useIssues, useProjects, useRefresh, useServers } from "../api/queries";
-import type { MapSummary, MapView, Person } from "../api/types";
+import { useDomains, useFirewall, useIssues, usePrefixes, useProjects, useRefresh, useServers } from "../api/queries";
+import type { AccountWithPassword, DomainRow, Environment, MapSummary, MapView, Person, ProjectMember, ProjectPeering, ProjectRole, ProjectSecurityGroup, ProjectVpc, ServerRow } from "../api/types";
+import { Icon, type IconName } from "../components/Icon";
 import { MapPreview } from "../components/MapPreview";
-import { ServerStatusLabel } from "../components/ServerPanel";
+import { ProjectCloudNetwork } from "../components/ProjectCloudNetwork";
+import { ProjectIcon } from "../components/ProjectIcon";
+import { ProjectLinksBar, ProjectSettings } from "../components/ProjectSettings";
+import { generateCloudMap, type ProjectDependency } from "../lib/mapGen";
+import { DomainDetailPanel, DomainDialog, ExpiryBadge } from "./Domains";
+import { Servers } from "./Servers";
 import { toast } from "../components/toast";
 import {
-  ActionButton,
+  Breadcrumb,
   Button,
   Count,
   Dialog,
+  Dropdown,
   Empty,
   ErrorMessage,
   Field,
@@ -19,243 +26,819 @@ import {
   Loaded,
   Loading,
   Panel,
-  Row,
+  Secret,
   Status,
-  order,
+  Tabs,
 } from "../components/ui";
 import { ago, matches } from "../lib/format";
-import { ENVIRONMENTS } from "../lib/labels";
-import { useProjectScope } from "../lib/store";
+import { useI18n, useT } from "../lib/i18n";
+import { ENVIRONMENTS, projectRoleLabels } from "../lib/labels";
 import { useMe } from "../me";
-import { ProjectDialog } from "./Projects";
 
-const SHOWN = 15;
+const K8S_ROLE = /\b(kubernetes|k8s)\b/i;
+
+function roleIcon(role: string): IconName {
+  const r = role.toLowerCase();
+  if (/db|database|sql|postgres|mysql|mongo|mariadb|oracle|cơ sở dữ liệu/.test(r)) return "database";
+  if (/k8s|kube|cluster|master|worker|node/.test(r)) return "cluster";
+  if (/haproxy|nginx|lb|load\s*balanc|proxy|gateway|ingress|firewall/.test(r)) return "balance";
+  if (/redis|cache|memcache/.test(r)) return "cache";
+  if (/kafka|rabbit|queue|mq|broker/.test(r)) return "queue";
+  if (/storage|minio|s3|nas|san|ceph|backup|lưu trữ/.test(r)) return "storage";
+  return "server";
+}
 
 export function ProjectDetail() {
+  const { lang, t } = useI18n();
+  const projectRoles = projectRoleLabels(lang);
   const { id = "" } = useParams();
-  const { can } = useMe();
+  const [params, setParams] = useSearchParams();
+  const { can, canManageProject, canEditServers, canEditMaps } = useMe();
   const navigate = useNavigate();
   const refresh = useRefresh();
-  const [, setScope] = useProjectScope();
   const projects = useProjects();
   const servers = useServers();
+  const domains = useDomains();
   const issues = useIssues();
   const maps = useQuery({ queryKey: ["maps", id], queryFn: () => api<MapSummary[]>("GET", `/projects/${id}/maps`) });
-  const members = useQuery({ queryKey: ["members", id], queryFn: () => api<Person[]>("GET", `/projects/${id}/members`) });
-  const [dialog, setDialog] = useState<"edit" | "members" | "map" | null>(null);
+  const members = useQuery({ queryKey: ["members", id], queryFn: () => api<ProjectMember[]>("GET", `/projects/${id}/members`) });
+  const [dialog, setDialog] = useState<"members" | "map" | null>(null);
+  const [domainEdit, setDomainEdit] = useState<DomainRow | null | "new">(null);
+  const [selectedDomainId, setSelectedDomainId] = useState<string | null>(null);
   const close = () => setDialog(null);
   const project = projects.data?.find((item) => item.id === id);
 
   if (!project) {
     return (
       <Panel>
-        {projects.isPending ? <Loading /> : <Empty title="Không tìm thấy dự án">Dự án này không tồn tại, hoặc bạn không có quyền xem.</Empty>}
+        {projects.isPending ? (
+          <Loading />
+        ) : (
+          <Empty title={t("Không tìm thấy dự án", "Project not found")}>
+            {t("Dự án này không tồn tại, hoặc bạn không có quyền xem.", "This project doesn't exist, or you don't have access to it.")}
+          </Empty>
+        )}
       </Panel>
     );
   }
-  const editable = can("projects.edit");
+  const editable = canManageProject(id);
+  const canArchive = can("projects.edit");
+  const canServers = canEditServers(id);
+  const canMaps = canEditMaps(id);
+  const tabParam = params.get("tab");
+  const activeTab: "overview" | "servers" | "network" | "settings" =
+    editable && tabParam === "settings"
+      ? "settings"
+      : tabParam === "network"
+        ? "network"
+        : tabParam === "servers"
+          ? "servers"
+          : "overview";
+  const setTab = (next: "overview" | "servers" | "network" | "settings") => {
+    if (next === "overview") setParams({}, { replace: true });
+    else setParams({ tab: next }, { replace: true });
+  };
   const mine = (servers.data ?? []).filter((server) => server.project_id === id && server.status !== "retired");
+  const runningCount = mine.filter((server) => server.status === "active").length;
+  const totalCpu = useMemo(() => mine.reduce((sum, s) => sum + (s.cpu ?? 0), 0), [mine]);
+  const totalRam = useMemo(() => mine.reduce((sum, s) => sum + (s.ram_gb ?? 0), 0), [mine]);
+  const totalDisk = useMemo(() => mine.reduce((sum, s) => sum + (s.disk_gb ?? 0), 0), [mine]);
+  const envCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const s of mine) counts[s.environment] = (counts[s.environment] ?? 0) + 1;
+    return Object.entries(counts);
+  }, [mine]);
+  const groupedServers = useMemo(() => {
+    const map = new Map<string, { icon: IconName; servers: ServerRow[]; cpu: number; ram: number }>();
+    for (const s of mine) {
+      const key = s.server_group_name?.trim() || (K8S_ROLE.test(s.role ?? "") ? "Kubernetes" : s.role || t("Khác", "Other"));
+      const icon = (s.server_group_icon as IconName | null) || roleIcon(key);
+      const entry = map.get(key);
+      if (entry) {
+        entry.servers.push(s);
+        entry.cpu += s.cpu ?? 0;
+        entry.ram += s.ram_gb ?? 0;
+      } else {
+        map.set(key, { icon, servers: [s], cpu: s.cpu ?? 0, ram: s.ram_gb ?? 0 });
+      }
+    }
+    return [...map.entries()].sort((a, b) => a[0].localeCompare(b[0], "vi"));
+  }, [mine, t]);
   const broken = new Set((issues.data ?? []).filter((issue) => issue.project_id === id).map((issue) => issue.id));
+  const projectDomains = (domains.data ?? []).filter((d) => d.project_id === id);
+  const selectedDomain = projectDomains.find((d) => d.id === selectedDomainId) ?? null;
+  const mapList = maps.data ?? [];
+  const memberList = members.data ?? [];
+  const initials = (name: string) =>
+    name
+      .trim()
+      .split(/\s+/)
+      .slice(-2)
+      .map((w) => w[0] ?? "")
+      .join("")
+      .toUpperCase() || "?";
 
   return (
-    <>
-      <Panel className="!gap-6">
-        <div className="cluster !items-start">
+    <div className="proj-shell">
+      <Breadcrumb
+        items={[
+          { label: t("Dự án", "Projects"), to: "/projects" },
+          { label: project.name, to: activeTab !== "overview" ? `/projects/${id}` : undefined },
+          ...(activeTab === "servers" ? [{ label: "Servers" }] : []),
+          ...(activeTab === "network" ? [{ label: t("Mạng & Cloud", "Cloud & Network") }] : []),
+          ...(activeTab === "settings" ? [{ label: t("Cài đặt", "Settings") }] : []),
+        ]}
+      />
+
+      {/* Unified Project Header Card */}
+      <header className="proj-head-card">
+        <div className="proj-head-card__top">
+          <ProjectIcon project={project} size="lg" />
           <div className="min-w-0 flex-1">
-            <h1 className="!whitespace-normal">{project.name}</h1>
-            <span className="mono text-muted">{project.code}</span>
-            {project.archived && <Status tone="off"> Đã lưu trữ</Status>}
-          </div>
-          {can("servers.edit") && !project.archived && (
-            <Link className="btn" to={`/servers/new?project=${id}`}>
-              Thêm server
-            </Link>
-          )}
-          {editable && <Button onClick={() => setDialog("edit")}>Sửa dự án</Button>}
-        </div>
-        {project.description && <p className="max-w-[680px] whitespace-pre-wrap">{project.description}</p>}
-
-        <section>
-          <div className="cluster pb-2">
-            <h2 className="flex-1">Server map</h2>
-            {can("maps.edit") && <Button onClick={() => setDialog("map")}>Tạo sơ đồ</Button>}
-          </div>
-          <ErrorMessage error={maps.error} />
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(min(300px,100%),1fr))] gap-3">
-            {maps.data?.map((map) => (
-              <Link
-                key={map.id}
-                to={`/projects/${id}/maps/${map.id}`}
-                className="swap group overflow-hidden rounded-[3px] border border-border transition-colors hover:border-accent"
-              >
-                <MapPreview id={map.id} />
-                <span className="flex justify-between gap-3 border-t border-border px-3 py-2">
-                  <b className="truncate group-hover:text-accent">{map.name}</b>
-                  <span className="whitespace-nowrap text-muted">{ago(map.updated_at)}</span>
-                </span>
-              </Link>
-            ))}
-          </div>
-          {maps.data?.length === 0 && (
-            <p className="text-muted">
-              Chưa có sơ đồ.{can("maps.edit") && " Bấm Tạo sơ đồ, hệ thống có thể tự xếp sẵn server theo dải mạng."}
-            </p>
-          )}
-        </section>
-
-        <section>
-          <div className="cluster pb-1">
-            <h2 className="flex-1">Server</h2>
-            {mine.length > SHOWN && (
-              <Link className="link" to="/servers" onClick={() => setScope(id)}>
-                Xem đủ {mine.length} server
-              </Link>
-            )}
-          </div>
-          {mine.length > 0 ? (
-            <table className="table">
-              <thead>
-                <tr>
-                  <th className="w-[28%] max-[760px]:!w-[38%]">Tên</th>
-                  <th className="w-[18%] max-[760px]:!w-[34%]">IP</th>
-                  <th className="hide-mobile">Chức năng</th>
-                  <th className="hide-mobile">Môi trường</th>
-                  <th className="w-[18%] max-[760px]:!w-[28%]">Trạng thái</th>
-                </tr>
-              </thead>
-              <tbody>
-                {mine.slice(0, SHOWN).map((server, index) => (
-                  <tr key={server.id} data-href="" style={order(index)} onClick={() => navigate(`/servers/${server.id}`)}>
-                    <th>
-                      <Link to={`/servers/${server.id}`}>{server.name}</Link>
-                    </th>
-                    <td className="mono">{server.primary_ip}</td>
-                    <td className="hide-mobile">{server.role}</td>
-                    <td className="hide-mobile">{ENVIRONMENTS[server.environment]}</td>
-                    <td>
-                      <ServerStatusLabel server={server} />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          ) : (
-            <p className="text-muted">Dự án này chưa có server.</p>
-          )}
-        </section>
-      </Panel>
-      <section className="panel flex w-[272px] flex-none flex-col gap-5 self-start p-4 max-[1180px]:!w-full">
-        <div>
-          <Row label="Server đang dùng">
-            <Count value={mine.length} />
-          </Row>
-          <Row label="Cần xử lý">
-            <Count value={broken.size} />
-          </Row>
-          <Row label="Owner">{project.owner}</Row>
-          <Row label="BO">{project.bo}</Row>
-        </div>
-        <div>
-          <div className="cluster pb-1">
-            <h3 className="flex-1">Người được xem</h3>
-            {editable && (
-              <Button small onClick={() => setDialog("members")}>
-                Chọn
-              </Button>
-            )}
-          </div>
-          <ErrorMessage error={members.error} />
-          {members.data?.map((person) => (
-            <div key={person.id} className="border-b border-border py-1.5">
-              {person.name}
-              <br />
-              <span className="[overflow-wrap:anywhere] text-muted">{person.email}</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="!text-[20px] !leading-7 !whitespace-normal">{project.name}</h1>
+              <span className="proj-code-badge">{project.code}</span>
+              {project.category && <span className="tag">{project.category}</span>}
+              {project.archived && <Status tone="off">{t("Đã lưu trữ", "Archived")}</Status>}
             </div>
-          ))}
-          {members.data?.length === 0 && <p className="text-muted">Ngoài IT và quản trị viên, chưa ai xem được dự án này.</p>}
+            {project.summary ? (
+              <p className="mt-1 text-[13.5px] text-muted">{project.summary}</p>
+            ) : (
+              editable && (
+                <button
+                  type="button"
+                  className="mt-1 text-[12.5px] text-muted hover:text-text"
+                  onClick={() => setTab("settings")}
+                >
+                  {t("+ Thêm tóm tắt ngắn cho dự án…", "+ Add a short project summary…")}
+                </button>
+              )
+            )}
+            {(project.links?.length ?? 0) > 0 && (
+              <div className="mt-3">
+                <ProjectLinksBar links={project.links ?? []} />
+              </div>
+            )}
+          </div>
+          {activeTab === "overview" && (
+            <div className="flex flex-wrap items-center gap-2">
+              {canServers && !project.archived && (
+                <Link className="btn btn--primary" to={`/servers/new?project=${id}`}>
+                  <Icon name="plus" size={14} />
+                  {t("Thêm server", "Add server")}
+                </Link>
+              )}
+            </div>
+          )}
         </div>
-        {editable && (
-          <ActionButton
-            ask={project.archived ? undefined : "Dự án lưu trữ không nhận server mới và không hiện trong danh sách chọn. Mở lại được bất cứ lúc nào."}
-            action={async () => {
-              const { code, name, description, owner_id, bo_id, archived, version } = project;
-              await api("PATCH", `/projects/${id}`, { code, name, description, owner_id, bo_id, archived: !archived, version });
-              await refresh();
-              toast(archived ? "Đã mở lại dự án" : "Đã lưu trữ dự án");
-            }}
-          >
-            {project.archived ? "Mở lại dự án" : "Lưu trữ dự án"}
-          </ActionButton>
-        )}
-      </section>
 
-      {dialog === "edit" && (
-        <ProjectDialog project={project} onClose={close} onSaved={close} />
+        <div className="proj-head-card__tabs">
+          <Tabs<"overview" | "servers" | "network" | "settings">
+            label={t("Mục dự án", "Project sections")}
+            value={activeTab}
+            onChange={setTab}
+            items={[
+              ["overview", t("Tổng quan", "Overview")],
+              ["servers", t(`Server (${mine.length})`, `Servers (${mine.length})`)],
+              ["network", t("Mạng & Cloud", "Cloud & Network")],
+              ...(editable ? ([["settings", t("Cài đặt", "Settings")]] as ["settings", string][]) : []),
+            ]}
+          />
+        </div>
+      </header>
+
+      {activeTab === "settings" ? (
+        <ProjectSettings
+          project={project}
+          members={members.data}
+          membersError={members.error}
+          canArchive={canArchive}
+          onManageMembers={() => setDialog("members")}
+        />
+      ) : activeTab === "servers" ? (
+        <Servers projectId={id} />
+      ) : activeTab === "network" ? (
+        <ProjectCloudNetwork project={project} editable={editable || canServers} />
+      ) : (
+        <>
+          {/* 4-column Uniform KPI Strip */}
+          <section className="proj-stats" aria-label={t("Chỉ số dự án", "Project metrics")}>
+            <button type="button" onClick={() => setTab("servers")} className="proj-stat cursor-pointer text-left">
+              <div className="proj-stat__head">
+                <span>{t("Server đang dùng", "Active servers")}</span>
+                <Icon name="server" size={14} />
+              </div>
+              <div className="proj-stat__val">
+                <Count value={mine.length} />
+              </div>
+              <div className="proj-stat__sub flex flex-wrap items-center gap-1.5">
+                <span>{t(`${runningCount} đang chạy`, `${runningCount} running`)}</span>
+                {envCounts.slice(0, 2).map(([envKey, cnt]) => (
+                  <span key={envKey} className="rounded bg-subtle px-1.5 py-0.5 text-[10.5px] font-medium capitalize text-text">
+                    {envKey} {cnt}
+                  </span>
+                ))}
+              </div>
+            </button>
+
+            <div className="proj-stat">
+              <div className="proj-stat__head">
+                <span>{t("Tài nguyên tính toán", "Compute footprint")}</span>
+                <Icon name="cpu" size={14} />
+              </div>
+              <div className="proj-stat__val !text-[20px] !leading-[28px] !tracking-tight">
+                {totalCpu.toLocaleString("en-US")} <span className="text-[13px] font-medium text-muted">vCPU</span>
+              </div>
+              <div className="proj-stat__sub">
+                {totalRam.toLocaleString("en-US")} GB RAM ·{" "}
+                {totalDisk >= 1024 ? `${(totalDisk / 1024).toFixed(1)} TB` : `${totalDisk.toLocaleString("en-US")} GB`}
+              </div>
+            </div>
+
+            <button type="button" onClick={() => setTab("servers")} className="proj-stat cursor-pointer text-left">
+              <div className="proj-stat__head">
+                <span>{t("Cần xử lý", "Needs attention")}</span>
+                <Icon name="warning" size={14} />
+              </div>
+              <div className={`proj-stat__val ${broken.size > 0 ? "text-warn" : "text-ok"}`}>
+                <Count value={broken.size} />
+              </div>
+              <div className="proj-stat__sub">
+                {broken.size > 0
+                  ? t(`${broken.size} mục cần rà soát`, `${broken.size} items to review`)
+                  : t("Tất cả ổn định", "All healthy")}
+              </div>
+            </button>
+
+            <button type="button" onClick={() => setTab("network")} className="proj-stat cursor-pointer text-left">
+              <div className="proj-stat__head">
+                <span>{t("Kiến trúc & Tên miền", "Maps & Domains")}</span>
+                <Icon name="map" size={14} />
+              </div>
+              <div className="proj-stat__val">
+                <Count value={mapList.length} />
+                <span className="ml-1.5 text-[13px] font-medium text-muted">
+                  {t("sơ đồ", mapList.length === 1 ? "map" : "maps")}
+                </span>
+              </div>
+              <div className="proj-stat__sub">
+                {projectDomains.length > 0
+                  ? t(`${projectDomains.length} tên miền · Mạng & Cloud →`, `${projectDomains.length} domains · Cloud & Network →`)
+                  : t("Mở cấu hình Mạng & Cloud →", "Open Cloud & Network →")}
+              </div>
+            </button>
+          </section>
+
+          {/* 2-column Bento Content: Left = Profile/Ownership, Members, Domains & SSL; Right = Servers + Maps */}
+          <div className="proj-grid">
+            {/* Left Column: About & Ownership + Members + Domains & SSL */}
+            <aside className="flex min-w-0 flex-col gap-4">
+              <section className="profile-card">
+                <div className="profile-card__head">
+                  <h2>{t("Thông tin & Phụ trách", "About & Ownership")}</h2>
+                  {editable && (
+                    <Button small variant="quiet" onClick={() => setTab("settings")} title={t("Chỉnh sửa trong Cài đặt", "Edit in Settings")}>
+                      <Icon name="edit" size={13} />
+                    </Button>
+                  )}
+                </div>
+                <div className="profile-card__body flex flex-col gap-3.5">
+                  {project.description ? (
+                    <p className="whitespace-pre-wrap text-[12.5px] leading-relaxed text-text">{project.description}</p>
+                  ) : (
+                    <p className="text-[12.5px] text-muted">
+                      {t("Chưa có mô tả chi tiết cho dự án này.", "No detailed description yet.")}
+                    </p>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-2 border-t border-border pt-3">
+                    {(
+                      [
+                        ["Owner", project.owner],
+                        ["PM", project.pm],
+                        [t("BO hạ tầng", "Infra BO"), project.bo],
+                        [t("BO ứng dụng", "App BO"), project.app_bo],
+                      ] as const
+                    ).map(([label, val]) => (
+                      <div key={label} className="rounded-md bg-subtle/50 px-2.5 py-1.5" title={val ?? "—"}>
+                        <div className="text-[10.5px] font-medium uppercase tracking-wide text-muted">{label}</div>
+                        <div className="mt-0.5 truncate text-[12.5px] font-medium text-text">{val || "—"}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </section>
+
+              <section className="profile-card">
+                <div className="profile-card__head">
+                  <div className="flex items-center gap-2">
+                    <h2>{t("Thành viên", "Members")}</h2>
+                    <span className="proj-count-pill">{memberList.length}</span>
+                  </div>
+                  {editable && (
+                    <Button small variant="quiet" onClick={() => setDialog("members")}>
+                      {t("Quản lý", "Manage")}
+                    </Button>
+                  )}
+                </div>
+                <div className="profile-card__body">
+                  <ErrorMessage error={members.error} />
+                  {memberList.length > 0 ? (
+                    <div className="flex flex-col gap-2">
+                      {memberList.map((person) => (
+                        <div key={person.id} className="flex items-center gap-2.5 rounded-md px-1 py-0.5">
+                          <span className="proj-member-av" aria-hidden="true">
+                            {initials(person.name)}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="truncate text-[12.5px] font-medium">{person.name}</span>
+                              {person.role === "admin" && <span className="tag !text-[10.5px]">{projectRoles.admin[0]}</span>}
+                            </div>
+                            <div className="truncate text-[11px] text-muted">{person.email}</div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-[12.5px] text-muted">
+                      {t("Chưa có thành viên nào được gán vào dự án này.", "No members assigned to this project yet.")}
+                    </p>
+                  )}
+                </div>
+              </section>
+
+              {/* Domains, SSL & Cert Vault Card */}
+              <section className="profile-card">
+                <div className="profile-card__head">
+                  <div className="flex items-center gap-2">
+                    <h2>{t("Tên miền & SSL", "Domains & SSL")}</h2>
+                    <span className="proj-count-pill">{projectDomains.length}</span>
+                  </div>
+                  {(editable || canServers) && (
+                    <Button small variant="quiet" onClick={() => setDomainEdit("new")}>
+                      <Icon name="plus" size={13} />
+                      {t("Thêm", "Add")}
+                    </Button>
+                  )}
+                </div>
+                <div className="profile-card__body">
+                  {projectDomains.length > 0 ? (
+                    <div className="flex flex-col gap-2">
+                      {projectDomains.map((d) => (
+                        <button
+                          key={d.id}
+                          type="button"
+                          className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md border border-border bg-subtle/30 px-2.5 py-2 text-left transition-colors hover:border-border-strong hover:bg-hover"
+                          onClick={() => setSelectedDomainId(d.id)}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="mono truncate text-[12.5px] font-medium">{d.name}</div>
+                            <div className="flex items-center gap-2 pt-0.5 text-[11px] text-muted">
+                              <span>{d.kind.toUpperCase()}</span>
+                              {d.file_count > 0 && (
+                                <span className="inline-flex items-center gap-0.5 text-accent">
+                                  <Icon name="lock" size={10} />
+                                  {d.file_count} cert
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <ExpiryBadge expiresOn={d.expires_on} />
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-[12.5px] text-muted">
+                      {t("Chưa có tên miền hoặc chứng chỉ SSL nào cho dự án này.", "No domains or SSL certificates for this project yet.")}
+                    </p>
+                  )}
+                </div>
+              </section>
+            </aside>
+
+            {/* Right Column: Servers by Group/Role + Architecture Maps */}
+            <div className="flex min-w-0 flex-col gap-4">
+              {/* Servers by Group / Role Card */}
+              <section className="profile-card">
+                <div className="profile-card__head flex-wrap">
+                  <div className="flex items-center gap-2">
+                    <h2>{t("Phân bổ server theo nhóm", "Servers by group")}</h2>
+                    <span className="proj-count-pill">{mine.length}</span>
+                  </div>
+                  <Button small variant="quiet" onClick={() => setTab("servers")}>
+                    {t("Quản lý server", "Manage servers")}
+                    <Icon name="right" size={13} />
+                  </Button>
+                </div>
+                <div className="profile-card__body">
+                  {groupedServers.length > 0 ? (
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+                      {groupedServers.map(([groupLabel, { icon, servers: list, cpu, ram }]) => (
+                        <div key={groupLabel} className="flex flex-col gap-2.5 rounded-lg border border-border bg-subtle/25 p-3 transition-colors hover:border-border-strong">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="inline-flex min-w-0 items-center gap-2 font-semibold text-[13px] text-text">
+                              <Icon name={icon} size={14} className="flex-none text-accent" />
+                              <span className="truncate">{groupLabel}</span>
+                            </span>
+                            <span className="proj-count-pill">{list.length}</span>
+                          </div>
+                          {(cpu > 0 || ram > 0) && (
+                            <div className="text-[11px] text-muted">
+                              {cpu > 0 ? `${cpu} vCPU` : ""}
+                              {cpu > 0 && ram > 0 ? " · " : ""}
+                              {ram > 0 ? `${ram} GB RAM` : ""}
+                            </div>
+                          )}
+                          <div className="flex flex-col gap-1">
+                            {list.slice(0, 6).map((srv) => (
+                              <Link
+                                key={srv.id}
+                                to={`/servers/${srv.id}`}
+                                className="flex items-center justify-between gap-2 rounded-md border border-transparent bg-surface px-2 py-1 text-[12px] text-text no-underline transition-colors hover:border-border-strong hover:text-accent"
+                              >
+                                <span className="flex min-w-0 items-center gap-1.5">
+                                  <span
+                                    className={`h-1.5 w-1.5 flex-none rounded-full ${
+                                      broken.has(srv.id)
+                                        ? "bg-warn"
+                                        : srv.status === "active"
+                                          ? "bg-ok"
+                                          : "bg-muted"
+                                    }`}
+                                  />
+                                  <span className="truncate font-medium">{srv.name}</span>
+                                </span>
+                                {srv.primary_ip && <span className="mono flex-none text-[11px] text-muted">{srv.primary_ip}</span>}
+                              </Link>
+                            ))}
+                            {list.length > 6 && (
+                              <button
+                                type="button"
+                                onClick={() => setTab("servers")}
+                                className="mt-0.5 cursor-pointer rounded-md border border-dashed border-border bg-transparent py-1 text-center text-[11.5px] text-muted hover:border-accent hover:text-accent"
+                              >
+                                {t(`Xem thêm ${list.length - 6} server →`, `View ${list.length - 6} more →`)}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="py-6 text-center text-muted">
+                      {t("Dự án này chưa có server nào.", "This project has no servers yet.")}
+                    </div>
+                  )}
+                </div>
+              </section>
+
+              {/* Architecture Maps Card */}
+              <section className="profile-card">
+                <div className="profile-card__head">
+                  <div className="flex items-center gap-2">
+                    <h2>{t("Sơ đồ kiến trúc", "Architecture maps")}</h2>
+                    <span className="proj-count-pill">{mapList.length}</span>
+                  </div>
+                  {canMaps && (
+                    <Button small onClick={() => setDialog("map")}>
+                      <Icon name="plus" size={13} />
+                      {t("Tạo sơ đồ", "New map")}
+                    </Button>
+                  )}
+                </div>
+                <div className="profile-card__body">
+                  <ErrorMessage error={maps.error} />
+                  {(() => {
+                    const singleMap = mapList.length === 1 ? mapList[0] : undefined;
+                    if (singleMap) {
+                      return (
+                        <Link
+                          to={`/projects/${id}/maps/${singleMap.id}`}
+                          className="group grid grid-cols-1 overflow-hidden rounded-lg border border-border bg-subtle/20 no-underline transition-colors hover:border-accent sm:grid-cols-[minmax(0,1.4fr)_minmax(200px,1fr)]"
+                        >
+                          <div className="bg-surface p-2">
+                            <MapPreview id={singleMap.id} />
+                          </div>
+                          <div className="flex flex-col justify-between gap-3 border-t border-border p-4 sm:border-t-0 sm:border-l">
+                            <div>
+                              <div className="text-[11px] font-medium uppercase tracking-wide text-muted">
+                                {t("Sơ đồ hạ tầng", "Topology map")}
+                              </div>
+                              <div className="mt-1 text-[16px] font-semibold text-text group-hover:text-accent">
+                                {singleMap.name}
+                              </div>
+                              <div className="mt-1 text-[12px] text-muted">
+                                {t(`Cập nhật ${ago(singleMap.updated_at)}`, `Updated ${ago(singleMap.updated_at)}`)}
+                              </div>
+                            </div>
+                            <div className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-accent">
+                              <span>{t("Mở sơ đồ tương tác", "Open interactive map")}</span>
+                              <Icon name="right" size={13} />
+                            </div>
+                          </div>
+                        </Link>
+                      );
+                    }
+                    if (mapList.length > 1) {
+                      return (
+                        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(250px,100%),1fr))] gap-3">
+                          {mapList.map((map) => (
+                            <Link key={map.id} to={`/projects/${id}/maps/${map.id}`} className="proj-map-card group">
+                              <MapPreview id={map.id} />
+                              <div className="proj-map-card__foot">
+                                <b className="truncate group-hover:text-accent">{map.name}</b>
+                                <span className="whitespace-nowrap text-[12px] text-muted">{ago(map.updated_at)}</span>
+                              </div>
+                            </Link>
+                          ))}
+                        </div>
+                      );
+                    }
+                    return (
+                      <div className="py-6 text-center text-muted">
+                        <p>{t("Chưa có sơ đồ kiến trúc nào.", "No architecture maps yet.")}</p>
+                        {canMaps && (
+                          <p className="mt-1 text-[12.5px]">
+                            {t("Bấm Tạo sơ đồ để tự sinh từ VPC, Subnet và nhóm server.", "Click New map to auto-generate from VPCs, subnets and server groups.")}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })()}
+                </div>
+              </section>
+            </div>
+          </div>
+        </>
       )}
+
+      {selectedDomain && (
+        <DomainDetailPanel
+          item={selectedDomain}
+          onClose={() => setSelectedDomainId(null)}
+          onEdit={() => setDomainEdit(selectedDomain)}
+        />
+      )}
+      {domainEdit && (
+        <DomainDialog
+          record={domainEdit === "new" ? null : domainEdit}
+          fixedProjectId={id}
+          onClose={() => setDomainEdit(null)}
+        />
+      )}
+
       {dialog === "members" && members.data && <Members id={id} selected={members.data} onClose={close} />}
       {dialog === "map" && (
-        <Dialog title="Tạo sơ đồ" onClose={close}>
-          <Form
-            submit="Tạo và mở"
-            actions={<Button onClick={close}>Hủy</Button>}
-            onSubmit={async (values) => {
-              const view = await api<MapSummary | MapView>("POST", `/projects/${id}/maps`, values);
-              await refresh();
-              navigate(`/projects/${id}/maps/${"map" in view ? view.map.id : view.id}`);
-            }}
-          >
-            <Field label="Tên sơ đồ" name="name" defaultValue={maps.data?.length ? "" : "Tổng quan"} required maxLength={100} autoFocus />
-          </Form>
-        </Dialog>
+        <NewMapDialog
+          projectId={id}
+          defaultName={maps.data?.length ? "" : t("Tổng quan", "Overview")}
+          servers={mine}
+          domains={projectDomains}
+          onClose={close}
+          onCreated={async (mapId) => {
+            await refresh();
+            navigate(`/projects/${id}/maps/${mapId}`);
+          }}
+        />
       )}
-    </>
+    </div>
   );
 }
 
-function Members({ id, selected, onClose }: { id: string; selected: Person[]; onClose: () => void }) {
-  const refresh = useRefresh();
-  const [ids, setIds] = useState<ReadonlySet<string>>(() => new Set(selected.map((person) => person.id)));
-  const [query, setQuery] = useState("");
-  const people = useQuery({ queryKey: ["directory"], queryFn: () => api<Person[]>("GET", "/directory") });
+function NewMapDialog({
+  projectId,
+  defaultName,
+  servers,
+  domains,
+  onClose,
+  onCreated,
+}: {
+  projectId: string;
+  defaultName: string;
+  servers: ServerRow[];
+  domains: DomainRow[];
+  onClose: () => void;
+  onCreated: (mapId: string) => Promise<void>;
+}) {
+  const t = useT();
+  const prefixes = usePrefixes();
+  const firewall = useFirewall();
+  const [autoGen, setAutoGen] = useState(true);
+  const [env, setEnv] = useState<"" | Environment>("");
+
   return (
-    <Dialog title="Người được xem dự án" onClose={onClose}>
-      <p className="text-muted">Họ xem được server và sơ đồ của dự án này, không sửa được.</p>
-      <Loaded query={people}>
-        {(data) => (
-          <Form
-            submit={`Lưu ${ids.size} người`}
-            actions={<Button onClick={onClose}>Hủy</Button>}
-            onSubmit={async () => {
-              await api("PUT", `/projects/${id}/members`, { user_ids: [...ids] });
-              await refresh();
-              toast("Đã lưu người được xem");
-              onClose();
-            }}
-          >
-            <input className="input" type="search" aria-label="Tìm người" placeholder="Tên hoặc email" value={query} onChange={(event) => setQuery(event.target.value)} />
-            <div className="max-h-80 overflow-y-auto">
-              {data
-                .filter((person) => matches(query, person.name, person.email))
-                .map((person) => (
-                  <label key={person.id} className="list-item">
-                    <input
-                      type="checkbox"
-                      className="checkbox"
-                      checked={ids.has(person.id)}
-                      onChange={() => {
-                        const next = new Set(ids);
-                        if (!next.delete(person.id)) next.add(person.id);
-                        setIds(next);
-                      }}
-                    />
-                    <span className="flex-1">{person.name}</span>
-                    <span className="truncate text-muted">{person.email}</span>
-                  </label>
-                ))}
+    <Dialog title={t("Tạo sơ đồ", "New map")} onClose={onClose}>
+      <Form
+        submit={t("Tạo và mở", "Create & open")}
+        actions={<Button onClick={onClose}>{t("Hủy", "Cancel")}</Button>}
+        onSubmit={async (values) => {
+          let data = undefined;
+          if (autoGen) {
+            const [vpcs, peerings, securityGroups, dependencies] = await Promise.all([
+              api<ProjectVpc[]>("GET", `/projects/${projectId}/vpcs`).catch(() => []),
+              api<ProjectPeering[]>("GET", `/projects/${projectId}/peerings`).catch(() => []),
+              api<ProjectSecurityGroup[]>("GET", `/projects/${projectId}/security-groups`).catch(() => []),
+              api<ProjectDependency[]>("GET", `/projects/${projectId}/dependencies`).catch(() => []),
+            ]);
+            const generated = generateCloudMap({
+              existing: { nodes: [], edges: [] },
+              mode: "reset",
+              environment: env,
+              servers,
+              vpcs,
+              peerings,
+              securityGroups,
+              firewallRules: (firewall.data ?? []).filter((f) => f.project_id === projectId),
+              domains,
+              prefixes: prefixes.data ?? [],
+              dependencies,
+            });
+            data = generated.data;
+          }
+          const view = await api<MapSummary | MapView>("POST", `/projects/${projectId}/maps`, {
+            name: values.name,
+            ...(data ? { data } : {}),
+          });
+          await onCreated("map" in view ? view.map.id : view.id);
+        }}
+      >
+        <Field label={t("Tên sơ đồ", "Map name")} name="name" defaultValue={defaultName} required maxLength={100} autoFocus />
+        <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border bg-subtle/40 p-3">
+          <input type="checkbox" className="checkbox mt-0.5" checked={autoGen} onChange={(e) => setAutoGen(e.target.checked)} />
+          <div className="min-w-0 flex-1">
+            <div className="font-medium text-[13px]">{t("Tự sinh từ Cloud & Network", "Auto-generate from Cloud & Network")}</div>
+            <div className="text-[12px] text-muted">
+              {t(
+                "Tự dựng Internet, Domain, Cloudflare, Firewall, các VPC, Cluster K8s, Server, Peering và đường nối Port từ Security Group / Firewall.",
+                "Auto-builds Internet, Domains, Cloudflare, Firewall, VPC Zones, K8s Clusters, Servers, Peering, and SG/Firewall port links.",
+              )}
             </div>
-          </Form>
+          </div>
+        </label>
+        {autoGen && (
+          <div className="form-field">
+            <label>{t("Lọc theo môi trường", "Filter by environment")}</label>
+            <Dropdown
+              value={env}
+              options={[
+                { value: "", label: t("Tất cả môi trường", "All environments") },
+                ...Object.entries(ENVIRONMENTS).map(([k, label]) => ({ value: k, label })),
+              ]}
+              onChange={(v) => setEnv(v as "" | Environment)}
+            />
+          </div>
         )}
-      </Loaded>
+      </Form>
+    </Dialog>
+  );
+}
+
+function Members({ id, selected, onClose }: { id: string; selected: ProjectMember[]; onClose: () => void }) {
+  const { lang, t } = useI18n();
+  const projectRoles = projectRoleLabels(lang);
+  const { isAdmin } = useMe();
+  const refresh = useRefresh();
+  const [tab, setTab] = useState<"existing" | "create">("existing");
+  const [roles, setRoles] = useState<Map<string, ProjectRole>>(() => new Map(selected.map((person) => [person.id, person.role])));
+  const [query, setQuery] = useState("");
+  const [created, setCreated] = useState<AccountWithPassword | null>(null);
+  const people = useQuery({ queryKey: ["directory"], queryFn: () => api<Person[]>("GET", "/directory") });
+  const initialAdmins = new Set(selected.filter((person) => person.role === "admin").map((person) => person.id));
+
+  if (created) {
+    return (
+      <Dialog title={t(`Mật khẩu cho ${created.account.name}`, `Password for ${created.account.name}`)} onClose={onClose}>
+        <p>
+          {t(
+            <>
+              Tài khoản đã được thêm vào dự án với vai trò <b>Thành viên</b>. Gửi mật khẩu này cho {created.account.name} qua kênh riêng (chỉ hiện một lần).
+            </>,
+            <>
+              The account has been added to the project as a <b>Member</b>. Send this password to {created.account.name} via a private channel (shown only once).
+            </>,
+          )}
+        </p>
+        <Secret value={created.one_time_password} />
+        <Button variant="primary" className="self-start" onClick={onClose}>
+          {t("Đã gửi", "Done")}
+        </Button>
+      </Dialog>
+    );
+  }
+
+  return (
+    <Dialog title={t("Thành viên dự án", "Project members")} wide onClose={onClose}>
+      <Tabs
+        label={t("Quản lý thành viên", "Manage members")}
+        value={tab}
+        onChange={setTab}
+        items={[
+          ["existing", t("Chọn tài khoản có sẵn", "Select existing accounts")],
+          ["create", t("Tạo tài khoản mới", "Create new account")],
+        ]}
+      />
+      {tab === "existing" ? (
+        <>
+          <p className="text-muted">
+            {isAdmin
+              ? t("Chọn thành viên và phân quyền Admin dự án hoặc Thành viên thường.", "Select members and assign Project Admin or Member roles.")
+              : t("Bạn có thể thêm hoặc gỡ Thành viên thường. Chỉ Super Admin mới được đổi Admin dự án.", "You can add or remove Members. Only a Super Admin can change Project Admins.")}
+          </p>
+          <Loaded query={people}>
+            {(data) => (
+              <Form
+                submit={t(`Lưu ${roles.size} thành viên`, `Save ${roles.size} ${roles.size === 1 ? "member" : "members"}`)}
+                actions={<Button onClick={onClose}>{t("Hủy", "Cancel")}</Button>}
+                onSubmit={async () => {
+                  const members = [...roles.entries()].map(([user_id, role]) => ({ user_id, role }));
+                  await api("PUT", `/projects/${id}/members`, { members });
+                  await refresh();
+                  toast(t("Đã cập nhật thành viên dự án", "Project members updated"));
+                  onClose();
+                }}
+              >
+                <input
+                  className="input"
+                  type="search"
+                  aria-label={t("Tìm người", "Search people")}
+                  placeholder={t("Tên hoặc email", "Name or email")}
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                />
+                <div className="max-h-80 overflow-y-auto">
+                  {data
+                    .filter((person) => matches(query, person.name, person.email))
+                    .map((person) => {
+                      const role = roles.get(person.id);
+                      const checked = role !== undefined;
+                      const lockedAdmin = !isAdmin && initialAdmins.has(person.id);
+                      return (
+                        <div key={person.id} className="list-item !cursor-default">
+                          <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                            <input
+                              type="checkbox"
+                              className="checkbox"
+                              checked={checked}
+                              disabled={lockedAdmin}
+                              onChange={() => {
+                                const next = new Map(roles);
+                                if (checked) next.delete(person.id);
+                                else next.set(person.id, "member");
+                                setRoles(next);
+                              }}
+                            />
+                            <span className="truncate font-medium">{person.name}</span>
+                            <span className="truncate text-muted">{person.email}</span>
+                          </label>
+                          {checked &&
+                            (isAdmin ? (
+                              <Dropdown
+                                compact
+                                className="!w-[132px]"
+                                aria-label={t(`Vai trò của ${person.name}`, `Role for ${person.name}`)}
+                                value={role}
+                                options={[
+                                  { value: "member", label: projectRoles.member[0] },
+                                  { value: "admin", label: projectRoles.admin[0] },
+                                ]}
+                                onChange={(next) => {
+                                  const updated = new Map(roles);
+                                  updated.set(person.id, next as ProjectRole);
+                                  setRoles(updated);
+                                }}
+                              />
+                            ) : (
+                              <span className="tag">{projectRoles[role][0]}</span>
+                            ))}
+                        </div>
+                      );
+                    })}
+                </div>
+              </Form>
+            )}
+          </Loaded>
+        </>
+      ) : (
+        <Form
+          submit={t("Tạo và thêm vào dự án", "Create & add to project")}
+          actions={<Button onClick={onClose}>{t("Hủy", "Cancel")}</Button>}
+          onSubmit={async (values) => {
+            const result = await api<AccountWithPassword>("POST", `/projects/${id}/members/create-user`, values);
+            await refresh();
+            setCreated(result);
+          }}
+        >
+          <p className="text-muted">
+            {t(
+              "Tạo nhanh tài khoản mới (vai trò mặc định là Thành viên) và tự động thêm vào dự án này.",
+              "Quickly create a new account (defaults to Member) and add it to this project.",
+            )}
+          </p>
+          <Field label={t("Họ tên", "Full name")} name="name" required autoFocus maxLength={100} />
+          <Field label="Email" name="email" type="email" required />
+        </Form>
+      )}
     </Dialog>
   );
 }

@@ -1,30 +1,30 @@
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useState } from "react";
+import { useState } from "react";
 import { api } from "../api/client";
-import { useRefresh, useTokens } from "../api/queries";
-import type { CreatedToken, NewToken, Session } from "../api/types";
+import { useProjects } from "../api/queries";
+import type { Session } from "../api/types";
+import { AvatarCropDialog } from "../components/AvatarCropDialog";
+import { Icon } from "../components/Icon";
 import { toast } from "../components/toast";
-import { ActionButton, Button, Dialog, Field, Form, Loaded, Panel, Row, Secret, Status } from "../components/ui";
-import { ago, date, dateTime } from "../lib/format";
-import { PERMISSIONS, ROLES } from "../lib/labels";
+import { ActionButton, Button, Dialog, Field, Form, Loaded, Status, Tabs } from "../components/ui";
+import { ago } from "../lib/format";
+import { type Lang, getLang, useI18n } from "../lib/i18n";
+import { permissionGroups, roleLabels } from "../lib/labels";
 import { switchTheme, usePreference } from "../lib/store";
 import { useMe } from "../me";
 import { ChangePasswordForm, TwoFactorForm, useReloadMe } from "./SignIn";
 
-function Section({ title, note, children }: { title: string; note?: ReactNode; children: ReactNode }) {
-  return (
-    <section className="grid grid-cols-[repeat(auto-fit,minmax(min(280px,100%),1fr))] gap-x-8 gap-y-2 border-t border-border py-5 first:border-t-0 first:pt-0">
-      <div className="max-w-[260px]">
-        <h2>{title}</h2>
-        {note && <p className="text-muted">{note}</p>}
-      </div>
-      <div className="flex min-w-0 flex-col gap-3">{children}</div>
-    </section>
-  );
+function initials(name: string) {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  const first = parts[0];
+  if (!first) return "?";
+  const last = parts.at(-1);
+  if (parts.length === 1 || !last) return first.slice(0, 2).toUpperCase();
+  return `${first[0] ?? ""}${last[0] ?? ""}`.toUpperCase();
 }
 
-/** "Chrome trên Windows" from the long string browsers send. */
-export function device(agent: string) {
+/** "Chrome trên Windows" / "Chrome on Windows" from the long string browsers send. */
+export function device(agent: string, lang: Lang = getLang()) {
   const browser = [
     ["Edg/", "Edge"],
     ["OPR/", "Opera"],
@@ -40,247 +40,373 @@ export function device(agent: string) {
     ["Mac OS", "macOS"],
     ["Linux", "Linux"],
   ].find(([mark = ""]) => agent.includes(mark))?.[1];
-  return browser && system ? `${browser} trên ${system}` : browser || agent.slice(0, 60) || "Không rõ thiết bị";
+  return browser && system
+    ? lang === "en"
+      ? `${browser} on ${system}`
+      : `${browser} trên ${system}`
+    : browser || agent.slice(0, 60) || (lang === "en" ? "Unknown device" : "Không rõ thiết bị");
 }
 
 export function Profile() {
-  const { user, can } = useMe();
+  const { lang, setLang, t } = useI18n();
+  const { user, can, adminProjects } = useMe();
   const reload = useReloadMe();
-  const refresh = useRefresh();
+  const projects = useProjects();
   const [theme] = usePreference("theme");
   const [side, setSide] = usePreference("side");
-  const [dialog, setDialog] = useState<"password" | "two-factor" | "no-two-factor" | "token" | null>(null);
+  const [tab, setTab] = useState<"security" | "appearance" | "permissions">("security");
+  const [displayName, setDisplayName] = useState(user.name);
+  const [savingName, setSavingName] = useState(false);
+  const [dialog, setDialog] = useState<"password" | "two-factor" | "no-two-factor" | "avatar" | null>(null);
   const close = () => setDialog(null);
   const sessions = useQuery({ queryKey: ["sessions"], queryFn: () => api<Session[]>("GET", "/auth/sessions") });
-  const tokens = useTokens();
   const others = sessions.data?.filter((session) => !session.current) ?? [];
-  const granted = PERMISSIONS.flatMap(([, items]) => items).filter(([key]) => can(key));
+  const roles = roleLabels(lang);
+  const granted = permissionGroups(lang)
+    .flatMap(([, items]) => items)
+    .filter(([key]) => can(key));
+  const managedProjects = (projects.data ?? []).filter((project) => adminProjects.includes(project.id));
+  const nameDirty = displayName.trim().length > 0 && displayName.trim() !== user.name;
+
+  const saveProfile = async () => {
+    if (!nameDirty) return;
+    setSavingName(true);
+    try {
+      await api("PATCH", "/auth/profile", { name: displayName.trim() });
+      await reload();
+      toast(t("Đã lưu hồ sơ", "Profile saved"));
+    } catch (error) {
+      toast(error instanceof Error ? error.message : t("Không lưu được hồ sơ", "Could not save profile"));
+    } finally {
+      setSavingName(false);
+    }
+  };
 
   return (
-    <Panel className="!px-6 !py-5">
-      <h1>Hồ sơ cá nhân</h1>
-      <div className="max-w-[900px]">
-        <Section title="Thông tin" note="Nhờ quản trị viên nếu cần sửa tên hoặc email.">
-          <div>
-            <Row label="Họ tên">{user.name}</Row>
-            <Row label="Email">{user.email}</Row>
-            <Row label="Vai trò">{ROLES[user.role][0]}</Row>
-          </div>
-        </Section>
-        <Section title="Quyền của bạn" note={ROLES[user.role][1]}>
-          {granted.length ? (
-            <ul className="flex flex-wrap gap-x-5 gap-y-1">
-              {granted.map(([key, name]) => (
-                <li key={key} className="list-none">
-                  <Status tone="ok">{name}</Status>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p>Bạn xem được những gì được giao cho mình.</p>
-          )}
-        </Section>
-        <Section title="Bảo mật">
-          <div className="cluster border-b border-border pb-3">
-            <span className="flex-1">Mật khẩu</span>
-            <Button onClick={() => setDialog("password")}>Đổi mật khẩu</Button>
-          </div>
-          <div className="cluster">
-            <span className="flex-1">
-              Xác thực hai lớp
-              <br />
-              <Status tone={user.two_factor ? "ok" : "warn"}>{user.two_factor ? "Đã bật" : "Chưa bật"}</Status>
-            </span>
-            {user.two_factor ? (
-              <Button onClick={() => setDialog("no-two-factor")}>Tắt</Button>
-            ) : (
-              <Button variant="primary" onClick={() => setDialog("two-factor")}>
-                Bật ngay
-              </Button>
-            )}
-          </div>
-        </Section>
-        <Section title="Phiên đăng nhập" note="Thấy thiết bị lạ thì đăng xuất nó và đổi mật khẩu.">
-          <Loaded query={sessions}>
-            {(data) => (
-              <div>
-                {data.map((session) => (
-                  <div key={session.id} className="cluster border-b border-border py-2">
-                    <span className="min-w-0 flex-1">
-                      <b>{device(session.user_agent)}</b>
-                      <span className="block text-muted">
-                        <span className="mono">{session.ip}</span>, {session.current ? "phiên này" : `dùng lần cuối ${ago(session.last_seen_at)}`}
-                      </span>
-                    </span>
-                    {!session.current && (
-                      <ActionButton
-                        small
-                        action={async () => {
-                          await api("DELETE", `/auth/sessions/${session.id}`);
-                          await sessions.refetch();
-                          toast("Đã đăng xuất thiết bị đó");
-                        }}
-                      >
-                        Đăng xuất
-                      </ActionButton>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </Loaded>
-          {others.length > 1 && (
-            <ActionButton
-              className="self-start"
-              ask="Đăng xuất mọi thiết bị khác?"
-              action={async () => {
-                await Promise.all(others.map((session) => api("DELETE", `/auth/sessions/${session.id}`)));
-                await sessions.refetch();
-                toast("Đã đăng xuất mọi thiết bị khác");
-              }}
-            >
-              Đăng xuất mọi thiết bị khác
-            </ActionButton>
-          )}
-        </Section>
-        <Section title="Hiển thị" note="Lưu riêng trên trình duyệt này.">
-          <div className="cluster" role="group" aria-label="Màu nền">
-            <span className="w-20">Màu nền</span>
-            {(
-              [
-                ["", "Theo máy"],
-                ["light", "Sáng"],
-                ["dark", "Tối"],
-              ] as const
-            ).map(([key, name]) => (
-              <Button key={key} active={theme === key} onClick={(event) => switchTheme(key, { x: event.clientX, y: event.clientY })}>
-                {name}
-              </Button>
-            ))}
-          </div>
-          <div className="cluster" role="group" aria-label="Menu trái">
-            <span className="w-20">Menu trái</span>
-            <Button active={side !== "1"} onClick={() => setSide("")}>
-              Thu gọn
-            </Button>
-            <Button active={side === "1"} onClick={() => setSide("1")}>
-              Mở rộng
-            </Button>
-          </div>
-        </Section>
-        <Section title="Mã API" note="Cho script đọc dữ liệu thay bạn. Mã chỉ đọc được, và chỉ thấy những gì bạn thấy.">
-          {tokens.data?.map((token) => (
-            <div key={token.id} className="cluster border-b border-border pb-2">
-              <span className="min-w-0 flex-1">
-                <b>{token.name}</b>
-                <span className="block text-muted">
-                  Hết hạn {date(token.expires_at)}
-                  {token.last_used_at ? `, dùng lần cuối ${dateTime(token.last_used_at)}` : ", chưa dùng"}
-                  {token.allowed_ips.length > 0 && `, chỉ từ ${token.allowed_ips.join(", ")}`}
-                </span>
-              </span>
-              <ActionButton
-                small
-                variant="danger"
-                ask="Thu hồi mã này? Script đang dùng nó sẽ dừng ngay."
-                action={async () => {
-                  await api("DELETE", `/tokens/${token.id}`);
-                  await refresh();
-                  toast("Đã thu hồi mã");
-                }}
-              >
-                Thu hồi
-              </ActionButton>
-            </div>
-          ))}
-          <Button className="self-start" onClick={() => setDialog("token")}>
-            Tạo mã API
-          </Button>
-        </Section>
+    <div className="profile-shell">
+      <div>
+        <h1>{t("Hồ sơ cá nhân", "Profile")}</h1>
+        <p className="text-muted">
+          {t("Quản lý thông tin hiển thị, ảnh đại diện và cài đặt tài khoản của bạn.", "Control how your account appears in the sidebar and manage your account settings.")}
+        </p>
       </div>
 
+      {/* Hero Cover Banner + Overlapping Identity Card */}
+      <section className="profile-hero">
+        <div className="profile-hero__banner" aria-hidden="true" />
+        <div className="profile-hero__card">
+          <div className="flex flex-col items-center gap-2.5">
+            <div className="relative">
+              <button
+                type="button"
+                className="profile-avatar profile-avatar--lg profile-avatar--btn"
+                title={t("Đổi ảnh đại diện", "Change avatar")}
+                onClick={() => setDialog("avatar")}
+              >
+                {user.avatar_version > 0 ? (
+                  <img src={`/api/users/${user.id}/avatar?v=${user.avatar_version}`} alt={user.name} className="h-full w-full rounded-full object-cover" />
+                ) : (
+                  initials(user.name)
+                )}
+              </button>
+              <button
+                type="button"
+                className="profile-avatar__cam"
+                title={t("Tải ảnh lên", "Upload photo")}
+                aria-label={t("Tải ảnh lên", "Upload photo")}
+                onClick={() => setDialog("avatar")}
+              >
+                <Icon name="camera" size={14} />
+              </button>
+            </div>
+            <Button small onClick={() => setDialog("avatar")}>
+              <Icon name="camera" size={13} />
+              {user.avatar_version > 0 ? t("Chỉnh sửa ảnh", "Edit photo") : t("Tải ảnh lên", "Upload photo")}
+            </Button>
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="!text-[20px] !leading-7">{user.name}</h1>
+              <span className="tag">{roles[user.role][0]}</span>
+              <Status tone={user.two_factor ? "ok" : "warn"}>{user.two_factor ? t("2FA đã bật", "2FA on") : t("2FA chưa bật", "2FA off")}</Status>
+            </div>
+            <p className="mt-0.5 text-muted">{user.email}</p>
+            <p className="mt-2 text-[12px] text-muted">
+              {t("Bấm vào ảnh đại diện để tải ảnh mới (tối đa 5 MB) hoặc kéo căn lại vị trí.", "Click the avatar to upload a new image (max 5 MB) or reposition your current photo.")}
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* Inline Display Name & Email Form */}
+      <section className="profile-card">
+        <div className="profile-card__body !p-5">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(260px,100%),1fr))] gap-4">
+            <div className="form-field">
+              <label htmlFor="profile-display-name">{t("Tên hiển thị", "Display name")}</label>
+              <input
+                id="profile-display-name"
+                className="input"
+                maxLength={100}
+                value={displayName}
+                onChange={(event) => setDisplayName(event.target.value)}
+              />
+              <span className="text-[12px] text-muted">
+                {t("Hiển thị ở chân thanh điều hướng và lịch sử thao tác.", "Shown in the sidebar account footer and activity history.")}
+              </span>
+            </div>
+            <div className="form-field">
+              <label htmlFor="profile-email">Email</label>
+              <input id="profile-email" className="input" value={user.email} readOnly />
+              <span className="text-[12px] text-muted">
+                {t("Email được quản trị viên quản lý và chỉ đọc tại đây.", "Email is managed by your administrator and is read-only here.")}
+              </span>
+            </div>
+          </div>
+          <div className="flex justify-end pt-1">
+            <Button variant="primary" disabled={!nameDirty || savingName} onClick={() => void saveProfile()}>
+              <Icon name="save" size={14} />
+              {savingName ? t("Đang lưu…", "Saving…") : t("Lưu hồ sơ", "Save profile")}
+            </Button>
+          </div>
+        </div>
+      </section>
+
+      {/* Tabbed Settings Card */}
+      <section className="profile-card flex min-w-0 flex-col">
+        <div className="px-5 pt-3">
+          <Tabs
+            label={t("Cài đặt tài khoản", "Account settings")}
+            value={tab}
+            onChange={setTab}
+            items={[
+              ["security", t("Bảo mật & Phiên", "Security & Sessions")],
+              ["appearance", t("Hiển thị", "Appearance")],
+              ["permissions", t("Quyền của bạn", "Permissions")],
+            ]}
+          />
+        </div>
+
+        <div key={tab} className="swap profile-card__body !p-5 !gap-5">
+          {tab === "security" && (
+            <>
+              <div>
+                <h2 className="mb-1">{t("Bảo mật", "Security")}</h2>
+                <p className="mb-3 text-muted">{t("Quản lý mật khẩu và xác thực hai lớp cho tài khoản của bạn.", "Manage your password and two-factor authentication.")}</p>
+                <div className="profile-row">
+                  <div>
+                    <b>{t("Mật khẩu", "Password")}</b>
+                    <p className="text-muted">{t("Đổi mật khẩu sẽ đăng xuất các thiết bị khác.", "Changing your password signs out all other devices.")}</p>
+                  </div>
+                  <Button onClick={() => setDialog("password")}>{t("Đổi mật khẩu", "Change password")}</Button>
+                </div>
+                <div className="profile-row">
+                  <div>
+                    <b>{t("Xác thực hai lớp (2FA)", "Two-factor authentication (2FA)")}</b>
+                    <p className="text-muted">
+                      <Status tone={user.two_factor ? "ok" : "warn"}>{user.two_factor ? t("Đã bật", "Enabled") : t("Chưa bật", "Not enabled")}</Status>
+                    </p>
+                  </div>
+                  {user.two_factor ? (
+                    <Button onClick={() => setDialog("no-two-factor")}>{t("Tắt", "Disable")}</Button>
+                  ) : (
+                    <Button variant="primary" onClick={() => setDialog("two-factor")}>
+                      {t("Bật ngay", "Enable")}
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              <div className="border-t border-border pt-4">
+                <div className="cluster mb-2">
+                  <div className="flex-1">
+                    <h2>{t("Phiên đăng nhập", "Sessions")}</h2>
+                    <p className="text-muted">{t("Thấy thiết bị lạ thì đăng xuất nó và đổi mật khẩu.", "If you see an unfamiliar device, sign it out and change your password.")}</p>
+                  </div>
+                  {others.length > 1 && (
+                    <ActionButton
+                      small
+                      ask={t("Đăng xuất mọi thiết bị khác?", "Sign out all other devices?")}
+                      action={async () => {
+                        await Promise.all(others.map((session) => api("DELETE", `/auth/sessions/${session.id}`)));
+                        await sessions.refetch();
+                        toast(t("Đã đăng xuất mọi thiết bị khác", "Signed out all other devices"));
+                      }}
+                    >
+                      {t("Đăng xuất thiết bị khác", "Sign out other devices")}
+                    </ActionButton>
+                  )}
+                </div>
+                <Loaded query={sessions}>
+                  {(data) => (
+                    <div>
+                      {data.map((session) => (
+                        <div key={session.id} className="profile-row">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2">
+                              <b>{device(session.user_agent, lang)}</b>
+                              {session.current && <span className="tag">{t("Phiên này", "This session")}</span>}
+                            </div>
+                            <span className="block text-muted">
+                              <span className="mono">{session.ip}</span>
+                              {!session.current && t(` · dùng lần cuối ${ago(session.last_seen_at)}`, ` · last active ${ago(session.last_seen_at)}`)}
+                            </span>
+                          </div>
+                          {!session.current && (
+                            <ActionButton
+                              small
+                              action={async () => {
+                                await api("DELETE", `/auth/sessions/${session.id}`);
+                                await sessions.refetch();
+                                toast(t("Đã đăng xuất thiết bị đó", "Device signed out"));
+                              }}
+                            >
+                              {t("Đăng xuất", "Sign out")}
+                            </ActionButton>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </Loaded>
+              </div>
+            </>
+          )}
+
+          {tab === "appearance" && (
+            <div>
+              <h2 className="mb-1">{t("Hiển thị", "Appearance")}</h2>
+              <p className="mb-3 text-muted">{t("Tùy chọn giao diện được lưu riêng trên trình duyệt này.", "Interface preferences are saved locally in this browser.")}</p>
+              <div className="profile-row">
+                <b>{t("Ngôn ngữ", "Language")}</b>
+                <div className="profile-seg" role="group" aria-label={t("Ngôn ngữ", "Language")}>
+                  <button type="button" className={lang === "vi" ? "is-active" : ""} onClick={() => setLang("vi")}>
+                    Tiếng Việt
+                  </button>
+                  <button type="button" className={lang === "en" ? "is-active" : ""} onClick={() => setLang("en")}>
+                    English
+                  </button>
+                </div>
+              </div>
+              <div className="profile-row">
+                <b>{t("Màu nền", "Theme")}</b>
+                <div className="profile-seg" role="group" aria-label={t("Màu nền", "Theme")}>
+                  {(
+                    [
+                      ["", t("Theo máy", "System")],
+                      ["light", t("Sáng", "Light")],
+                      ["dark", t("Tối", "Dark")],
+                    ] as const
+                  ).map(([key, name]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      className={theme === key ? "is-active" : ""}
+                      onClick={(event) => switchTheme(key, { x: event.clientX, y: event.clientY })}
+                    >
+                      {name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="profile-row">
+                <b>{t("Menu trái", "Sidebar")}</b>
+                <div className="profile-seg" role="group" aria-label={t("Menu trái", "Sidebar")}>
+                  <button type="button" className={side === "0" ? "is-active" : ""} onClick={() => setSide("0")}>
+                    {t("Thu gọn", "Collapsed")}
+                  </button>
+                  <button type="button" className={side !== "0" ? "is-active" : ""} onClick={() => setSide("1")}>
+                    {t("Mở rộng", "Expanded")}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {tab === "permissions" && (
+            <div className="flex flex-col gap-4">
+              <div>
+                <h2 className="mb-1">{t("Quyền của bạn", "Your permissions")}</h2>
+                <p className="text-muted">{roles[user.role][1]}</p>
+              </div>
+              {managedProjects.length > 0 && (
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-[12px] font-medium text-muted">{t("Admin dự án", "Project Admin")}</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {managedProjects.map((project) => (
+                      <span key={project.id} className="tag">
+                        {project.name}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {granted.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {granted.map(([key, name]) => (
+                    <span key={key} className="tag">
+                      {name}
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                managedProjects.length === 0 && (
+                  <p className="text-muted">{t("Bạn xem được các dự án và thiết bị được giao cho mình.", "You can view projects and devices assigned to you.")}</p>
+                )
+              )}
+            </div>
+          )}
+        </div>
+      </section>
+
       {dialog === "password" && (
-        <Dialog title="Đổi mật khẩu" onClose={close}>
-          <p className="text-muted">Các thiết bị khác sẽ bị đăng xuất.</p>
+        <Dialog title={t("Đổi mật khẩu", "Change password")} onClose={close}>
+          <p className="text-muted">{t("Các thiết bị khác sẽ bị đăng xuất.", "Other devices will be signed out.")}</p>
           <ChangePasswordForm
-            actions={<Button onClick={close}>Hủy</Button>}
+            actions={<Button onClick={close}>{t("Hủy", "Cancel")}</Button>}
             onDone={async () => {
               await Promise.all([reload(), sessions.refetch()]);
-              toast("Đã đổi mật khẩu");
+              toast(t("Đã đổi mật khẩu", "Password changed"));
               close();
             }}
           />
         </Dialog>
       )}
       {dialog === "two-factor" && (
-        <Dialog title="Bật xác thực hai lớp" onClose={() => (void reload(), close())}>
+        <Dialog title={t("Bật xác thực hai lớp", "Enable two-factor authentication")} onClose={() => (void reload(), close())}>
           <TwoFactorForm
             onDone={async () => {
               await reload();
-              toast("Đã bật xác thực hai lớp");
+              toast(t("Đã bật xác thực hai lớp", "Two-factor authentication enabled"));
               close();
             }}
           />
         </Dialog>
       )}
       {dialog === "no-two-factor" && (
-        <Dialog title="Tắt xác thực hai lớp" onClose={close}>
+        <Dialog title={t("Tắt xác thực hai lớp", "Disable two-factor authentication")} onClose={close}>
           <Form
             danger
-            submit="Tắt"
-            actions={<Button onClick={close}>Hủy</Button>}
+            submit={t("Tắt", "Disable")}
+            actions={<Button onClick={close}>{t("Hủy", "Cancel")}</Button>}
             onSubmit={async (values) => {
               await api("POST", "/auth/2fa/disable", values);
               await reload();
-              toast("Đã tắt xác thực hai lớp");
+              toast(t("Đã tắt xác thực hai lớp", "Two-factor authentication disabled"));
               close();
             }}
           >
-            <p>Khi tắt, chỉ cần mật khẩu là vào được tài khoản. Vai trò bắt buộc hai lớp sẽ phải bật lại ngay.</p>
-            <Field label="Mật khẩu hiện tại" name="current_password" type="password" autoComplete="current-password" required autoFocus />
+            <p>
+              {t(
+                "Khi tắt, chỉ cần mật khẩu là vào được tài khoản. Vai trò bắt buộc hai lớp sẽ phải bật lại ngay.",
+                "When disabled, only a password is required to sign in. Roles requiring 2FA will have to re-enable it immediately.",
+              )}
+            </p>
+            <Field label={t("Mật khẩu hiện tại", "Current password")} name="current_password" type="password" autoComplete="current-password" required autoFocus />
           </Form>
         </Dialog>
       )}
-      {dialog === "token" && <TokenDialog onClose={close} />}
-    </Panel>
-  );
-}
-
-function TokenDialog({ onClose }: { onClose: () => void }) {
-  const refresh = useRefresh();
-  const [token, setToken] = useState("");
-  return (
-    <Dialog title="Tạo mã API" onClose={onClose}>
-      {token ? (
-        <>
-          <p>
-            Chép mã này ngay, <b>nó không hiện lại lần nữa</b>.
-          </p>
-          <Secret value={token} />
-          <p className="text-muted">
-            Gửi kèm mỗi yêu cầu trong header <span className="mono">Authorization: Bearer …</span>
-          </p>
-          <Button variant="primary" className="self-start" onClick={onClose}>
-            Xong
-          </Button>
-        </>
-      ) : (
-        <Form
-          submit="Tạo mã"
-          actions={<Button onClick={onClose}>Hủy</Button>}
-          onSubmit={async ({ name = "", days, allowed_ips = "", current_password = "" }) => {
-            const body: NewToken = { name, days: Number(days), allowed_ips: allowed_ips.split(/[\s,]+/).filter(Boolean), current_password };
-            const created = await api<CreatedToken>("POST", "/tokens", body);
-            await refresh();
-            setToken(created.token);
-          }}
-        >
-          <Field label="Tên" name="name" placeholder="vd: Script giám sát" required autoFocus maxLength={100} />
-          <Field label="Số ngày dùng được" name="days" type="number" min={1} max={365} defaultValue={90} required />
-          <Field label="Chỉ cho phép từ IP" name="allowed_ips" className="mono" placeholder="10.0.0.5, 10.0.1.0/24" hint="Để trống thì dùng được từ mọi nơi." />
-          <Field label="Mật khẩu hiện tại" name="current_password" type="password" autoComplete="current-password" required />
-        </Form>
-      )}
-    </Dialog>
+      {dialog === "avatar" && <AvatarCropDialog onClose={close} onSaved={reload} />}
+    </div>
   );
 }

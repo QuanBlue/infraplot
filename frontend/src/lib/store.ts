@@ -1,9 +1,10 @@
 import { useSyncExternalStore } from "react";
+import { applyAppearance } from "./appearance";
 
 /** Preferences of this browser. Losing them is harmless, so storage errors are ignored. */
 const listeners = new Set<() => void>();
 
-const read = (key: string) => {
+export const read = (key: string) => {
   try {
     return localStorage.getItem(`infraplot-${key}`) ?? "";
   } catch {
@@ -30,8 +31,8 @@ export function usePreference(key: string) {
   return [value, (next: string) => save(key, next)] as const;
 }
 
-/** The project every screen is narrowed to, or "" for all of them. */
-export const useProjectScope = () => usePreference("project");
+/** Global project scope is retired now that resources live inside each Project. */
+export const useProjectScope = (): readonly [string, (next: string) => void] => ["", () => {}];
 
 const systemDark = window.matchMedia?.("(prefers-color-scheme: dark)");
 
@@ -39,6 +40,7 @@ export function applyTheme() {
   const theme = read("theme");
   const dark = theme ? theme === "dark" : !!systemDark?.matches;
   document.documentElement.classList.toggle("theme-dark", dark);
+  applyAppearance();
   return dark;
 }
 systemDark?.addEventListener("change", applyTheme);

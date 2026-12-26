@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use crate::{
     AppState, audit,
+    security::safe_spreadsheet_cell,
     auth::{Permission, User},
     crud::{self, Resource, Table},
     error::{ApiError, ApiResult, Body, text},
@@ -59,11 +60,16 @@ impl Dataset {
                 ("status", "Trạng thái"),
                 ("primary_ip", "IP chính"),
                 ("ips", "Tất cả IP"),
+                ("vip_ip", "IP VIP"),
                 ("ports", "Port"),
                 ("os", "Hệ điều hành"),
                 ("cpu", "CPU"),
                 ("ram_gb", "RAM (GB)"),
                 ("disk_gb", "Ổ đĩa (GB)"),
+                ("bandwidth", "Băng thông"),
+                ("zone", "Zone"),
+                ("gpu", "GPU"),
+                ("gpu_ram_gb", "GPU RAM (GB)"),
                 ("access", "Cách truy cập"),
                 ("note", "Ghi chú"),
                 ("reviewed_at", "Rà soát lần cuối"),
@@ -122,32 +128,170 @@ impl Dataset {
             Self::Servers => {
                 "SELECT to_jsonb(r) FROM server_rows r WHERE ($1 OR project_id IN
                     (SELECT project_id FROM project_members WHERE user_id = $2))
-                    AND $3 IS NOT NULL
-                 ORDER BY project, lower(name)"
+                    AND $3 IS NOT NULL"
             }
             Self::Ips => {
                 "SELECT to_jsonb(r) FROM ip_rows r
                  WHERE $1 IS NOT NULL AND $2 IS NOT NULL AND $3 IS NOT NULL
-                 ORDER BY network, sort_key"
+                 ORDER BY sort_key"
             }
             Self::Assets => {
                 "SELECT to_jsonb(r) FROM asset_rows r
-                 WHERE $1 IS NOT NULL AND $2 IS NOT NULL AND $3 ORDER BY lower(tag)"
+                 WHERE $1 IS NOT NULL AND $2 IS NOT NULL AND $3"
             }
             Self::Issues => {
-                "SELECT to_jsonb(r) FROM issue_rows r
-                 WHERE CASE WHEN entity = 'asset' THEN $3 ELSE $1 OR project_id IN
-                    (SELECT project_id FROM project_members WHERE user_id = $2) END
-                 ORDER BY issue, lower(name)"
+                "SELECT to_jsonb(r) FROM (
+                    SELECT 'not_reviewed' AS issue, 'server' AS entity, id, name, project_id, project,
+                           owner_id, owner, NULL::uuid AS bo_id, NULL::text AS bo_inactive,
+                           NULL::text AS owner_inactive, to_char(reviewed_at, 'YYYY-MM-DD') AS detail
+                    FROM server_rows WHERE status <> 'retired' AND review_due < now()
+                      AND ($1 OR project_id IN (SELECT project_id FROM project_members WHERE user_id = $2))
+                    UNION ALL
+                    SELECT 'no_ports', 'server', id, name, project_id, project,
+                           owner_id, owner, NULL, NULL, NULL, ''
+                    FROM server_rows WHERE status = 'active' AND ports = ''
+                      AND ($1 OR project_id IN (SELECT project_id FROM project_members WHERE user_id = $2))
+                    UNION ALL
+                    SELECT 'retired_with_ip', 'server', id, name, project_id, project,
+                           owner_id, owner, NULL, NULL, NULL, ips
+                    FROM server_rows WHERE status = 'retired' AND ips <> ''
+                      AND ($1 OR project_id IN (SELECT project_id FROM project_members WHERE user_id = $2))
+                    UNION ALL
+                    SELECT 'inactive_contact', 'server', s.id, s.name, s.project_id, s.project,
+                           s.owner_id, s.owner, s.bo_id,
+                           CASE WHEN NOT b.active THEN b.name END,
+                           CASE WHEN NOT o.active THEN o.name END, ''
+                    FROM server_rows s JOIN contacts o ON o.id = s.owner_id JOIN contacts b ON b.id = s.bo_id
+                    WHERE s.status <> 'retired' AND NOT (o.active AND b.active)
+                      AND ($1 OR s.project_id IN (SELECT project_id FROM project_members WHERE user_id = $2))
+                    UNION ALL
+                    SELECT 'inactive_contact', 'asset', a.id, a.tag, NULL, NULL,
+                           a.holder_id, a.holder, NULL, NULL, NULL, ''
+                    FROM asset_rows a JOIN contacts h ON h.id = a.holder_id WHERE NOT h.active AND $3
+                    UNION ALL
+                    SELECT 'warranty_ending', 'asset', id, tag, NULL, NULL,
+                           holder_id, holder, NULL, NULL, NULL, to_char(warranty_until, 'YYYY-MM-DD')
+                    FROM asset_rows
+                    WHERE status <> 'retired' AND warranty_until BETWEEN current_date AND current_date + 30 AND $3
+                    UNION ALL
+                    SELECT 'domain_expiring', 'domain', d.id, d.name, d.project_id, d.project,
+                           NULL, d.provider, NULL, NULL, NULL, to_char(d.expires_on, 'YYYY-MM-DD')
+                    FROM domain_rows d
+                    WHERE d.expires_on IS NOT NULL AND d.expires_on <= current_date + 30
+                      AND ($1 OR d.project_id IS NULL OR d.project_id IN (SELECT project_id FROM project_members WHERE user_id = $2))
+                ) r"
             }
         };
-        let rows: Vec<sqlx::types::Json<Map<String, Value>>> = sqlx::query_scalar(sql)
+        let raw_rows: Vec<Value> = sqlx::query_scalar(sql)
             .bind(user.sees_all_projects())
             .bind(user.id)
             .bind(user.can(Permission::AssetsView))
             .fetch_all(&state.db)
             .await?;
-        Ok(rows.into_iter().map(|row| row.0).collect())
+
+        let mut out = Vec::with_capacity(raw_rows.len());
+        match self {
+            Self::Servers => {
+                for raw in raw_rows {
+                    if let Value::Object(map) = state.cipher.open_record("servers", raw)? {
+                        out.push(map);
+                    }
+                }
+                out.sort_by(|a, b| {
+                    let key = |m: &Map<String, Value>| {
+                        (
+                            m.get("project").and_then(Value::as_str).unwrap_or("").to_lowercase(),
+                            m.get("name").and_then(Value::as_str).unwrap_or("").to_lowercase(),
+                        )
+                    };
+                    key(a).cmp(&key(b))
+                });
+            }
+            Self::Ips => {
+                for raw in raw_rows {
+                    if let Value::Object(map) = state.cipher.open_record("ip_addresses", raw)? {
+                        out.push(map);
+                    }
+                }
+                out.sort_by(|a, b| {
+                    let net_a = a.get("network").and_then(Value::as_str).unwrap_or("").to_lowercase();
+                    let net_b = b.get("network").and_then(Value::as_str).unwrap_or("").to_lowercase();
+                    net_a.cmp(&net_b)
+                });
+            }
+            Self::Assets => {
+                for raw in raw_rows {
+                    if let Value::Object(map) = state.cipher.open_record("assets", raw)? {
+                        out.push(map);
+                    }
+                }
+                out.sort_by(|a, b| {
+                    let ta = a.get("tag").and_then(Value::as_str).unwrap_or("").to_lowercase();
+                    let tb = b.get("tag").and_then(Value::as_str).unwrap_or("").to_lowercase();
+                    ta.cmp(&tb)
+                });
+            }
+            Self::Issues => {
+                for raw in raw_rows {
+                    let mut map = match raw {
+                        Value::Object(m) => m,
+                        _ => continue,
+                    };
+                    let entity = map.get("entity").and_then(Value::as_str).unwrap_or("").to_owned();
+                    let id = map.get("id").and_then(Value::as_str).unwrap_or("").to_owned();
+                    let project_id = map.get("project_id").and_then(Value::as_str).map(str::to_owned);
+                    let owner_id = map.get("owner_id").and_then(Value::as_str).map(str::to_owned);
+                    let bo_id = map.get("bo_id").and_then(Value::as_str).map(str::to_owned);
+
+                    if let Some(name) = map.get("name").and_then(Value::as_str) {
+                        let ctx = match entity.as_str() {
+                            "server" => format!("servers.name:{id}"),
+                            "asset" => format!("assets.tag:{id}"),
+                            "domain" => format!("domains.name:{id}"),
+                            _ => String::new(),
+                        };
+                        if !ctx.is_empty() {
+                            map.insert("name".into(), Value::String(state.cipher.decrypt_text(&ctx, name)?));
+                        }
+                    }
+                    if let (Some(pid), Some(proj)) = (project_id.as_deref(), map.get("project").and_then(Value::as_str)) {
+                        map.insert("project".into(), Value::String(state.cipher.decrypt_text(&format!("projects.code:{pid}"), proj)?));
+                    }
+                    if let Some(owner) = map.get("owner").and_then(Value::as_str) {
+                        if entity == "domain" {
+                            map.insert("owner".into(), Value::String(state.cipher.decrypt_text(&format!("domains.provider:{id}"), owner)?));
+                        } else if let Some(oid) = owner_id.as_deref() {
+                            map.insert("owner".into(), Value::String(state.cipher.decrypt_text(&format!("contacts.name:{oid}"), owner)?));
+                        }
+                    }
+                    if map.get("issue").and_then(Value::as_str) == Some("inactive_contact") && entity == "server" {
+                        let mut parts = Vec::new();
+                        if let (Some(oid), Some(o)) = (owner_id.as_deref(), map.get("owner_inactive").and_then(Value::as_str)) {
+                            parts.push(state.cipher.decrypt_text(&format!("contacts.name:{oid}"), o)?);
+                        }
+                        if let (Some(bid), Some(b)) = (bo_id.as_deref(), map.get("bo_inactive").and_then(Value::as_str)) {
+                            parts.push(state.cipher.decrypt_text(&format!("contacts.name:{bid}"), b)?);
+                        }
+                        map.insert("detail".into(), Value::String(parts.join(", ")));
+                    }
+                    map.remove("owner_id");
+                    map.remove("bo_id");
+                    map.remove("owner_inactive");
+                    map.remove("bo_inactive");
+                    out.push(map);
+                }
+                out.sort_by(|a, b| {
+                    let key = |m: &Map<String, Value>| {
+                        (
+                            m.get("issue").and_then(Value::as_str).unwrap_or("").to_owned(),
+                            m.get("name").and_then(Value::as_str).unwrap_or("").to_lowercase(),
+                        )
+                    };
+                    key(a).cmp(&key(b))
+                });
+            }
+        }
+        Ok(out)
     }
 }
 
@@ -242,7 +386,7 @@ impl Resource for ReportTemplate {
     const TABLE: Table = table!(
         "report_template",
         "report_templates",
-        "name, definition",
+        "name, definition, name_bidx",
         "SELECT to_jsonb(t) FROM report_templates t ORDER BY lower(name)",
         ("name", "Tên mẫu báo cáo này đã tồn tại.")
     );
@@ -312,17 +456,16 @@ fn matches(filter: &Filter, row: &Map<String, Value>) -> bool {
     }
 }
 
-/// Spreadsheet programs run cells that start like a formula, even from a CSV file.
-fn escape(cell: String) -> String {
-    if cell.starts_with(['=', '+', '-', '@', '\t', '\r']) { format!("'{cell}") } else { cell }
-}
-
 fn to_csv(columns: &[Column], rows: &[Map<String, Value>]) -> Result<Vec<u8>, ::csv::Error> {
     // The byte order mark makes Excel read Vietnamese correctly.
     let mut writer = ::csv::Writer::from_writer("\u{feff}".as_bytes().to_vec());
-    writer.write_record(columns.iter().map(|column| escape(column.title.clone())))?;
+    writer.write_record(
+        columns.iter().map(|column| safe_spreadsheet_cell(&column.title).into_owned()),
+    )?;
     for row in rows {
-        let cells = columns.iter().map(|c| escape(show(&c.field, row.get(&c.field))));
+        let cells = columns
+            .iter()
+            .map(|c| safe_spreadsheet_cell(&show(&c.field, row.get(&c.field))).into_owned());
         writer.write_record(cells)?;
     }
     writer.into_inner().map_err(|error| error.into_error().into())
@@ -365,7 +508,7 @@ fn to_xlsx(
         let sheet = workbook.add_worksheet();
         sheet.set_name(sheet_name(&name, &mut used))?.set_freeze_panes(1, 0)?;
         for (x, column) in definition.columns.iter().enumerate() {
-            sheet.write_string_with_format(0, x as u16, &column.title, &header)?;
+            sheet.write_string_with_format(0, x as u16, safe_spreadsheet_cell(&column.title), &header)?;
             for (y, row) in rows.iter().enumerate() {
                 let (y, x) = (y as u32 + 1, x as u16);
                 match row.get(&column.field) {
@@ -375,7 +518,7 @@ fn to_xlsx(
                     }
                     value => {
                         // Written as text, so Excel never treats it as a formula.
-                        sheet.write_string(y, x, show(&column.field, value))?;
+                        sheet.write_string(y, x, safe_spreadsheet_cell(&show(&column.field, value)))?;
                     }
                 }
             }
@@ -433,7 +576,7 @@ async fn export(
         }
     };
     let mut db = state.db.acquire().await?;
-    audit::record(&mut db, Some(&user), "export", "report", "", detail).await?;
+    audit::record(&state.cipher, &mut db, Some(&user), "export", "report", "", detail).await?;
     let headers = [(header::CONTENT_TYPE, mime), (header::CONTENT_DISPOSITION, "attachment")];
     Ok((headers, bytes))
 }
@@ -445,9 +588,9 @@ mod tests {
     #[test]
     fn formulas_become_text() {
         for bad in ["=1+1", "+1", "-1", "@SUM(A1)", "\t=1"] {
-            assert_eq!(escape(bad.into()), format!("'{bad}"));
+            assert_eq!(safe_spreadsheet_cell(bad), format!("'{bad}"));
         }
-        assert_eq!(escape("web-01".into()), "web-01");
+        assert_eq!(safe_spreadsheet_cell("web-01"), "web-01");
     }
 
     #[test]

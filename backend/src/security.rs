@@ -10,13 +10,55 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use std::sync::LazyLock;
+use std::{borrow::Cow, sync::LazyLock};
 use tokio::sync::Semaphore;
 
 use crate::{
     AppState,
     error::{ApiError, ApiResult},
 };
+
+/// Check the raw authority too, since URL parsing normalizes whitespace and empty userinfo.
+pub(crate) fn http_url(value: &str) -> Option<url::Url> {
+    if value.chars().any(|c| c.is_whitespace() || c.is_control() || c == '\\') {
+        return None;
+    }
+    let (scheme, rest) = value.split_once("://")?;
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+        return None;
+    }
+    let authority = rest.split(['/', '?', '#']).next()?;
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+    let url = url::Url::parse(value).ok()?;
+    (url.has_host() && url.username().is_empty() && url.password().is_none()).then_some(url)
+}
+
+pub(crate) fn sanitize_filename(name: &str) -> String {
+    let unsafe_char = |c: char| {
+        c.is_control()
+            || matches!(c, '/' | '\\' | '"' | '\'')
+            || matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    };
+    let clean = name.trim().replace(unsafe_char, "_");
+    if matches!(clean.as_str(), "" | "." | "..") { "download".into() } else { clean }
+}
+
+pub(crate) fn needs_spreadsheet_escape(value: &str) -> bool {
+    let prefix = value.trim_start_matches(|c: char| {
+        c == '\u{feff}' || (c.is_whitespace() && !matches!(c, '\t' | '\r' | '\n'))
+    });
+    prefix.starts_with(['=', '+', '-', '@', '\t', '\r', '\n'])
+}
+
+pub(crate) fn safe_spreadsheet_cell(value: &str) -> Cow<'_, str> {
+    if needs_spreadsheet_escape(value) {
+        Cow::Owned(format!("'{value}"))
+    } else {
+        Cow::Borrowed(value)
+    }
+}
 
 /// Rejects state-changing requests that a browser sent on behalf of another site (CSRF).
 pub async fn same_origin_only(request: Request, next: Next) -> Response {
@@ -141,6 +183,44 @@ pub fn one_time_password() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn safe_download_names() {
+        assert_eq!(sanitize_filename(" hồ sơ.pem "), "hồ sơ.pem");
+        assert_eq!(sanitize_filename("../a\\b\"'\r\n\0\u{202e}pdf"), ".._a_b______pdf");
+        for name in ["", " \t", ".", ".."] {
+            assert_eq!(sanitize_filename(name), "download");
+        }
+    }
+
+    #[test]
+    fn spreadsheet_prefixes() {
+        for value in ["=1", " +1", "\u{feff} -2", " \u{feff}@a", "\ttext", "\r", "\nabc"] {
+            assert_eq!(safe_spreadsheet_cell(value), format!("'{value}"));
+        }
+        assert!(matches!(safe_spreadsheet_cell("web-01"), Cow::Borrowed("web-01")));
+    }
+
+    #[test]
+    fn external_urls() {
+        for url in ["https://example.org/a?email=a@b", "http://[fd00::1]:8000", "http://lan"] {
+            assert!(http_url(url).is_some());
+        }
+        for url in [
+            "ftp://host",
+            "https://",
+            "https:///path",
+            "https://@host",
+            "https:abc/path://foo",
+            "http://user:pass@host",
+            "http://a b",
+            "http://a\tb",
+            " https://host",
+            "https://a:99999",
+        ] {
+            assert!(http_url(url).is_none(), "{url}");
+        }
+    }
 
     #[test]
     fn password_rules() {

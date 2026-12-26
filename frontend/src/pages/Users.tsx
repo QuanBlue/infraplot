@@ -1,37 +1,49 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { api } from "../api/client";
 import { type Saved, useAccounts, useGroups, useProjects, useRefresh } from "../api/queries";
 import type { AccountRow, AccountWithPassword, Group, Permission, Role } from "../api/types";
+import { Icon } from "../components/Icon";
 import { toast } from "../components/toast";
-import { ActionButton, Button, Dialog, Empty, Field, Form, Loaded, Panel, QuickPanel, Row, Secret, SelectField, Status, Tabs, order } from "../components/ui";
+import { ActionButton, Button, Dialog, Empty, ErrorMessage, Field, Form, Loaded, Pagination, Panel, QuickPanel, Row, Secret, SelectField, SortTh, Status, Tabs, usePagination, useSort, useUnsavedGuard } from "../components/ui";
 import { ago, date, dateTime, matches } from "../lib/format";
-import { PERMISSIONS, ROLES, ROLE_PERMISSIONS } from "../lib/labels";
+import { useI18n, useT } from "../lib/i18n";
+import { ROLE_PERMISSIONS, permissionGroups, roleLabels } from "../lib/labels";
 import { useMe } from "../me";
 import { Select } from "./Servers";
 
 type GroupRow = Saved<Group> & { user_ids: string[] };
-const roles = Object.keys(ROLES) as Role[];
+const roles = Object.keys(ROLE_PERMISSIONS) as Role[];
 const seesAll = (role: Role) => ROLE_PERMISSIONS[role]("projects.view");
 
 export function Users() {
   const [tab, setTab] = useState<"users" | "groups">("users");
+  const guardRef = useRef<(action: () => void) => void>((fn) => fn());
+  const switchTab = (next: "users" | "groups") => guardRef.current(() => setTab(next));
   return (
     <>
-      {tab === "users" ? <Accounts tabs={<Views value={tab} onChange={setTab} />} /> : <Groups tabs={<Views value={tab} onChange={setTab} />} />}
+      {tab === "users" ? (
+        <Accounts tabs={<Views value={tab} onChange={switchTab} />} guardRef={guardRef} />
+      ) : (
+        <Groups tabs={<Views value={tab} onChange={switchTab} />} />
+      )}
     </>
   );
 }
 
 function Views({ value, onChange }: { value: "users" | "groups"; onChange: (value: "users" | "groups") => void }) {
-  return <Tabs label="Người dùng và quyền" value={value} onChange={onChange} items={[["users", "Người dùng"], ["groups", "Phân quyền"]]} />;
+  const t = useT();
+  return <Tabs label={t("Người dùng và quyền", "Users and permissions")} value={value} onChange={onChange} items={[["users", t("Người dùng", "Users")], ["groups", t("Phân quyền", "Permissions")]]} />;
 }
 
 function AccountState({ account }: { account: AccountRow }) {
-  if (!account.active) return <Status tone="off">Đã khóa</Status>;
-  return account.last_login_at ? <Status tone="ok">Hoạt động</Status> : <Status tone="warn">Chưa đăng nhập</Status>;
+  const t = useT();
+  if (!account.active) return <Status tone="off">{t("Đã khóa", "Locked")}</Status>;
+  return account.last_login_at ? <Status tone="ok">{t("Hoạt động", "Active")}</Status> : <Status tone="warn">{t("Chưa đăng nhập", "Never signed in")}</Status>;
 }
 
-function Accounts({ tabs }: { tabs: React.ReactNode }) {
+function Accounts({ tabs, guardRef }: { tabs: React.ReactNode; guardRef: React.MutableRefObject<(action: () => void) => void> }) {
+  const { lang, t } = useI18n();
+  const roleMap = roleLabels(lang);
   const accounts = useAccounts();
   const projects = useProjects();
   const refresh = useRefresh();
@@ -44,91 +56,158 @@ function Accounts({ tabs }: { tabs: React.ReactNode }) {
   const all = accounts.data ?? [];
   const found = all.filter((account) => (!role || account.role === role) && (!noTwoFactor || !account.two_factor) && matches(query, account.name, account.email));
   const current = all.find((account) => account.id === selected);
+  if (!current) guardRef.current = (fn) => fn();
   const scope = (account: AccountRow) => {
-    if (seesAll(account.role)) return "Mọi dự án";
+    if (seesAll(account.role)) return t("Mọi dự án", "All projects");
     const names = account.project_ids.map((id) => projects.data?.find((project) => project.id === id)?.name).filter(Boolean);
     return names.length ? names.join(", ") : "";
   };
+  const { sorted, sort, toggle: toggleSort } = useSort(
+    found,
+    (account, key: "name" | "email" | "role" | "projects" | "two_factor" | "status" | "last_login_at") => {
+      switch (key) {
+        case "name":
+          return account.name;
+        case "email":
+          return account.email;
+        case "role":
+          return roleMap[account.role][0];
+        case "projects":
+          return scope(account);
+        case "two_factor":
+          return account.two_factor ? 1 : 0;
+        case "status":
+          return !account.active ? 0 : account.last_login_at ? 2 : 1;
+        case "last_login_at":
+          return account.last_login_at;
+      }
+    },
+  );
+  const paged = usePagination(sorted, 25);
   const without = all.filter((account) => account.active && !account.two_factor).length;
   return (
     <>
-      <Panel>
+      <Panel className="panel--fill">
         <div className="cluster">
           <div className="flex-1">
-            <h1>Người dùng</h1>
+            <h1>{t("Người dùng", "Users")}</h1>
             {accounts.data && (
               <p className="text-muted">
-                {all.length} người, {without} chưa bật xác thực hai lớp
+                {t(`${all.length} người, ${without} chưa bật xác thực hai lớp`, `${all.length} users, ${without} without 2FA`)}
               </p>
             )}
           </div>
           <Button variant="primary" onClick={() => setAdding(true)}>
-            Thêm người dùng
+            {t("Thêm người dùng", "Add user")}
           </Button>
         </div>
         {tabs}
         <div className="cluster">
-          <input className="input !w-[240px]" type="search" aria-label="Tìm người dùng" placeholder="Tên hoặc email" value={query} onChange={(event) => setQuery(event.target.value)} />
-          <Select label="Mọi vai trò" value={role} onChange={setRole} options={roles.map((key) => [key, ROLES[key][0]] as const)} />
-          <Button active={noTwoFactor} onClick={() => setNoTwoFactor(!noTwoFactor)}>
-            Chưa bật hai lớp
+          <input
+            className="input !w-[240px]"
+            type="search"
+            aria-label={t("Tìm người dùng", "Search users")}
+            placeholder={t("Tên hoặc email", "Name or email")}
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              paged.setPage(0);
+            }}
+          />
+          <Select
+            label={t("Mọi vai trò", "All roles")}
+            value={role}
+            onChange={(v) => {
+              setRole(v);
+              paged.setPage(0);
+            }}
+            options={roles.map((key) => [key, roleMap[key][0]] as const)}
+          />
+          <Button
+            active={noTwoFactor}
+            onClick={() => {
+              setNoTwoFactor(!noTwoFactor);
+              paged.setPage(0);
+            }}
+          >
+            {t("Chưa bật hai lớp", "No 2FA")}
           </Button>
         </div>
         <Loaded query={accounts}>
           {() =>
             found.length ? (
-              <div className="overflow-x-auto">
-                <table className={`table user-table min-w-[760px] ${current ? "is-compact" : ""}`}>
-                  <thead>
-                    <tr>
-                      <th className="w-[18%]">Họ tên</th>
-                      <th className="w-[22%]">Email</th>
-                      <th className="w-[14%]">Vai trò</th>
-                      <th>Dự án</th>
-                      <th className="w-[10%]">Hai lớp</th>
-                      <th className="w-[13%]">Trạng thái</th>
-                      <th className="w-[12%]">Đăng nhập cuối</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {found.map((account, index) => (
-                      <tr
-                        key={account.id}
-                        data-href=""
-                        style={order(index)}
-                        className={account.id === selected ? "is-selected" : ""}
-                        onClick={() => setSelected(account.id === selected ? "" : account.id)}
-                      >
-                        <th>
-                          <button type="button" className="cursor-pointer">
-                            {account.name}
-                          </button>
-                        </th>
-                        <td title={account.email}>{account.email}</td>
-                        <td>{ROLES[account.role][0]}</td>
-                        <td title={scope(account)}>{scope(account) || <span className="text-muted">Chưa gán</span>}</td>
-                        <td>{account.two_factor ? <Status tone="ok">Đã bật</Status> : <span className="missing">Chưa bật</span>}</td>
-                        <td>
-                          <AccountState account={account} />
-                        </td>
-                        <td title={dateTime(account.last_login_at)}>{ago(account.last_login_at)}</td>
+              <>
+                <div className="table-scroll scroll-hover">
+                  <table className={`table user-table min-w-[760px] ${current ? "is-compact" : ""}`}>
+                    <thead>
+                      <tr>
+                        <SortTh col="name" sort={sort} onSort={toggleSort} className="w-[18%]">{t("Họ tên", "Name")}</SortTh>
+                        <SortTh col="email" sort={sort} onSort={toggleSort} className="w-[22%]">Email</SortTh>
+                        <SortTh col="role" sort={sort} onSort={toggleSort} className="w-[14%]">{t("Vai trò", "Role")}</SortTh>
+                        <SortTh col="projects" sort={sort} onSort={toggleSort}>{t("Dự án", "Projects")}</SortTh>
+                        <SortTh col="two_factor" sort={sort} onSort={toggleSort} className="w-[10%]">{t("Hai lớp", "2FA")}</SortTh>
+                        <SortTh col="status" sort={sort} onSort={toggleSort} className="w-[13%]">{t("Trạng thái", "Status")}</SortTh>
+                        <SortTh col="last_login_at" sort={sort} onSort={toggleSort} className="w-[12%]">{t("Đăng nhập cuối", "Last sign-in")}</SortTh>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody>
+                      {paged.items.map((account) => (
+                        <tr
+                          key={account.id}
+                          data-href=""
+                          className={account.id === selected ? "is-selected" : ""}
+                          onClick={() => guardRef.current(() => setSelected(account.id === selected ? "" : account.id))}
+                        >
+                          <th>
+                            <button type="button" className="cursor-pointer">
+                              {account.name}
+                            </button>
+                          </th>
+                          <td title={account.email}>{account.email}</td>
+                          <td>{roleMap[account.role][0]}</td>
+                          <td title={scope(account)}>{scope(account) || <span className="text-muted">{t("Chưa gán", "Unassigned")}</span>}</td>
+                          <td>{account.two_factor ? <Status tone="ok">{t("Đã bật", "Enabled")}</Status> : <span className="missing">{t("Chưa bật", "Off")}</span>}</td>
+                          <td>
+                            <AccountState account={account} />
+                          </td>
+                          <td title={dateTime(account.last_login_at)}>{ago(account.last_login_at)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <Pagination
+                  page={paged.page}
+                  pages={paged.pages}
+                  pageSize={paged.pageSize}
+                  total={paged.total}
+                  start={paged.start}
+                  end={paged.end}
+                  onPage={paged.setPage}
+                  onPageSize={paged.setPageSize}
+                  unit={t("người dùng", "users")}
+                />
+              </>
             ) : (
-              <Empty title="Không có ai khớp" />
+              <Empty title={t("Không có ai khớp", "No matching users")} />
             )
           }
         </Loaded>
       </Panel>
-      {current && <AccountPanel key={`${current.id}${current.version}`} account={current} onClose={() => setSelected("")} onPassword={setPassword} />}
+      {current && (
+        <AccountPanel
+          key={`${current.id}-${current.version}`}
+          account={current}
+          guardRef={guardRef}
+          onClose={() => setSelected("")}
+          onPassword={setPassword}
+        />
+      )}
       {adding && (
-        <Dialog title="Thêm người dùng" onClose={() => setAdding(false)}>
+        <Dialog title={t("Thêm người dùng", "Add user")} onClose={() => setAdding(false)}>
           <Form
-            submit="Tạo tài khoản"
-            actions={<Button onClick={() => setAdding(false)}>Hủy</Button>}
+            submit={t("Tạo tài khoản", "Create account")}
+            actions={<Button onClick={() => setAdding(false)}>{t("Hủy", "Cancel")}</Button>}
             onSubmit={async (values) => {
               const created = await api<AccountWithPassword>("POST", "/users", values);
               await refresh();
@@ -137,20 +216,27 @@ function Accounts({ tabs }: { tabs: React.ReactNode }) {
               setPassword(created);
             }}
           >
-            <Field label="Họ tên" name="name" required autoFocus maxLength={200} />
+            <Field label={t("Họ tên", "Full name")} name="name" required autoFocus maxLength={200} />
             <Field label="Email" name="email" type="email" required />
-            <RoleField value="project" />
+            <RoleField value="user" />
           </Form>
         </Dialog>
       )}
       {password && (
-        <Dialog title={`Mật khẩu cho ${password.account.name}`} onClose={() => setPassword(null)}>
+        <Dialog title={t(`Mật khẩu cho ${password.account.name}`, `Password for ${password.account.name}`)} onClose={() => setPassword(null)}>
           <p>
-            Gửi mật khẩu này cho {password.account.name} qua kênh riêng. Mật khẩu <b>chỉ hiện một lần</b> và phải đổi ngay khi đăng nhập.
+            {t(
+              <>
+                Gửi mật khẩu này cho {password.account.name} qua kênh riêng. Mật khẩu <b>chỉ hiện một lần</b> và phải đổi ngay khi đăng nhập.
+              </>,
+              <>
+                Send this password to {password.account.name} through a private channel. It is <b>shown only once</b> and must be changed on first sign-in.
+              </>,
+            )}
           </p>
           <Secret value={password.one_time_password} />
           <Button variant="primary" className="self-start" onClick={() => setPassword(null)}>
-            Đã gửi
+            {t("Đã gửi", "Done")}
           </Button>
         </Dialog>
       )}
@@ -159,10 +245,12 @@ function Accounts({ tabs }: { tabs: React.ReactNode }) {
 }
 
 function RoleField({ value, disabled, onChange }: { value: Role; disabled?: boolean; onChange?: (role: Role) => void }) {
+  const { lang, t } = useI18n();
+  const roleMap = roleLabels(lang);
   const [role, setRole] = useState(value);
   return (
     <SelectField
-      label="Vai trò"
+      label={t("Vai trò", "Role")}
       name="role"
       value={role}
       disabled={disabled}
@@ -170,113 +258,222 @@ function RoleField({ value, disabled, onChange }: { value: Role; disabled?: bool
         setRole(event.target.value as Role);
         onChange?.(event.target.value as Role);
       }}
-      hint={disabled ? "Bạn không thể tự đổi vai trò của mình." : ROLES[role][1]}
+      hint={disabled ? t("Bạn không thể tự đổi vai trò của mình.", "You cannot change your own role.") : roleMap[role][1]}
     >
       {roles.map((key) => (
         <option key={key} value={key}>
-          {ROLES[key][0]}
+          {roleMap[key][0]}
         </option>
       ))}
     </SelectField>
   );
 }
 
-function AccountPanel({ account, onClose, onPassword }: { account: AccountRow; onClose: () => void; onPassword: (value: AccountWithPassword) => void }) {
+function AccountPanel({
+  account,
+  guardRef,
+  onClose,
+  onPassword,
+}: {
+  account: AccountRow;
+  guardRef: React.MutableRefObject<(action: () => void) => void>;
+  onClose: () => void;
+  onPassword: (value: AccountWithPassword) => void;
+}) {
+  const { lang, t } = useI18n();
+  const roleMap = roleLabels(lang);
   const { user } = useMe();
   const refresh = useRefresh();
   const projects = useProjects();
   const groups = useGroups();
+
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState(account.name);
   const [role, setRole] = useState(account.role);
   const [chosen, setChosen] = useState(account.project_ids);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+
   const me = account.id === user.id;
   const own = groups.data?.filter((group) => group.user_ids.includes(account.id)) ?? [];
+  const projectsChanged = [...chosen].sort().join() !== [...account.project_ids].sort().join();
+  const dirty = editing && (name !== account.name || role !== account.role || (!seesAll(role) && projectsChanged));
+
   const update = (change: Partial<Pick<AccountRow, "name" | "role" | "active">>) =>
     api("PATCH", `/users/${account.id}`, { name: account.name, role: account.role, active: account.active, version: account.version, ...change });
+
+  const resetDraft = () => {
+    setName(account.name);
+    setRole(account.role);
+    setChosen(account.project_ids);
+    setError(null);
+    setEditing(false);
+  };
+
+  const save = async (): Promise<boolean> => {
+    setError(null);
+    if (!name.trim()) {
+      setError(new Error(t("Họ tên không được để trống.", "Name is required.")));
+      return false;
+    }
+    setSaving(true);
+    try {
+      await update({ name: name.trim(), role });
+      if (!seesAll(role) && projectsChanged) {
+        await api("PUT", `/users/${account.id}/projects`, { project_ids: chosen });
+      }
+      await refresh();
+      toast(t(`Đã lưu ${name.trim()}`, `Saved ${name.trim()}`));
+      setEditing(false);
+      return true;
+    } catch (err) {
+      setError(err);
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const { guard, modal } = useUnsavedGuard({ dirty, onSave: save, onDiscard: resetDraft });
+  guardRef.current = guard;
+
+  const projectNames = seesAll(account.role)
+    ? t("Mọi dự án", "All projects")
+    : account.project_ids
+        .map((pid) => projects.data?.find((p) => p.id === pid)?.name)
+        .filter(Boolean)
+        .join(", ") || t("Chưa gán", "Unassigned");
+
   return (
-    <QuickPanel label={`Tài khoản ${account.name}`} title={account.name} status={<AccountState account={account} />} onClose={onClose} width={336}>
-      <Form
-        submit="Lưu"
-        onSubmit={async ({ name = "" }) => {
-          await update({ name, role });
-          if (!seesAll(role) && [...chosen].sort().join() !== [...account.project_ids].sort().join()) {
-            await api("PUT", `/users/${account.id}/projects`, { project_ids: chosen });
-          }
-          await refresh();
-          toast(`Đã lưu ${name}`);
-        }}
+    <>
+      <QuickPanel
+        label={t(`Tài khoản ${account.name}`, `Account ${account.name}`)}
+        title={account.name}
+        status={<AccountState account={account} />}
+        onClose={() => guard(onClose)}
+        width={344}
       >
-        <Field label="Họ tên" name="name" defaultValue={account.name} required maxLength={200} />
-        <RoleField value={account.role} disabled={me} onChange={setRole} />
-        {seesAll(role) ? (
-          <p className="text-muted">Vai trò này xem được mọi dự án.</p>
-        ) : (
-          <fieldset>
-            <legend className="pb-1 font-semibold">Dự án được xem</legend>
-            <div className="max-h-52 overflow-auto rounded-[3px] border border-border px-2.5 py-1">
-              {projects.data?.map((project) => (
-                <label key={project.id} className="flex cursor-pointer items-center gap-2 py-1">
-                  <input
-                    type="checkbox"
-                    checked={chosen.includes(project.id)}
-                    onChange={() => setChosen(chosen.includes(project.id) ? chosen.filter((id) => id !== project.id) : [...chosen, project.id])}
-                  />
-                  <span className="truncate">{project.name}</span>
-                </label>
-              ))}
-              {!projects.data?.length && <p className="text-muted">Chưa có dự án nào.</p>}
+        {editing ? (
+          <form
+            className="flex flex-col gap-3.5"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void save();
+            }}
+          >
+            <ErrorMessage error={error} />
+            <div className="form-field">
+              <label htmlFor="acc-name">
+                {t("Họ tên", "Full name")} <span className="font-normal text-muted">{t("(bắt buộc)", "(required)")}</span>
+              </label>
+              <input
+                id="acc-name"
+                className="input"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                required
+                maxLength={200}
+                autoFocus
+              />
             </div>
-          </fieldset>
+            <RoleField value={role} disabled={me} onChange={setRole} />
+            {seesAll(role) ? (
+              <p className="text-muted">{t("Vai trò này xem được mọi dự án.", "This role can view all projects.")}</p>
+            ) : (
+              <fieldset>
+                <legend className="pb-1 font-semibold">{t("Dự án được xem", "Visible projects")}</legend>
+                <div className="scroll-hover max-h-52 overflow-auto rounded-[7px] border border-border px-2.5 py-1">
+                  {projects.data?.map((project) => (
+                    <label key={project.id} className="flex cursor-pointer items-center gap-2 py-1">
+                      <input
+                        type="checkbox"
+                        className="checkbox"
+                        checked={chosen.includes(project.id)}
+                        onChange={() => setChosen(chosen.includes(project.id) ? chosen.filter((id) => id !== project.id) : [...chosen, project.id])}
+                      />
+                      <span className="truncate">{project.name}</span>
+                    </label>
+                  ))}
+                  {!projects.data?.length && <p className="text-muted">{t("Chưa có dự án nào.", "No projects yet.")}</p>}
+                </div>
+              </fieldset>
+            )}
+            <div className="cluster pt-1">
+              <Button type="submit" variant="primary" disabled={saving}>
+                {saving ? t("Đang lưu…", "Saving…") : t("Lưu", "Save")}
+              </Button>
+              <Button disabled={saving} onClick={() => guard(resetDraft)}>
+                {t("Hủy", "Cancel")}
+              </Button>
+            </div>
+          </form>
+        ) : (
+          <>
+            <div className="cluster">
+              <Button onClick={() => setEditing(true)}>
+                <Icon name="edit" size={14} />
+                {t("Chỉnh sửa", "Edit")}
+              </Button>
+            </div>
+            <div>
+              <Row label="Email">{account.email}</Row>
+              <Row label={t("Vai trò", "Role")}>{roleMap[account.role][0]}</Row>
+              <Row label={t("Dự án", "Projects")}>{projectNames}</Row>
+              <Row label={t("Nhóm quyền", "Permission groups")}>{own.map((group) => group.name).join(", ")}</Row>
+              <Row label={t("Hai lớp", "2FA")}>{account.two_factor ? t("Đã bật", "Enabled") : t("Chưa bật", "Off")}</Row>
+              <Row label={t("Tạo ngày", "Created")}>{date(account.created_at)}</Row>
+              <Row label={t("Đăng nhập cuối", "Last sign-in")}>{account.last_login_at ? dateTime(account.last_login_at) : t("Chưa có", "Never")}</Row>
+            </div>
+            {!me && (
+              <div className="flex flex-col items-start gap-2 border-t border-border pt-3.5">
+                <ActionButton
+                  ask={t("Cấp mật khẩu mới dùng một lần? Người này bị đăng xuất khỏi mọi thiết bị.", "Issue a new one-time password? This user will be signed out of all devices.")}
+                  action={async () => {
+                    const result = await api<AccountWithPassword>("POST", `/users/${account.id}/reset-password`);
+                    await refresh();
+                    onPassword(result);
+                  }}
+                >
+                  {t("Cấp lại mật khẩu", "Reset password")}
+                </ActionButton>
+                {account.two_factor && (
+                  <ActionButton
+                    ask={t("Đặt lại xác thực hai lớp? Lần đăng nhập tới, người này phải quét mã QR mới.", "Reset 2FA? On next sign-in, this user must scan a new QR code.")}
+                    action={async () => {
+                      await api("POST", `/users/${account.id}/reset-2fa`);
+                      await refresh();
+                      toast(t("Đã đặt lại xác thực hai lớp", "2FA has been reset"));
+                    }}
+                  >
+                    {t("Đặt lại hai lớp", "Reset 2FA")}
+                  </ActionButton>
+                )}
+                <ActionButton
+                  variant={account.active ? "danger" : "secondary"}
+                  ask={account.active ? t("Khóa tài khoản này? Người dùng bị đăng xuất ngay và không vào lại được.", "Lock this account? The user will be signed out immediately and unable to sign back in.") : undefined}
+                  action={async () => {
+                    await update({ active: !account.active });
+                    await refresh();
+                    toast(account.active ? t(`Đã khóa ${account.name}`, `Locked ${account.name}`) : t(`Đã mở khóa ${account.name}`, `Unlocked ${account.name}`));
+                  }}
+                >
+                  {account.active ? t("Khóa tài khoản", "Lock account") : t("Mở khóa tài khoản", "Unlock account")}
+                </ActionButton>
+              </div>
+            )}
+          </>
         )}
-      </Form>
-      <div>
-        <Row label="Email">{account.email}</Row>
-        <Row label="Nhóm quyền">{own.map((group) => group.name).join(", ")}</Row>
-        <Row label="Hai lớp">{account.two_factor ? "Đã bật" : "Chưa bật"}</Row>
-        <Row label="Tạo ngày">{date(account.created_at)}</Row>
-      </div>
-      {!me && (
-        <div className="flex flex-col items-start gap-2 border-t border-border pt-3.5">
-          <ActionButton
-            ask="Cấp mật khẩu mới dùng một lần? Người này bị đăng xuất khỏi mọi thiết bị."
-            action={async () => {
-              const result = await api<AccountWithPassword>("POST", `/users/${account.id}/reset-password`);
-              await refresh();
-              onPassword(result);
-            }}
-          >
-            Cấp lại mật khẩu
-          </ActionButton>
-          {account.two_factor && (
-            <ActionButton
-              ask="Đặt lại xác thực hai lớp? Lần đăng nhập tới, người này phải quét mã QR mới."
-              action={async () => {
-                await api("POST", `/users/${account.id}/reset-2fa`);
-                await refresh();
-                toast("Đã đặt lại xác thực hai lớp");
-              }}
-            >
-              Đặt lại hai lớp
-            </ActionButton>
-          )}
-          <ActionButton
-            variant={account.active ? "danger" : "secondary"}
-            ask={account.active ? "Khóa tài khoản này? Người dùng bị đăng xuất ngay và không vào lại được." : undefined}
-            action={async () => {
-              await update({ active: !account.active });
-              await refresh();
-              toast(account.active ? `Đã khóa ${account.name}` : `Đã mở khóa ${account.name}`);
-            }}
-          >
-            {account.active ? "Khóa tài khoản" : "Mở khóa tài khoản"}
-          </ActionButton>
-        </div>
-      )}
-    </QuickPanel>
+      </QuickPanel>
+      {modal}
+    </>
   );
 }
 
 /** Roles are fixed; groups add permissions on top. */
 function Groups({ tabs }: { tabs: React.ReactNode }) {
+  const { lang, t } = useI18n();
+  const roleMap = roleLabels(lang);
+  const perms = permissionGroups(lang);
   const groups = useGroups();
   const [editing, setEditing] = useState<GroupRow | "new" | null>(null);
   const list = groups.data ?? [];
@@ -284,11 +481,13 @@ function Groups({ tabs }: { tabs: React.ReactNode }) {
     <Panel>
       <div className="cluster">
         <div className="flex-1">
-          <h1>Phân quyền</h1>
-          <p className="text-muted">Mỗi người có một vai trò. Cần thêm quyền thì cho người đó vào một nhóm, không cần đổi vai trò.</p>
+          <h1>{t("Phân quyền", "Permissions")}</h1>
+          <p className="text-muted">
+            {t("Mỗi người có một vai trò. Cần thêm quyền thì cho người đó vào một nhóm, không cần đổi vai trò.", "Every user has a base role. To grant extra permissions, add them to a group without changing their role.")}
+          </p>
         </div>
         <Button variant="primary" onClick={() => setEditing("new")}>
-          Thêm nhóm quyền
+          {t("Thêm nhóm quyền", "Add permission group")}
         </Button>
       </div>
       {tabs}
@@ -298,10 +497,10 @@ function Groups({ tabs }: { tabs: React.ReactNode }) {
             <table className="table role-matrix">
               <thead>
                 <tr>
-                  <th className="w-[230px]">Quyền</th>
+                  <th className="w-[230px]">{t("Quyền", "Permission")}</th>
                   {roles.map((role) => (
-                    <th key={role} title={ROLES[role][1]}>
-                      {ROLES[role][0]}
+                    <th key={role} title={roleMap[role][1]}>
+                      {roleMap[role][0]}
                     </th>
                   ))}
                   {list.map((group) => (
@@ -309,13 +508,13 @@ function Groups({ tabs }: { tabs: React.ReactNode }) {
                       <button type="button" className="link text-left" onClick={() => setEditing(group)}>
                         {group.name}
                       </button>
-                      <span className="block font-normal text-muted">nhóm, {group.user_ids.length} người</span>
+                      <span className="block font-normal text-muted">{t(`nhóm, ${group.user_ids.length} người`, `group, ${group.user_ids.length} members`)}</span>
                     </th>
                   ))}
                 </tr>
               </thead>
               <tbody>
-                {PERMISSIONS.map(([title, permissions]) => [
+                {perms.map(([title, permissions]) => [
                   <tr key={title} className="role-matrix__group">
                     <th colSpan={1 + roles.length + list.length}>{title}</th>
                   </tr>,
@@ -324,7 +523,7 @@ function Groups({ tabs }: { tabs: React.ReactNode }) {
                       <th className="!font-normal">{name}</th>
                       {roles.map((role) => (
                         <td key={role}>
-                          <Allowed yes={ROLE_PERMISSIONS[role](key)} own={role === "project" && key === "projects.view"} />
+                          <Allowed yes={ROLE_PERMISSIONS[role](key)} own={role === "user" && key === "projects.view"} />
                         </td>
                       ))}
                       {list.map((group) => (
@@ -341,7 +540,10 @@ function Groups({ tabs }: { tabs: React.ReactNode }) {
         )}
       </Loaded>
       <p className="max-w-[720px] text-muted">
-        Người chỉ xem được một số dự án thì các quyền trong nhóm cũng chỉ áp dụng cho những dự án đó. Mật khẩu server không nằm trong vai trò nào ngoài Quản trị, nên phải cấp riêng và mỗi lần xem đều được ghi lại.
+        {t(
+          "Người chỉ xem được một số dự án thì các quyền trong nhóm cũng chỉ áp dụng cho những dự án đó. Mật khẩu server không nằm trong vai trò nào ngoài Quản trị, nên phải cấp riêng và mỗi lần xem đều được ghi lại.",
+          "If a user only has access to specific projects, group permissions apply only to those projects. Server secrets are only included in Super Admin by default, must be granted explicitly, and every view is logged.",
+        )}
       </p>
       {editing && <GroupDialog key={editing === "new" ? "new" : editing.id} group={editing === "new" ? null : editing} onClose={() => setEditing(null)} />}
     </Panel>
@@ -349,11 +551,14 @@ function Groups({ tabs }: { tabs: React.ReactNode }) {
 }
 
 function Allowed({ yes, own }: { yes: boolean; own?: boolean }) {
-  if (own) return <Status tone="off">Dự án được chọn</Status>;
-  return yes ? <Status tone="ok">Có</Status> : <span className="text-muted">Không</span>;
+  const t = useT();
+  if (own) return <Status tone="off">{t("Dự án được chọn", "Assigned projects")}</Status>;
+  return yes ? <Status tone="ok">{t("Có", "Yes")}</Status> : <span className="text-muted">{t("Không", "No")}</span>;
 }
 
 function GroupDialog({ group, onClose }: { group: GroupRow | null; onClose: () => void }) {
+  const { lang, t } = useI18n();
+  const perms = permissionGroups(lang);
   const refresh = useRefresh();
   const accounts = useAccounts();
   const [permissions, setPermissions] = useState<Permission[]>(group?.permissions ?? []);
@@ -365,21 +570,21 @@ function GroupDialog({ group, onClose }: { group: GroupRow | null; onClose: () =
     onClose();
   };
   return (
-    <Dialog title={group ? `Nhóm ${group.name}` : "Thêm nhóm quyền"} wide onClose={onClose}>
+    <Dialog title={group ? t(`Nhóm ${group.name}`, `Group ${group.name}`) : t("Thêm nhóm quyền", "Add permission group")} wide onClose={onClose}>
       <Form
-        submit="Lưu"
-        actions={<Button onClick={onClose}>Hủy</Button>}
+        submit={t("Lưu", "Save")}
+        actions={<Button onClick={onClose}>{t("Hủy", "Cancel")}</Button>}
         onSubmit={async ({ name = "" }) => {
           let id = group?.id;
           if (group) await api("PATCH", `/groups/${group.id}`, { name, permissions, version: group.version });
           else id = (await api<{ id: string }>("POST", "/groups", { name, permissions })).id;
           await api("PUT", `/groups/${id}/members`, { user_ids: members });
-          await done(`Đã lưu nhóm ${name}, có hiệu lực ngay`);
+          await done(t(`Đã lưu nhóm ${name}, có hiệu lực ngay`, `Saved group ${name}, effective immediately`));
         }}
       >
-        <Field label="Tên nhóm" name="name" defaultValue={group?.name} placeholder="vd: Trưởng dự án" required maxLength={100} autoFocus={!group} />
+        <Field label={t("Tên nhóm", "Group name")} name="name" defaultValue={group?.name} placeholder={t("vd: Trưởng dự án", "e.g. Project Lead")} required maxLength={100} autoFocus={!group} />
         <div className="form-grid">
-          {PERMISSIONS.map(([title, items]) => (
+          {perms.map(([title, items]) => (
             <fieldset key={title}>
               <legend className="font-semibold">{title}</legend>
               {items.map(([key, name]) => (
@@ -392,7 +597,7 @@ function GroupDialog({ group, onClose }: { group: GroupRow | null; onClose: () =
           ))}
         </div>
         <fieldset>
-          <legend className="pb-1 font-semibold">Người trong nhóm</legend>
+          <legend className="pb-1 font-semibold">{t("Người trong nhóm", "Group members")}</legend>
           <div className="grid max-h-44 grid-cols-[repeat(auto-fill,minmax(220px,1fr))] overflow-auto rounded-[3px] border border-border px-2.5 py-1">
             {accounts.data
               ?.filter((account) => account.role !== "admin" && (account.active || members.includes(account.id)))
@@ -409,13 +614,13 @@ function GroupDialog({ group, onClose }: { group: GroupRow | null; onClose: () =
         <div className="border-t border-border pt-3.5">
           <ActionButton
             variant="danger"
-            ask="Xóa nhóm này? Người trong nhóm mất các quyền trên ngay."
+            ask={t("Xóa nhóm này? Người trong nhóm mất các quyền trên ngay.", "Delete this group? Members will lose these permissions immediately.")}
             action={async () => {
               await api("DELETE", `/groups/${group.id}?version=${group.version}`);
-              await done("Đã xóa nhóm");
+              await done(t("Đã xóa nhóm", "Group deleted"));
             }}
           >
-            Xóa nhóm
+            {t("Xóa nhóm", "Delete group")}
           </ActionButton>
         </div>
       )}

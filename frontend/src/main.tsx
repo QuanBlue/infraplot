@@ -1,9 +1,12 @@
+import "@fontsource-variable/inter";
+import "@fontsource-variable/jetbrains-mono";
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { RouterProvider, createBrowserRouter } from "react-router";
 import { App } from "./App";
 import { ApiError } from "./api/client";
+import { TooltipLayer } from "./components/Tooltip";
 import "./index.css";
 
 /** The session ended or a new sign-in step appeared, so ask the server what comes next. */
@@ -38,6 +41,7 @@ createRoot(root).render(
   <StrictMode>
     <QueryClientProvider client={client}>
       <RouterProvider router={router} />
+      <TooltipLayer />
     </QueryClientProvider>
   </StrictMode>,
 );

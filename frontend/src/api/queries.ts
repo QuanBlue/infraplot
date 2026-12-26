@@ -9,6 +9,8 @@ import type {
   CatalogItem,
   CatalogKind,
   Contact,
+  DomainRow,
+  FirewallRow,
   Group,
   InternetLink,
   IpRow,
@@ -49,6 +51,8 @@ export const useNetworks = () => useList<Saved<Network>>("networks", useMe().can
 export const usePrefixes = () => useList<Saved<Prefix>>("prefixes", useMe().can("networks.view"));
 export const useIps = () => useList<IpRow>("ips", useMe().can("networks.view"));
 export const useInternetLinks = () => useList<Saved<InternetLink>>("internet-links", useMe().can("networks.view"));
+export const useDomains = () => useList<DomainRow>("domains");
+export const useFirewall = () => useList<FirewallRow>("firewall");
 
 export function useCatalog(kind: CatalogKind) {
   const list = useList<Saved<CatalogItem>>("catalog");

@@ -1,4 +1,4 @@
-import type { MapData, MapNode, NodeKind, Prefix, ServerRow } from "../api/types";
+import type { MapData, MapEdge, MapNode, NodeKind, Prefix, ServerRow } from "../api/types";
 import { contains } from "./ip";
 
 export interface Box {
@@ -13,11 +13,21 @@ export const GRID = 8;
 export const snap = (value: number) => Math.round(value / GRID) * GRID;
 
 const SIZES: Record<NodeKind, [number, number]> = {
-  server: [152, 84],
+  server: [168, 84],
   internet: [128, 64],
   firewall: [128, 64],
   load_balancer: [152, 64],
   vpn: [128, 64],
+  database: [144, 64],
+  cache: [144, 64],
+  queue: [156, 64],
+  object_storage: [176, 64],
+  cluster: [420, 260],
+  switch: [152, 64],
+  cdn: [144, 64],
+  cloudflare: [148, 64],
+  domain: [164, 64],
+  monitoring: [144, 64],
   zone: [184, 192],
   note: [224, 72],
 };
@@ -48,7 +58,7 @@ export const inside = (inner: Box, outer: Box) =>
 /** The closest place to a point where a new block covers no other block. Zones may hold blocks. */
 export function freeSpot(size: Box, near: { x: number; y: number }, nodes: MapNode[]) {
   const gap = 16;
-  const taken = nodes.filter((node) => node.kind !== "zone").map(sized);
+  const taken = nodes.filter((node) => node.kind !== "zone" && node.kind !== "cluster").map(sized);
   const step = 40;
   let best = { x: snap(near.x - size.width / 2), y: snap(near.y - size.height / 2) };
   let distance = Number.POSITIVE_INFINITY;
@@ -74,10 +84,22 @@ export function routeBetween(a: Box, b: Box): Point[] {
   const [ax, ay] = [a.x + a.width / 2, a.y + a.height / 2];
   const [bx, by] = [b.x + b.width / 2, b.y + b.height / 2];
   const across = (from: number, to: number): Point[] => {
+    if (Math.abs(ay - by) <= 12) {
+      const y = (ay + by) / 2;
+      if (y >= a.y + 10 && y <= a.y + a.height - 10 && y >= b.y + 10 && y <= b.y + b.height - 10) {
+        return [[from, y], [to, y]];
+      }
+    }
     const middle = (from + to) / 2;
     return [[from, ay], [middle, ay], [middle, by], [to, by]];
   };
   const down = (from: number, to: number): Point[] => {
+    if (Math.abs(ax - bx) <= 12) {
+      const x = (ax + bx) / 2;
+      if (x >= a.x + 10 && x <= a.x + a.width - 10 && x >= b.x + 10 && x <= b.x + b.width - 10) {
+        return [[x, from], [x, to]];
+      }
+    }
     const middle = (from + to) / 2;
     return [[ax, from], [ax, middle], [bx, middle], [bx, to]];
   };
@@ -90,7 +112,20 @@ export function routeBetween(a: Box, b: Box): Point[] {
 
 export const toPath = (points: Point[]) => `M${points.map((point) => point.join(" ")).join("L")}`;
 
-/** The middle of the longest straight part, where a label fits best. */
+/** Formats source port, target port, optional protocol, and note for one edge. */
+export function edgeText(edge: Pick<MapEdge, "source_port" | "target_port" | "protocol" | "label" | "both_ways">): string {
+  const from = (edge.source_port ?? "").trim();
+  const to = (edge.target_port ?? "").trim();
+  const proto = (edge.protocol ?? "").trim();
+  const note = (edge.label ?? "").trim();
+  const arrow = edge.both_ways ? "↔" : "→";
+  const ports = from && to ? `${from} ${arrow} ${to}` : from ? `${from} ${arrow}` : to ? `${arrow} ${to}` : "";
+  const head = [proto, ports].filter(Boolean).join(" ");
+  if (head && note) return `${head} · ${note}`;
+  return head || note;
+}
+
+/** The middle of the longest straight part, preferring the target-facing branch on a tie. */
 export function labelPoint(points: Point[]): Point {
   let best = -1;
   let at: Point = points[0] ?? [0, 0];
@@ -98,12 +133,25 @@ export function labelPoint(points: Point[]): Point {
     const from = points[index - 1];
     if (!from) return;
     const length = Math.abs(point[0] - from[0]) + Math.abs(point[1] - from[1]);
-    if (length > best) {
+    if (length >= best) {
       best = length;
       at = [(point[0] + from[0]) / 2, (point[1] + from[1]) / 2];
     }
   });
   return at;
+}
+
+/** Places a port badge right beside the source or target server border without covering the arrowhead. */
+export function portPoint(points: Point[], end: "source" | "target"): Point {
+  if (points.length < 2) return points[0] ?? [0, 0];
+  const anchor = end === "source" ? points[0]! : points[points.length - 1]!;
+  const neighbor = end === "source" ? points[1]! : points[points.length - 2]!;
+  const ux = Math.sign(neighbor[0] - anchor[0]);
+  const uy = Math.sign(neighbor[1] - anchor[1]);
+  if (ux !== 0) {
+    return [anchor[0] + ux * (end === "target" ? 30 : 26), anchor[1] - 13];
+  }
+  return [anchor[0] + 24, anchor[1] + uy * (end === "target" ? 22 : 18)];
 }
 
 let counter = 0;

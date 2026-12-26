@@ -20,7 +20,6 @@ use crate::{
     crypto::Cipher,
     error::{ApiError, ApiResult, Body, text},
     servers::require_visible,
-
 };
 
 pub fn routes() -> Router<AppState> {
@@ -73,13 +72,13 @@ async fn list(
         return Err(ApiError::Forbidden);
     }
     let secrets = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT id, kind, label, username, version, updated_at FROM secrets
-         WHERE server_id = $1 ORDER BY lower(label)) rec",
+         WHERE server_id = $1) rec",
     )
     .bind(server)
     .fetch_all(&mut *db)
     .await?;
-    let mut secrets:Vec<SecretInfo>=state.cipher.decode_all("secrets",secrets)?;
-    secrets.sort_by_key(|r|r.label.to_lowercase());
+    let mut secrets: Vec<SecretInfo> = state.cipher.decode_all("secrets", secrets)?;
+    secrets.sort_by_key(|r| r.label.to_lowercase());
     Ok(Json(secrets))
 }
 
@@ -145,7 +144,7 @@ async fn server_of(state: &AppState, user: &User, id: Uuid) -> ApiResult<(Uuid, 
             .fetch_one(&mut *db)
             .await?;
     let project_id = require_visible(&mut db, user, server).await?;
-    Ok((server, project_id, state.cipher.decrypt_text(&format!("secrets.label:{id}"),&label)?))
+    Ok((server, project_id, state.cipher.decrypt_text(&format!("secrets.label:{id}"), &label)?))
 }
 
 #[derive(Deserialize, TS)]
@@ -266,7 +265,10 @@ async fn reveal(
         .await?;
     let value = state.cipher.decrypt(&context(id), &sealed)?;
     // Committed before the value leaves the server: no viewing without a trace.
-    let log_id:i64=sqlx::query_scalar("SELECT nextval(pg_get_serial_sequence('secret_access_log','id'))").fetch_one(&mut *tx).await?;
+    let log_id: i64 =
+        sqlx::query_scalar("SELECT nextval(pg_get_serial_sequence('secret_access_log','id'))")
+            .fetch_one(&mut *tx)
+            .await?;
     sqlx::query(
         "INSERT INTO secret_access_log (id,secret_id, server_id, label, user_id, user_email, ip)
          OVERRIDING SYSTEM VALUE VALUES ($7,$1, $2, $3, $4, $5, $6)",
@@ -275,7 +277,11 @@ async fn reveal(
     .bind(server)
     .bind(state.cipher.encrypt_text(&format!("secret_access_log.label:{log_id}"), &label)?)
     .bind(user.id)
-    .bind(state.cipher.encrypt_text(&format!("secret_access_log.user_email:{log_id}"), &user.email)?)
+    .bind(
+        state
+            .cipher
+            .encrypt_text(&format!("secret_access_log.user_email:{log_id}"), &user.email)?,
+    )
     .bind(state.cipher.encrypt_text(&format!("secret_access_log.ip:{log_id}"), &ip)?)
     .bind(log_id)
     .execute(&mut *tx)
@@ -306,18 +312,19 @@ async fn log(
     if !user.can_edit_project_secrets(project_id) {
         return Err(ApiError::Forbidden);
     }
-    let entries = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT id, at, label, user_email, ip FROM secret_access_log
+    let entries = sqlx::query_scalar(
+        "SELECT to_jsonb(rec) FROM (SELECT id, at, label, user_email, ip FROM secret_access_log
          WHERE server_id = $1 ORDER BY id DESC LIMIT 200) rec",
     )
     .bind(server)
     .fetch_all(&mut *db)
     .await?;
-    let entries:Vec<SecretAccess>=state.cipher.decode_all("secret_access_log",entries)?;
+    let entries: Vec<SecretAccess> = state.cipher.decode_all("secret_access_log", entries)?;
     Ok(Json(entries))
 }
 
 /// Encrypts everything again with a new key. Returns how many values were changed.
 /// The server must be stopped, because it only knows the old key.
 pub async fn rotate_key(db: &PgPool, old: &Cipher, new: &Cipher) -> ApiResult<usize> {
-    crate::crypto_migrate::migrate(db,old,Some(new)).await
+    crate::crypto_migrate::migrate(db, old, Some(new)).await
 }

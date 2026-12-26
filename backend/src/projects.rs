@@ -86,15 +86,14 @@ async fn list(user: User, State(state): State<AppState>) -> ApiResult<Json<Vec<P
          LEFT JOIN contacts pm ON pm.id = p.pm_id
          LEFT JOIN contacts ab ON ab.id = p.app_bo_id
          WHERE $1 OR EXISTS (SELECT 1 FROM project_members m
-                             WHERE m.project_id = p.id AND m.user_id = $2)
-         ORDER BY p.archived, lower(p.code)) rec",
+                             WHERE m.project_id = p.id AND m.user_id = $2)) rec",
     )
     .bind(user.sees_all_projects())
     .bind(user.id)
     .fetch_all(&state.db)
     .await?;
-    let mut projects:Vec<ProjectRow>=state.cipher.decode_all("projects",projects)?;
-    projects.sort_by_key(|r|(r.project.archived,r.project.code.to_lowercase()));
+    let mut projects: Vec<ProjectRow> = state.cipher.decode_all("projects", projects)?;
+    projects.sort_by_key(|r| (r.project.archived, r.project.code.to_lowercase()));
     Ok(Json(projects))
 }
 
@@ -120,16 +119,19 @@ pub(crate) async fn require_visible(
 
 /// Loads a project the user may see. Hidden projects look exactly like missing ones.
 pub async fn visible(state: &AppState, user: &User, id: Uuid) -> ApiResult<Project> {
-    state.cipher.decode("projects",sqlx::query_scalar(
-        "SELECT to_jsonb(p) FROM projects p
+    state.cipher.decode(
+        "projects",
+        sqlx::query_scalar(
+            "SELECT to_jsonb(p) FROM projects p
          WHERE p.id = $3 AND ($1 OR EXISTS (SELECT 1 FROM project_members m
                                             WHERE m.project_id = p.id AND m.user_id = $2))",
+        )
+        .bind(user.sees_all_projects())
+        .bind(user.id)
+        .bind(id)
+        .fetch_one(&state.db)
+        .await?,
     )
-    .bind(user.sees_all_projects())
-    .bind(user.id)
-    .bind(id)
-    .fetch_one(&state.db)
-    .await?)
 }
 
 async fn read(
@@ -176,7 +178,9 @@ fn clean_icon_name(raw: Option<String>) -> ApiResult<Option<String>> {
     if trimmed.is_empty() {
         return Ok(None);
     }
-    if trimmed.len() > 40 || !trimmed.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+    if trimmed.len() > 40
+        || !trimmed.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
         return Err(ApiError::invalid("icon_name", "Tên icon không hợp lệ."));
     }
     Ok(Some(trimmed.to_string()))
@@ -266,7 +270,7 @@ async fn create(
     user.require(Permission::ProjectsEdit)?;
     let input = input.clean()?;
     let mut tx = state.db.begin().await?;
-    let id=Uuid::now_v7();
+    let id = Uuid::now_v7();
     let project = sqlx::query_scalar("INSERT INTO projects (id, code, name, category, summary, description, icon_name, icon_color, icon_data, links, owner_id, bo_id, pm_id, app_bo_id, code_bidx)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,$15) RETURNING to_jsonb(projects)",
     )
@@ -278,18 +282,27 @@ async fn create(
     .bind(state.cipher.encrypt_text(&format!("projects.description:{id}"), &input.description)?)
     .bind(input.icon_name)
     .bind(input.icon_color)
-    .bind(state.cipher.encrypt_opt(&format!("projects.icon_data:{id}"),input.icon_data.as_deref())?)
-    .bind(state.cipher.encrypt_json(&format!("projects.links:{id}"),&json!(input.links))?)
+    .bind(state.cipher.encrypt_opt(&format!("projects.icon_data:{id}"), input.icon_data.as_deref())?)
+    .bind(state.cipher.encrypt_json(&format!("projects.links:{id}"), &json!(input.links))?)
     .bind(input.owner_id)
     .bind(input.bo_id)
     .bind(input.pm_id)
     .bind(input.app_bo_id)
-.bind(state.cipher.index("projects","code",&input.code))
+    .bind(state.cipher.index("projects", "code", &input.code))
     .fetch_one(&mut *tx)
     .await
     .map_err(on_duplicate("code", DUPLICATE_CODE))?;
-    let project:Project=state.cipher.decode("projects",project)?;
-    audit::record(&state.cipher, &mut tx, Some(&user), "create", "project", project.id, json!(project)).await?;
+    let project: Project = state.cipher.decode("projects", project)?;
+    audit::record(
+        &state.cipher,
+        &mut tx,
+        Some(&user),
+        "create",
+        "project",
+        project.id,
+        json!(project),
+    )
+    .await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(project)))
 }
@@ -367,11 +380,12 @@ async fn update(
     }
     .clean()?;
     let mut tx = state.db.begin().await?;
-    let before = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT * FROM projects WHERE id = $1 FOR UPDATE) rec")
-        .bind(id)
-        .fetch_one(&mut *tx)
-        .await?;
-    let before:Project=state.cipher.decode("projects",before)?;
+    let before =
+        sqlx::query_scalar("SELECT to_jsonb(rec) FROM projects rec WHERE id = $1 FOR UPDATE")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+    let before: Project = state.cipher.decode("projects", before)?;
     if !user.can(Permission::ProjectsEdit) && archived != before.archived {
         return Err(ApiError::Forbidden);
     }
@@ -392,18 +406,18 @@ async fn update(
     .bind(state.cipher.encrypt_text(&format!("projects.description:{id}"), &clean.description)?)
     .bind(clean.icon_name)
     .bind(clean.icon_color)
-    .bind(state.cipher.encrypt_opt(&format!("projects.icon_data:{id}"),clean.icon_data.as_deref())?)
-    .bind(state.cipher.encrypt_json(&format!("projects.links:{id}"),&json!(clean.links))?)
+    .bind(state.cipher.encrypt_opt(&format!("projects.icon_data:{id}"), clean.icon_data.as_deref())?)
+    .bind(state.cipher.encrypt_json(&format!("projects.links:{id}"), &json!(clean.links))?)
     .bind(archived)
     .bind(clean.owner_id)
     .bind(clean.bo_id)
     .bind(clean.pm_id)
     .bind(clean.app_bo_id)
-.bind(state.cipher.index("projects","code",&clean.code))
+    .bind(state.cipher.index("projects", "code", &clean.code))
     .fetch_one(&mut *tx)
     .await
     .map_err(on_duplicate("code", DUPLICATE_CODE))?;
-    let after:Project=state.cipher.decode("projects",after)?;
+    let after: Project = state.cipher.decode("projects", after)?;
     let detail = json!({ "before": before, "after": after });
     audit::record(&state.cipher, &mut tx, Some(&user), "update", "project", id, detail).await?;
     tx.commit().await?;
@@ -426,18 +440,19 @@ async fn set_category(
     }
     let category = text("category", &input.category, 0, 80)?;
     let mut tx = state.db.begin().await?;
-    let before = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT * FROM projects WHERE id = $1 FOR UPDATE) rec")
-        .bind(id)
-        .fetch_one(&mut *tx)
-        .await?;
-    let before:Project=state.cipher.decode("projects",before)?;
+    let before =
+        sqlx::query_scalar("SELECT to_jsonb(rec) FROM projects rec WHERE id = $1 FOR UPDATE")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+    let before: Project = state.cipher.decode("projects", before)?;
     let after = sqlx::query_scalar("UPDATE projects SET category = $2, version = version + 1, updated_at = now() WHERE id = $1 RETURNING to_jsonb(projects)",
     )
     .bind(id)
     .bind(state.cipher.encrypt_text(&format!("projects.category:{id}"), &category)?)
     .fetch_one(&mut *tx)
     .await?;
-    let after:Project=state.cipher.decode("projects",after)?;
+    let after: Project = state.cipher.decode("projects", after)?;
     let detail = json!({ "before": before, "after": after });
     audit::record(&state.cipher, &mut tx, Some(&user), "update", "project", id, detail).await?;
     tx.commit().await?;
@@ -459,16 +474,16 @@ async fn members(
     Path(id): Path<Uuid>,
 ) -> ApiResult<Json<Vec<ProjectMember>>> {
     visible(&state, &user, id).await?;
-    let people = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT u.id, u.name, u.email, m.role
+    let people = sqlx::query_scalar(
+        "SELECT to_jsonb(rec) FROM (SELECT u.id, u.name, u.email, m.role
          FROM project_members m JOIN users u ON u.id = m.user_id
-         WHERE m.project_id = $1
-         ORDER BY (m.role = 'admin') DESC, u.name, u.email) rec",
+         WHERE m.project_id = $1) rec",
     )
     .bind(id)
     .fetch_all(&state.db)
     .await?;
-    let mut people:Vec<ProjectMember>=state.cipher.decode_all("users",people)?;
-    people.sort_by_key(|r|(r.role!=ProjectRole::Admin,r.name.clone(),r.email.clone()));
+    let mut people: Vec<ProjectMember> = state.cipher.decode_all("users", people)?;
+    people.sort_by_key(|r| (r.role != ProjectRole::Admin, r.name.clone(), r.email.clone()));
     Ok(Json(people))
 }
 
@@ -580,7 +595,8 @@ async fn set_members(
 
     if !(added.is_empty() && removed.is_empty() && updated.is_empty()) {
         let detail = json!({ "added": added, "removed": removed, "updated": updated });
-        audit::record(&state.cipher, &mut tx, Some(&user), "set_members", "project", id, detail).await?;
+        audit::record(&state.cipher, &mut tx, Some(&user), "set_members", "project", id, detail)
+            .await?;
     }
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
@@ -607,7 +623,8 @@ async fn create_member_user(
         .bind(id)
         .fetch_one(&mut *tx)
         .await?;
-    let created = users::insert(&state.cipher,
+    let created = users::insert(
+        &state.cipher,
         &mut tx,
         Some(&user),
         &NewAccount { email: input.email, name: input.name, role: Role::User },
@@ -624,7 +641,8 @@ async fn create_member_user(
         "added": [{ "user_id": created.account.id, "role": ProjectRole::Member }],
         "removed": [],
     });
-    audit::record(&state.cipher, &mut tx, Some(&user), "set_members", "project", id, detail).await?;
+    audit::record(&state.cipher, &mut tx, Some(&user), "set_members", "project", id, detail)
+        .await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(created)))
 }

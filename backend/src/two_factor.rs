@@ -97,7 +97,8 @@ async fn verify(
     }
     let user = &session.user;
     // Counted per account, not per address: the attacker already has the password.
-    let throttle = Throttle::start(&state.cipher,&state.db, &format!("2fa:{}", user.id), "any").await?;
+    let throttle =
+        Throttle::start(&state.cipher, &state.db, &format!("2fa:{}", user.id), "any").await?;
     let code = normalise(&input.code);
 
     let mut tx = state.db.begin().await?;
@@ -140,7 +141,8 @@ async fn verify(
         .await?;
     throttle.clear(&mut tx).await?;
     let detail = json!({ "method": method });
-    audit::record(&state.cipher, &mut tx, Some(user), "verify_two_factor", "user", user.id, detail).await?;
+    audit::record(&state.cipher, &mut tx, Some(user), "verify_two_factor", "user", user.id, detail)
+        .await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -245,7 +247,16 @@ async fn enable(
         .bind(&session.token_hash)
         .execute(&mut *tx)
         .await?;
-    audit::record(&state.cipher, &mut tx, Some(user), "enable_two_factor", "user", user.id, json!({})).await?;
+    audit::record(
+        &state.cipher,
+        &mut tx,
+        Some(user),
+        "enable_two_factor",
+        "user",
+        user.id,
+        json!({}),
+    )
+    .await?;
     tx.commit().await?;
     Ok(Json(RecoveryCodes { codes }))
 }
@@ -259,7 +270,16 @@ async fn disable(
     confirm_password(&state, user, input.current_password).await?;
     let mut tx = state.db.begin().await?;
     remove(&mut tx, user.id).await?;
-    audit::record(&state.cipher, &mut tx, Some(user), "disable_two_factor", "user", user.id, json!({})).await?;
+    audit::record(
+        &state.cipher,
+        &mut tx,
+        Some(user),
+        "disable_two_factor",
+        "user",
+        user.id,
+        json!({}),
+    )
+    .await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

@@ -33,8 +33,9 @@ The certificate comes from Caddy's internal authority, so browsers warn until yo
 To look around first, add made-up data to the empty installation:
 `docker compose exec app infraplot demo-data`.
 
-**Keep a copy of both files in `deploy/secrets/` away from this server.** Backups and saved
-credentials cannot be read without them. See [backup and restore](docs/backup.md).
+**Keep a copy of both files in `deploy/secrets/` away from this server.** One key opens backup
+files and the other opens [encrypted database fields](docs/encryption.md). See
+[backup and restore](docs/backup.md).
 
 Update with `git pull && docker compose up -d --build`. When the database layout changes, a backup
 is taken first.

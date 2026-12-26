@@ -62,7 +62,7 @@ impl Resource for Contact {
         "contact",
         "contacts",
         "kind, employee_code, name, email, phone, department, active, name_email_bidx, name_bidx, email_bidx",
-        "SELECT to_jsonb(t) FROM contacts t ORDER BY active DESC, lower(name), email",
+        "SELECT to_jsonb(t) FROM contacts t",
         ("name", "Đã có người hoặc nhóm này với cùng email.")
     );
     fn may_view(user: &User) -> ApiResult<()> {
@@ -107,7 +107,7 @@ impl Resource for CatalogItem {
         "catalog",
         "catalog",
         "kind, name, cloud, active, name_bidx",
-        "SELECT to_jsonb(t) FROM catalog t ORDER BY kind, active DESC, lower(name)",
+        "SELECT to_jsonb(t) FROM catalog t",
         ("name", "Mục này đã tồn tại.")
     );
     fn may_view(user: &User) -> ApiResult<()> {

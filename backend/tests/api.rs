@@ -124,7 +124,7 @@ async fn project_teams_only_see_their_own_projects(db: PgPool) {
     let mine = app.project(&admin, "MINE").await;
     let other = app.project(&admin, "OTHER").await;
     let members = format!("/projects/{}/members", id(&mine));
-    app.call(&admin, "PUT", &members, json!({ "user_ids": [dev_id] }))
+    app.call(&admin, "PUT", &members, json!({ "members": [{"user_id":dev_id,"role":"member"}] }))
         .await
         .expect(StatusCode::NO_CONTENT);
 
@@ -143,7 +143,7 @@ async fn project_teams_only_see_their_own_projects(db: PgPool) {
     }
 
     // Removing the member takes effect on the next request.
-    app.call(&admin, "PUT", &members, json!({ "user_ids": [] }))
+    app.call(&admin, "PUT", &members, json!({ "members": [] }))
         .await
         .expect(StatusCode::NO_CONTENT);
     app.get(&dev, &format!("/projects/{}", id(&mine))).await.expect(StatusCode::NOT_FOUND);
@@ -161,14 +161,14 @@ async fn every_route_enforces_its_role(db: PgPool) {
         cookies.push((role, cookie));
     }
     let user = "/users/00000000-0000-0000-0000-000000000000";
-    let account = json!({ "name": "x", "role": "it", "active": true, "version": 1 });
+    let account = json!({ "name": "x", "role": "user", "active": true, "version": 1 });
     let update =
         json!({ "code": "P", "name": "P", "description": "", "archived": false, "version": 0 });
     let project_path = format!("/projects/{}", id(&project));
     let member_path = format!("{project_path}/members");
     let routes: [(&str, &str, Value, &[&str]); 11] = [
         ("GET", "/users", Value::Null, &["admin"]),
-        ("POST", "/users", json!({ "email": "bad", "name": "x", "role": "it" }), &["admin"]),
+        ("POST", "/users", json!({ "email": "bad", "name": "x", "role": "user" }), &["admin"]),
         ("PATCH", user, account, &["admin"]),
         ("POST", &format!("{user}/reset-password"), Value::Null, &["admin"]),
         ("POST", &format!("{user}/reset-2fa"), Value::Null, &["admin"]),
@@ -181,7 +181,7 @@ async fn every_route_enforces_its_role(db: PgPool) {
             &["admin", "it"],
         ),
         ("PATCH", &project_path, update, &["admin", "it"]),
-        ("PUT", &member_path, json!({ "user_ids": [] }), &["admin", "it"]),
+        ("PUT", &member_path, json!({ "members": [] }), &["admin", "it"]),
         ("GET", "/projects", Value::Null, &["admin", "it", "project", "hr", "employee"]),
     ];
     for (method, path, body, allowed) in routes {
@@ -270,7 +270,7 @@ async fn locking_an_account_ends_its_sessions(db: PgPool) {
     let app = App::new(db, TwoFactorPolicy::Optional);
     let admin = app.admin().await;
     let (dev_id, dev) = app.account(&admin, "dev@example.com", "project").await;
-    let lock = json!({ "name": "Dev", "role": "project", "active": false, "version": 1 });
+    let lock = json!({ "name": "Dev", "role": "user", "active": false, "version": 1 });
     let path = format!("/users/{dev_id}");
     app.call(&admin, "PATCH", &path, lock.clone()).await.expect(StatusCode::OK);
     app.get(&dev, "/auth/me").await.expect(StatusCode::UNAUTHORIZED);
@@ -286,7 +286,7 @@ async fn two_admins_cannot_remove_each_other(db: PgPool) {
     let (second_id, second) = app.account(&first, "two@example.com", "admin").await;
     let first_id =
         app.get(&first, "/auth/me").await.body["user"]["id"].as_str().unwrap().to_owned();
-    let demote = json!({ "name": "x", "role": "it", "active": true, "version": 1 });
+    let demote = json!({ "name": "x", "role": "user", "active": true, "version": 1 });
     let (path_a, path_b) = (format!("/users/{second_id}"), format!("/users/{first_id}"));
     tokio::join!(
         app.call(&first, "PATCH", &path_a, demote.clone()),

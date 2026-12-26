@@ -68,52 +68,59 @@ macro_rules! table {
 }
 
 pub async fn insert(
-    cipher: &crate::crypto::Cipher, db: &mut PgConnection,
+    cipher: &crate::crypto::Cipher,
+    db: &mut PgConnection,
     table: &Table,
     id: Uuid,
     data: &impl Serialize,
 ) -> ApiResult<Value> {
     let (field, message) = table.duplicate;
-    let mut values=json!(data);
-    if table.name=="prefixes" {
-        values["name"]=json!("");
-        values["external_id"]=json!("");
+    let mut values = json!(data);
+    if table.name == "prefixes" {
+        values["name"] = json!("");
+        values["external_id"] = json!("");
     }
-    let row=sqlx::query_scalar(table.insert)
+    let row = sqlx::query_scalar(table.insert)
         .bind(id)
-        .bind(cipher.seal_record(table.name,id,values)?)
+        .bind(cipher.seal_record(table.name, id, values)?)
         .fetch_one(db)
         .await
         .map_err(on_duplicate(field, message))?;
-    cipher.open_record(table.name,row)
+    cipher.open_record(table.name, row)
 }
 
 /// Locks the row and makes sure nobody changed it since the user loaded it.
 pub async fn lock(
-    cipher: &crate::crypto::Cipher, db: &mut PgConnection,
+    cipher: &crate::crypto::Cipher,
+    db: &mut PgConnection,
     table: &Table,
     id: Uuid,
     version: i32,
 ) -> ApiResult<Value> {
     let before: Value = sqlx::query_scalar(table.read).bind(id).fetch_one(db).await?;
-    if before["version"] == json!(version) { cipher.open_record(table.name,before) } else { Err(ApiError::Stale) }
+    if before["version"] == json!(version) {
+        cipher.open_record(table.name, before)
+    } else {
+        Err(ApiError::Stale)
+    }
 }
 
 /// Call [`lock`] first.
 pub async fn update(
-    cipher: &crate::crypto::Cipher, db: &mut PgConnection,
+    cipher: &crate::crypto::Cipher,
+    db: &mut PgConnection,
     table: &Table,
     id: Uuid,
     data: &impl Serialize,
 ) -> ApiResult<Value> {
     let (field, message) = table.duplicate;
-    let row=sqlx::query_scalar(table.update)
+    let row = sqlx::query_scalar(table.update)
         .bind(id)
-        .bind(cipher.seal_record(table.name,id,json!(data))?)
+        .bind(cipher.seal_record(table.name, id, json!(data))?)
         .fetch_one(db)
         .await
         .map_err(on_duplicate(field, message))?;
-    cipher.open_record(table.name,row)
+    cipher.open_record(table.name, row)
 }
 
 /// A simple table with the usual list, create, change and delete routes.
@@ -136,15 +143,21 @@ async fn list<R: Resource>(
     State(state): State<AppState>,
 ) -> ApiResult<Json<Vec<Value>>> {
     R::may_view(&user)?;
-    let rows=sqlx::query_scalar(R::TABLE.list).fetch_all(&state.db).await?;
-    let mut rows:Vec<Value>=state.cipher.decode_all(R::TABLE.name,rows)?;
-    if R::TABLE.name!="prefixes" {
-        rows.sort_by_cached_key(|row|(
-            row["kind"].as_str().filter(|_|R::TABLE.name=="catalog").unwrap_or_default().to_owned(),
-            row["active"]==false,
-            row["name"].as_str().unwrap_or_default().to_lowercase(),
-            row["email"].as_str().unwrap_or_default().to_owned()
-        ));
+    let rows = sqlx::query_scalar(R::TABLE.list).fetch_all(&state.db).await?;
+    let mut rows: Vec<Value> = state.cipher.decode_all(R::TABLE.name, rows)?;
+    if R::TABLE.name != "prefixes" {
+        rows.sort_by_cached_key(|row| {
+            (
+                row["kind"]
+                    .as_str()
+                    .filter(|_| R::TABLE.name == "catalog")
+                    .unwrap_or_default()
+                    .to_owned(),
+                row["active"] == false,
+                row["name"].as_str().unwrap_or_default().to_lowercase(),
+                row["email"].as_str().unwrap_or_default().to_owned(),
+            )
+        });
     }
     Ok(Json(rows))
 }
@@ -158,8 +171,9 @@ async fn create<R: Resource>(
     input.clean()?;
     let id = Uuid::now_v7();
     let mut tx = state.db.begin().await?;
-    let row = insert(&state.cipher,&mut tx, &R::TABLE, id, &input).await?;
-    audit::record(&state.cipher, &mut tx, Some(&user), "create", R::TABLE.entity, id, row.clone()).await?;
+    let row = insert(&state.cipher, &mut tx, &R::TABLE, id, &input).await?;
+    audit::record(&state.cipher, &mut tx, Some(&user), "create", R::TABLE.entity, id, row.clone())
+        .await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(row)))
 }
@@ -181,10 +195,11 @@ async fn change<R: Resource>(
     R::may_edit(&user)?;
     input.data.clean()?;
     let mut tx = state.db.begin().await?;
-    let before = lock(&state.cipher,&mut tx, &R::TABLE, id, input.version).await?;
-    let after = update(&state.cipher,&mut tx, &R::TABLE, id, &input.data).await?;
+    let before = lock(&state.cipher, &mut tx, &R::TABLE, id, input.version).await?;
+    let after = update(&state.cipher, &mut tx, &R::TABLE, id, &input.data).await?;
     let detail = json!({ "before": before, "after": after });
-    audit::record(&state.cipher, &mut tx, Some(&user), "update", R::TABLE.entity, id, detail).await?;
+    audit::record(&state.cipher, &mut tx, Some(&user), "update", R::TABLE.entity, id, detail)
+        .await?;
     tx.commit().await?;
     Ok(Json(after))
 }
@@ -203,9 +218,10 @@ async fn remove<R: Resource>(
 ) -> ApiResult<StatusCode> {
     R::may_edit(&user)?;
     let mut tx = state.db.begin().await?;
-    let before = lock(&state.cipher,&mut tx, &R::TABLE, id, version).await?;
+    let before = lock(&state.cipher, &mut tx, &R::TABLE, id, version).await?;
     sqlx::query(R::TABLE.delete).bind(id).execute(&mut *tx).await?;
-    audit::record(&state.cipher, &mut tx, Some(&user), "delete", R::TABLE.entity, id, before).await?;
+    audit::record(&state.cipher, &mut tx, Some(&user), "delete", R::TABLE.entity, id, before)
+        .await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

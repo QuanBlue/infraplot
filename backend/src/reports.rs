@@ -16,10 +16,10 @@ use uuid::Uuid;
 
 use crate::{
     AppState, audit,
-    security::safe_spreadsheet_cell,
     auth::{Permission, User},
     crud::{self, Resource, Table},
     error::{ApiError, ApiResult, Body, text},
+    security::safe_spreadsheet_cell,
     table,
 };
 
@@ -140,46 +140,19 @@ impl Dataset {
                  WHERE $1 IS NOT NULL AND $2 IS NOT NULL AND $3"
             }
             Self::Issues => {
-                "SELECT to_jsonb(r) FROM (
-                    SELECT 'not_reviewed' AS issue, 'server' AS entity, id, name, project_id, project,
-                           owner_id, owner, NULL::uuid AS bo_id, NULL::text AS bo_inactive,
-                           NULL::text AS owner_inactive, to_char(reviewed_at, 'YYYY-MM-DD') AS detail
-                    FROM server_rows WHERE status <> 'retired' AND review_due < now()
-                      AND ($1 OR project_id IN (SELECT project_id FROM project_members WHERE user_id = $2))
-                    UNION ALL
-                    SELECT 'no_ports', 'server', id, name, project_id, project,
-                           owner_id, owner, NULL, NULL, NULL, ''
-                    FROM server_rows WHERE status = 'active' AND ports = ''
-                      AND ($1 OR project_id IN (SELECT project_id FROM project_members WHERE user_id = $2))
-                    UNION ALL
-                    SELECT 'retired_with_ip', 'server', id, name, project_id, project,
-                           owner_id, owner, NULL, NULL, NULL, ips
-                    FROM server_rows WHERE status = 'retired' AND ips <> ''
-                      AND ($1 OR project_id IN (SELECT project_id FROM project_members WHERE user_id = $2))
-                    UNION ALL
-                    SELECT 'inactive_contact', 'server', s.id, s.name, s.project_id, s.project,
-                           s.owner_id, s.owner, s.bo_id,
-                           CASE WHEN NOT b.active THEN b.name END,
-                           CASE WHEN NOT o.active THEN o.name END, ''
-                    FROM server_rows s JOIN contacts o ON o.id = s.owner_id JOIN contacts b ON b.id = s.bo_id
-                    WHERE s.status <> 'retired' AND NOT (o.active AND b.active)
-                      AND ($1 OR s.project_id IN (SELECT project_id FROM project_members WHERE user_id = $2))
-                    UNION ALL
-                    SELECT 'inactive_contact', 'asset', a.id, a.tag, NULL, NULL,
-                           a.holder_id, a.holder, NULL, NULL, NULL, ''
-                    FROM asset_rows a JOIN contacts h ON h.id = a.holder_id WHERE NOT h.active AND $3
-                    UNION ALL
-                    SELECT 'warranty_ending', 'asset', id, tag, NULL, NULL,
-                           holder_id, holder, NULL, NULL, NULL, to_char(warranty_until, 'YYYY-MM-DD')
-                    FROM asset_rows
-                    WHERE status <> 'retired' AND warranty_until BETWEEN current_date AND current_date + 30 AND $3
-                    UNION ALL
-                    SELECT 'domain_expiring', 'domain', d.id, d.name, d.project_id, d.project,
-                           NULL, d.provider, NULL, NULL, NULL, to_char(d.expires_on, 'YYYY-MM-DD')
-                    FROM domain_rows d
-                    WHERE d.expires_on IS NOT NULL AND d.expires_on <= current_date + 30
-                      AND ($1 OR d.project_id IS NULL OR d.project_id IN (SELECT project_id FROM project_members WHERE user_id = $2))
-                ) r"
+                // Keep the original view and authorization predicate. Inactive contact
+                // names need separate IDs to authenticate before concatenation.
+                "SELECT to_jsonb(i) || jsonb_build_object(
+                    'owner_id',coalesce(s.owner_id,a.holder_id),'bo_id',s.bo_id,
+                    'owner_inactive',CASE WHEN NOT o.active THEN o.name END,
+                    'bo_inactive',CASE WHEN NOT b.active THEN b.name END)
+                 FROM issue_rows i
+                 LEFT JOIN servers s ON i.entity='server' AND s.id=i.id
+                 LEFT JOIN assets a ON i.entity='asset' AND a.id=i.id
+                 LEFT JOIN contacts o ON o.id=s.owner_id
+                 LEFT JOIN contacts b ON b.id=s.bo_id
+                 WHERE CASE WHEN i.entity='asset' THEN $3 ELSE $1 OR i.project_id IN
+                    (SELECT project_id FROM project_members WHERE user_id=$2) END"
             }
         };
         let raw_rows: Vec<Value> = sqlx::query_scalar(sql)
@@ -189,47 +162,24 @@ impl Dataset {
             .fetch_all(&state.db)
             .await?;
 
-        let mut out = Vec::with_capacity(raw_rows.len());
+        let mut out: Vec<Map<String, Value>> = Vec::with_capacity(raw_rows.len());
         match self {
             Self::Servers => {
-                for raw in raw_rows {
-                    if let Value::Object(map) = state.cipher.open_record("servers", raw)? {
-                        out.push(map);
-                    }
-                }
-                out.sort_by(|a, b| {
-                    let key = |m: &Map<String, Value>| {
-                        (
-                            m.get("project").and_then(Value::as_str).unwrap_or("").to_lowercase(),
-                            m.get("name").and_then(Value::as_str).unwrap_or("").to_lowercase(),
-                        )
-                    };
-                    key(a).cmp(&key(b))
+                out = state.cipher.decode_all("servers", raw_rows)?;
+                out.sort_by_cached_key(|m| {
+                    (
+                        m["project"].as_str().unwrap_or_default().to_owned(),
+                        m["name"].as_str().unwrap_or_default().to_lowercase(),
+                    )
                 });
             }
             Self::Ips => {
-                for raw in raw_rows {
-                    if let Value::Object(map) = state.cipher.open_record("ip_addresses", raw)? {
-                        out.push(map);
-                    }
-                }
-                out.sort_by(|a, b| {
-                    let net_a = a.get("network").and_then(Value::as_str).unwrap_or("").to_lowercase();
-                    let net_b = b.get("network").and_then(Value::as_str).unwrap_or("").to_lowercase();
-                    net_a.cmp(&net_b)
-                });
+                out = state.cipher.decode_all("ip_addresses", raw_rows)?;
+                out.sort_by_cached_key(|m| m["network"].as_str().unwrap_or_default().to_owned());
             }
             Self::Assets => {
-                for raw in raw_rows {
-                    if let Value::Object(map) = state.cipher.open_record("assets", raw)? {
-                        out.push(map);
-                    }
-                }
-                out.sort_by(|a, b| {
-                    let ta = a.get("tag").and_then(Value::as_str).unwrap_or("").to_lowercase();
-                    let tb = b.get("tag").and_then(Value::as_str).unwrap_or("").to_lowercase();
-                    ta.cmp(&tb)
-                });
+                out = state.cipher.decode_all("assets", raw_rows)?;
+                out.sort_by_cached_key(|m| m["tag"].as_str().unwrap_or_default().to_lowercase());
             }
             Self::Issues => {
                 for raw in raw_rows {
@@ -239,7 +189,8 @@ impl Dataset {
                     };
                     let entity = map.get("entity").and_then(Value::as_str).unwrap_or("").to_owned();
                     let id = map.get("id").and_then(Value::as_str).unwrap_or("").to_owned();
-                    let project_id = map.get("project_id").and_then(Value::as_str).map(str::to_owned);
+                    let project_id =
+                        map.get("project_id").and_then(Value::as_str).map(str::to_owned);
                     let owner_id = map.get("owner_id").and_then(Value::as_str).map(str::to_owned);
                     let bo_id = map.get("bo_id").and_then(Value::as_str).map(str::to_owned);
 
@@ -251,26 +202,60 @@ impl Dataset {
                             _ => String::new(),
                         };
                         if !ctx.is_empty() {
-                            map.insert("name".into(), Value::String(state.cipher.decrypt_text(&ctx, name)?));
+                            map.insert(
+                                "name".into(),
+                                Value::String(state.cipher.decrypt_text(&ctx, name)?),
+                            );
                         }
                     }
-                    if let (Some(pid), Some(proj)) = (project_id.as_deref(), map.get("project").and_then(Value::as_str)) {
-                        map.insert("project".into(), Value::String(state.cipher.decrypt_text(&format!("projects.code:{pid}"), proj)?));
+                    if let (Some(pid), Some(proj)) =
+                        (project_id.as_deref(), map.get("project").and_then(Value::as_str))
+                    {
+                        map.insert(
+                            "project".into(),
+                            Value::String(
+                                state.cipher.decrypt_text(&format!("projects.code:{pid}"), proj)?,
+                            ),
+                        );
                     }
                     if let Some(owner) = map.get("owner").and_then(Value::as_str) {
                         if entity == "domain" {
-                            map.insert("owner".into(), Value::String(state.cipher.decrypt_text(&format!("domains.provider:{id}"), owner)?));
+                            map.insert(
+                                "owner".into(),
+                                Value::String(
+                                    state
+                                        .cipher
+                                        .decrypt_text(&format!("domains.provider:{id}"), owner)?,
+                                ),
+                            );
                         } else if let Some(oid) = owner_id.as_deref() {
-                            map.insert("owner".into(), Value::String(state.cipher.decrypt_text(&format!("contacts.name:{oid}"), owner)?));
+                            map.insert(
+                                "owner".into(),
+                                Value::String(
+                                    state
+                                        .cipher
+                                        .decrypt_text(&format!("contacts.name:{oid}"), owner)?,
+                                ),
+                            );
                         }
                     }
-                    if map.get("issue").and_then(Value::as_str) == Some("inactive_contact") && entity == "server" {
+                    if map.get("issue").and_then(Value::as_str) == Some("inactive_contact")
+                        && entity == "server"
+                    {
                         let mut parts = Vec::new();
-                        if let (Some(oid), Some(o)) = (owner_id.as_deref(), map.get("owner_inactive").and_then(Value::as_str)) {
-                            parts.push(state.cipher.decrypt_text(&format!("contacts.name:{oid}"), o)?);
+                        if let (Some(oid), Some(o)) =
+                            (owner_id.as_deref(), map.get("owner_inactive").and_then(Value::as_str))
+                        {
+                            parts.push(
+                                state.cipher.decrypt_text(&format!("contacts.name:{oid}"), o)?,
+                            );
                         }
-                        if let (Some(bid), Some(b)) = (bo_id.as_deref(), map.get("bo_inactive").and_then(Value::as_str)) {
-                            parts.push(state.cipher.decrypt_text(&format!("contacts.name:{bid}"), b)?);
+                        if let (Some(bid), Some(b)) =
+                            (bo_id.as_deref(), map.get("bo_inactive").and_then(Value::as_str))
+                        {
+                            parts.push(
+                                state.cipher.decrypt_text(&format!("contacts.name:{bid}"), b)?,
+                            );
                         }
                         map.insert("detail".into(), Value::String(parts.join(", ")));
                     }
@@ -387,7 +372,7 @@ impl Resource for ReportTemplate {
         "report_template",
         "report_templates",
         "name, definition, name_bidx",
-        "SELECT to_jsonb(t) FROM report_templates t ORDER BY lower(name)",
+        "SELECT to_jsonb(t) FROM report_templates t",
         ("name", "Tên mẫu báo cáo này đã tồn tại.")
     );
     /// A template holds no data; exporting checks what the user may see.
@@ -508,7 +493,12 @@ fn to_xlsx(
         let sheet = workbook.add_worksheet();
         sheet.set_name(sheet_name(&name, &mut used))?.set_freeze_panes(1, 0)?;
         for (x, column) in definition.columns.iter().enumerate() {
-            sheet.write_string_with_format(0, x as u16, safe_spreadsheet_cell(&column.title), &header)?;
+            sheet.write_string_with_format(
+                0,
+                x as u16,
+                safe_spreadsheet_cell(&column.title),
+                &header,
+            )?;
             for (y, row) in rows.iter().enumerate() {
                 let (y, x) = (y as u32 + 1, x as u16);
                 match row.get(&column.field) {
@@ -518,7 +508,11 @@ fn to_xlsx(
                     }
                     value => {
                         // Written as text, so Excel never treats it as a formula.
-                        sheet.write_string(y, x, safe_spreadsheet_cell(&show(&column.field, value)))?;
+                        sheet.write_string(
+                            y,
+                            x,
+                            safe_spreadsheet_cell(&show(&column.field, value)),
+                        )?;
                     }
                 }
             }

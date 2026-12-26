@@ -53,7 +53,7 @@ impl Resource for Network {
         "network",
         "networks",
         "name, note, name_bidx",
-        "SELECT to_jsonb(t) FROM networks t ORDER BY lower(name)",
+        "SELECT to_jsonb(t) FROM networks t",
         ("name", "Tên vùng mạng này đã tồn tại.")
     );
     fn may_view(user: &User) -> ApiResult<()> {
@@ -136,7 +136,7 @@ impl Resource for InternetLink {
         "internet_link",
         "internet_links",
         "name, provider, public_ips, bandwidth, note, name_bidx",
-        "SELECT to_jsonb(t) FROM internet_links t ORDER BY lower(name)",
+        "SELECT to_jsonb(t) FROM internet_links t",
         ("name", "Tên đường internet này đã tồn tại.")
     );
     fn may_view(user: &User) -> ApiResult<()> {
@@ -165,7 +165,10 @@ pub fn parse_ip(field: &'static str, value: &str) -> ApiResult<IpAddr> {
 pub fn check_cidr(field: &'static str, value: &str) -> ApiResult<String> {
     let trimmed = value.trim();
     let (ip_str, prefix_str) = trimmed.split_once('/').ok_or_else(|| {
-        ApiError::invalid(field, format!("\"{trimmed}\" không đúng định dạng CIDR (vd: 10.20.0.0/16)."))
+        ApiError::invalid(
+            field,
+            format!("\"{trimmed}\" không đúng định dạng CIDR (vd: 10.20.0.0/16)."),
+        )
     })?;
     let ip: IpAddr = ip_str.parse().map_err(|_| {
         ApiError::invalid(field, format!("\"{trimmed}\" không phải địa chỉ IP/CIDR hợp lệ."))
@@ -175,7 +178,10 @@ pub fn check_cidr(field: &'static str, value: &str) -> ApiResult<String> {
         ApiError::invalid(field, format!("\"{trimmed}\" có subnet mask không hợp lệ."))
     })?;
     if bits > max {
-        return Err(ApiError::invalid(field, format!("\"{trimmed}\" có subnet mask vượt quá /{max}.")));
+        return Err(ApiError::invalid(
+            field,
+            format!("\"{trimmed}\" có subnet mask vượt quá /{max}."),
+        ));
     }
     Ok(format!("{}/{bits}", ip.to_canonical()))
 }
@@ -186,12 +192,24 @@ pub fn check_mac(field: &'static str, value: &str) -> ApiResult<String> {
     if trimmed.is_empty() {
         return Ok(String::new());
     }
-    let sep = if trimmed.contains(':') { ':' } else if trimmed.contains('-') { '-' } else {
-        return Err(ApiError::invalid(field, format!("MAC \"{trimmed}\" không hợp lệ (vd: 00:50:56:aa:bb:cc).")));
+    let sep = if trimmed.contains(':') {
+        ':'
+    } else if trimmed.contains('-') {
+        '-'
+    } else {
+        return Err(ApiError::invalid(
+            field,
+            format!("MAC \"{trimmed}\" không hợp lệ (vd: 00:50:56:aa:bb:cc)."),
+        ));
     };
     let parts: Vec<&str> = trimmed.split(sep).collect();
-    if parts.len() != 6 || !parts.iter().all(|p| p.len() == 2 && p.chars().all(|c| c.is_ascii_hexdigit())) {
-        return Err(ApiError::invalid(field, format!("MAC \"{trimmed}\" không hợp lệ (vd: 00:50:56:aa:bb:cc).")));
+    if parts.len() != 6
+        || !parts.iter().all(|p| p.len() == 2 && p.chars().all(|c| c.is_ascii_hexdigit()))
+    {
+        return Err(ApiError::invalid(
+            field,
+            format!("MAC \"{trimmed}\" không hợp lệ (vd: 00:50:56:aa:bb:cc)."),
+        ));
     }
     Ok(parts.join(":").to_ascii_lowercase())
 }
@@ -199,18 +217,32 @@ pub fn check_mac(field: &'static str, value: &str) -> ApiResult<String> {
 /// Validates port expressions: `"All"`, `"any"`, `"443"`, `"80, 443"`, `"8000-8080"`.
 pub fn check_ports(field: &'static str, value: &str) -> ApiResult<String> {
     let trimmed = value.trim();
-    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("all") || trimmed.eq_ignore_ascii_case("any") {
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("all")
+        || trimmed.eq_ignore_ascii_case("any")
+    {
         return Ok(trimmed.to_string());
     }
     for token in trimmed.split(',').map(str::trim).filter(|s| !s.is_empty()) {
         if let Some((a, b)) = token.split_once('-') {
-            let start: u16 = a.trim().parse().map_err(|_| ApiError::invalid(field, format!("Port \"{token}\" không hợp lệ.")))?;
-            let end: u16 = b.trim().parse().map_err(|_| ApiError::invalid(field, format!("Port \"{token}\" không hợp lệ.")))?;
+            let start: u16 = a
+                .trim()
+                .parse()
+                .map_err(|_| ApiError::invalid(field, format!("Port \"{token}\" không hợp lệ.")))?;
+            let end: u16 = b
+                .trim()
+                .parse()
+                .map_err(|_| ApiError::invalid(field, format!("Port \"{token}\" không hợp lệ.")))?;
             if start == 0 || end == 0 || start > end {
-                return Err(ApiError::invalid(field, format!("Dải port \"{token}\" phải từ 1 đến 65535.")));
+                return Err(ApiError::invalid(
+                    field,
+                    format!("Dải port \"{token}\" phải từ 1 đến 65535."),
+                ));
             }
         } else {
-            let port: u16 = token.parse().map_err(|_| ApiError::invalid(field, format!("Port \"{token}\" phải là số từ 1 đến 65535.")))?;
+            let port: u16 = token.parse().map_err(|_| {
+                ApiError::invalid(field, format!("Port \"{token}\" phải là số từ 1 đến 65535."))
+            })?;
             if port == 0 {
                 return Err(ApiError::invalid(field, "Port phải từ 1 đến 65535."));
             }
@@ -221,7 +253,8 @@ pub fn check_ports(field: &'static str, value: &str) -> ApiResult<String> {
 
 pub fn check_hostname(field: &'static str, value: &str, allow_wildcard: bool) -> ApiResult<String> {
     let trimmed = value.trim();
-    let check = if allow_wildcard { trimmed.strip_prefix("*.").unwrap_or(trimmed) } else { trimmed };
+    let check =
+        if allow_wildcard { trimmed.strip_prefix("*.").unwrap_or(trimmed) } else { trimmed };
     let valid = !check.is_empty()
         && check.contains('.')
         && check.len() <= 253
@@ -235,7 +268,10 @@ pub fn check_hostname(field: &'static str, value: &str, allow_wildcard: bool) ->
     if valid {
         Ok(trimmed.to_ascii_lowercase())
     } else {
-        Err(ApiError::invalid(field, format!("\"{trimmed}\" không phải tên miền hợp lệ (vd: api.company.vn).")))
+        Err(ApiError::invalid(
+            field,
+            format!("\"{trimmed}\" không phải tên miền hợp lệ (vd: api.company.vn)."),
+        ))
     }
 }
 
@@ -350,11 +386,11 @@ pub struct IpRow {
 
 async fn list(user: User, State(state): State<AppState>) -> ApiResult<Json<Vec<IpRow>>> {
     user.require(Permission::NetworksView)?;
-    let rows = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT * FROM ip_rows ORDER BY sort_key) rec")
+    let rows = sqlx::query_scalar("SELECT to_jsonb(rec) FROM ip_rows rec ORDER BY sort_key")
         .fetch_all(&state.db)
         .await?;
-    let mut rows:Vec<IpRow>=state.cipher.decode_all("ip_addresses",rows)?;
-    rows.sort_by_key(|r|r.network.clone());
+    let mut rows: Vec<IpRow> = state.cipher.decode_all("ip_addresses", rows)?;
+    rows.sort_by_key(|r| r.network.clone());
     Ok(Json(rows))
 }
 
@@ -389,9 +425,9 @@ async fn reserve(
     .bind(input.network_id)
     .bind(&address)
     .bind(input.contact_id)
-    .bind(state.cipher.encrypt_text(&format!("ip_addresses.note:{id}"),&note)?)
-    .bind(state.cipher.encrypt_text(&format!("ip_addresses.mac:{id}"),"")?)
-    .bind(state.cipher.encrypt_text(&format!("ip_addresses.external_id:{id}"),"")?)
+    .bind(state.cipher.encrypt_text(&format!("ip_addresses.note:{id}"), &note)?)
+    .bind(state.cipher.encrypt_text(&format!("ip_addresses.mac:{id}"), "")?)
+    .bind(state.cipher.encrypt_text(&format!("ip_addresses.external_id:{id}"), "")?)
     .execute(&mut *tx)
     .await
     .map_err(on_duplicate("address", "IP này đã được dùng hoặc giữ chỗ."))?;
@@ -416,7 +452,16 @@ async fn unreserve(
     .bind(id)
     .fetch_one(&mut *tx)
     .await?;
-    audit::record(&state.cipher, &mut tx, Some(&user), "release", "ip", id, json!({ "address": address })).await?;
+    audit::record(
+        &state.cipher,
+        &mut tx,
+        Some(&user),
+        "release",
+        "ip",
+        id,
+        json!({ "address": address }),
+    )
+    .await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -451,7 +496,11 @@ impl IpOwner {
     }
 }
 
-pub async fn assigned(cipher: &crate::crypto::Cipher, db: &mut PgConnection, owner: IpOwner) -> ApiResult<Vec<AssignedIp>> {
+pub async fn assigned(
+    cipher: &crate::crypto::Cipher,
+    db: &mut PgConnection,
+    owner: IpOwner,
+) -> ApiResult<Vec<AssignedIp>> {
     let (server, asset) = owner.ids();
     let ips = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT id,network_id, host(address) AS address, mac, is_primary, note, external_id FROM ip_addresses
          WHERE server_id = $1 OR asset_id = $2 ORDER BY is_primary DESC, address) rec",
@@ -460,13 +509,14 @@ pub async fn assigned(cipher: &crate::crypto::Cipher, db: &mut PgConnection, own
     .bind(asset)
     .fetch_all(db)
     .await?;
-    let ips:Vec<AssignedIp>=cipher.decode_all("ip_addresses",ips)?;
+    let ips: Vec<AssignedIp> = cipher.decode_all("ip_addresses", ips)?;
     Ok(ips)
 }
 
 /// Makes `ips` the complete list of addresses of a server or asset.
 pub async fn assign(
-    cipher: &crate::crypto::Cipher, db: &mut PgConnection,
+    cipher: &crate::crypto::Cipher,
+    db: &mut PgConnection,
     user: &User,
     owner: IpOwner,
     ips: &[AssignedIp],
@@ -517,8 +567,14 @@ pub async fn assign(
         }
         // Bind updates to the existing row's ID. A concurrent insert with another
         // ID cannot receive ciphertext sealed for this ID.
-        let id:Uuid=sqlx::query_scalar("SELECT id FROM ip_addresses WHERE network_id=$1 AND address=$2::inet FOR UPDATE")
-            .bind(network).bind(address).fetch_optional(&mut *db).await?.unwrap_or_else(Uuid::now_v7);
+        let id: Uuid = sqlx::query_scalar(
+            "SELECT id FROM ip_addresses WHERE network_id=$1 AND address=$2::inet FOR UPDATE",
+        )
+        .bind(network)
+        .bind(address)
+        .fetch_optional(&mut *db)
+        .await?
+        .unwrap_or_else(Uuid::now_v7);
         // The WHERE clause leaves an address alone when someone else holds it.
         let saved = sqlx::query(
             "INSERT INTO ip_addresses AS i
@@ -541,7 +597,7 @@ pub async fn assign(
         .execute(&mut *db)
         .await?;
         if saved.rows_affected() == 0 {
-            return Err(taken(cipher,db, user, *network, address).await?);
+            return Err(taken(cipher, db, user, *network, address).await?);
         }
     }
     Ok(())
@@ -549,21 +605,30 @@ pub async fn assign(
 
 /// Says who holds the address, but only to people who may see that.
 async fn taken(
-    cipher: &crate::crypto::Cipher, db: &mut PgConnection,
+    cipher: &crate::crypto::Cipher,
+    db: &mut PgConnection,
     user: &User,
     network: Uuid,
     address: &str,
 ) -> ApiResult<ApiError> {
-    let holder=if user.can(Permission::NetworksView) {
-        let row=sqlx::query_scalar("SELECT to_jsonb(r) FROM ip_rows r WHERE network_id=$1 AND address=$2").bind(network).bind(address).fetch_one(db).await?;
-        let row:IpRow=cipher.decode("ip_addresses",row)?;
-        match (row.server,row.asset,row.contact) {
-            (Some(name),_,_)=>format!(": server {name}"),
-            (_,Some(tag),_)=>format!(": thiết bị {tag}"),
-            (_,_,Some(name))=>format!(": nhân viên {name}"),
-            _=>": giữ chỗ".into(),
+    let holder = if user.can(Permission::NetworksView) {
+        let row = sqlx::query_scalar(
+            "SELECT to_jsonb(r) FROM ip_rows r WHERE network_id=$1 AND address=$2",
+        )
+        .bind(network)
+        .bind(address)
+        .fetch_one(db)
+        .await?;
+        let row: IpRow = cipher.decode("ip_addresses", row)?;
+        match (row.server, row.asset, row.contact) {
+            (Some(name), _, _) => format!(": server {name}"),
+            (_, Some(tag), _) => format!(": thiết bị {tag}"),
+            (_, _, Some(name)) => format!(": nhân viên {name}"),
+            _ => ": giữ chỗ".into(),
         }
-    }else{String::new()};
+    } else {
+        String::new()
+    };
     Ok(ApiError::invalid("ips", format!("IP {address} đã được dùng{holder}.")))
 }
 

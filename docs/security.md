@@ -18,6 +18,7 @@ The goal is to offer the security features teams expect from
 | Permissions | Five roles, project membership, and permission groups per data type and action; hidden projects look like missing ones |
 | Audit log | Before and after values, append-only in the database |
 | Server credentials | AES-256-GCM; shown only to people with that permission, after a fresh two-factor code; every view is logged |
+| [Database fields](encryption.md) | AES-256-GCM with row-specific authentication and keyed lookup indexes |
 | Encryption key | A file outside the database, replaceable with `infraplot rotate-key` |
 | API tokens | Read-only, stored as hashes, expiring, optional allowed addresses, 300 requests a minute |
 | Uploads | Type checked by name and content, 10 MB, always downloaded and never displayed |
@@ -54,4 +55,4 @@ mv secrets/infraplot.key secrets/infraplot.old.key && mv secrets/new.key secrets
 docker compose up -d --force-recreate app
 ```
 
-Backups made before the change still need the old key, so keep it with them.
+Backups made before the change still need the old key, so retain it separately from the backup files.

@@ -63,15 +63,15 @@ enum Command {
     /// Replace all data with a backup. Stop the server first. The current database is kept
     /// under another name.
     Restore {
-        #[arg(long,env="INFRAPLOT_KEY_FILE")]
-        key_file:PathBuf,
+        #[arg(long, env = "INFRAPLOT_KEY_FILE")]
+        key_file: PathBuf,
         file: PathBuf,
         #[arg(long, env = "DATABASE_URL", hide_env_values = true)]
         database_url: String,
         #[command(flatten)]
         backup: BackupArgs,
     },
-    /// Encrypt stored credentials again with a new key. Stop the server first.
+    /// Encrypt all protected columns again with a new key. Stop the server first.
     RotateKey {
         #[arg(long, env = "DATABASE_URL", hide_env_values = true)]
         database_url: String,
@@ -82,8 +82,8 @@ enum Command {
     },
     /// Fill an empty installation with made-up data.
     DemoData {
-        #[arg(long,env="INFRAPLOT_KEY_FILE")]
-        key_file:PathBuf,
+        #[arg(long, env = "INFRAPLOT_KEY_FILE")]
+        key_file: PathBuf,
         #[arg(long, env = "DATABASE_URL", hide_env_values = true)]
         database_url: String,
     },
@@ -91,8 +91,8 @@ enum Command {
     GenerateKey,
     /// Create an administrator and print a one-time password.
     CreateAdmin {
-        #[arg(long,env="INFRAPLOT_KEY_FILE")]
-        key_file:PathBuf,
+        #[arg(long, env = "INFRAPLOT_KEY_FILE")]
+        key_file: PathBuf,
         #[arg(long, env = "DATABASE_URL", hide_env_values = true)]
         database_url: String,
         #[arg(long)]
@@ -102,8 +102,8 @@ enum Command {
     },
     /// Reset an account's password and two-factor authentication.
     Recover {
-        #[arg(long,env="INFRAPLOT_KEY_FILE")]
-        key_file:PathBuf,
+        #[arg(long, env = "INFRAPLOT_KEY_FILE")]
+        key_file: PathBuf,
         #[arg(long, env = "DATABASE_URL", hide_env_values = true)]
         database_url: String,
         #[arg(long)]
@@ -186,7 +186,7 @@ async fn main() -> Result<()> {
                 None => tracing::warn!("backups are off: no backup folder and key are set"),
             }
             MIGRATOR.run(&db).await?;
-            infraplot::crypto_migrate::encrypt_existing_rows(&db,&cipher).await?;
+            infraplot::crypto_migrate::encrypt_existing_rows(&db, &cipher).await?;
             if let Some(config) = backup.clone() {
                 tokio::spawn(backup::nightly_loop(config));
             }
@@ -205,10 +205,10 @@ async fn main() -> Result<()> {
                 .with_graceful_shutdown(shutdown())
                 .await?;
         }
-        Command::CreateAdmin { database_url, email, name,key_file } => {
-            let cipher=Cipher::from_hex(&read(&key_file)?)?;
-            let db = connect(&database_url,&cipher).await?;
-            let password = users::create_first_admin(&cipher,&db, &email, &name)
+        Command::CreateAdmin { database_url, email, name, key_file } => {
+            let cipher = Cipher::from_hex(&read(&key_file)?)?;
+            let db = connect(&database_url, &cipher).await?;
+            let password = users::create_first_admin(&cipher, &db, &email, &name)
                 .await
                 .map_err(|error| error.to_string())?;
             println!("Email:              {}", email.trim().to_lowercase());
@@ -222,36 +222,48 @@ async fn main() -> Result<()> {
             let key = backup::Config::parse_key(&read(&backup_key_file)?)?;
             println!("{}", serde_json::to_string_pretty(&backup::verify(&file, &key).await?)?);
         }
-        Command::Restore { file, database_url, backup,key_file } => {
-            let cipher=Cipher::from_hex(&read(&key_file)?)?;
+        Command::Restore { file, database_url, backup, key_file } => {
+            let cipher = Cipher::from_hex(&read(&key_file)?)?;
             let config = backup.required(&database_url)?;
             backup::verify(&file, &config.key).await?;
-            // On a new installation this creates the tables, so there is something to save.
-            let db = connect(&database_url,&cipher).await?;
+            // Preserve the target as-is. It can use a different key from the backup.
+            // Only an empty installation needs a schema before pg_dump.
+            let db = pool(&database_url).await?;
+            let initialized: bool =
+                sqlx::query_scalar("SELECT to_regclass('_sqlx_migrations') IS NOT NULL")
+                    .fetch_one(&db)
+                    .await?;
+            if !initialized {
+                MIGRATOR.run(&db).await?;
+                infraplot::crypto_migrate::encrypt_existing_rows(&db, &cipher).await?;
+            }
             db.close().await;
             let saved = backup::create(&config, "pre-restore").await?;
             println!("Saved the current data to {}", saved.display());
-            let (_, old) = backup::restore(&cipher,&config, &file).await?;
+            let (_, old) = backup::restore(&cipher, &config, &file).await?;
             println!("Restored. The previous database is kept as \"{old}\".");
         }
         Command::RotateKey { database_url, old_key_file, new_key_file } => {
             let old = Cipher::from_hex(&read(&old_key_file)?)?;
             let new = Cipher::from_hex(&read(&new_key_file)?)?;
-            let db = connect(&database_url,&old).await?;
-            let count = secrets::rotate_key(&db, &old, &new).await.map_err(|e| e.to_string())?;
+            // Rotation verifies the old key and backfills in the same transaction.
+            let db = pool(&database_url).await?;
+            MIGRATOR.run(&db).await?;
+            let count = secrets::rotate_key(&db, &old, &new).await?;
             println!("Encrypted {count} values with the new key.");
         }
-        Command::DemoData { database_url,key_file } => {
-            let cipher=Cipher::from_hex(&read(&key_file)?)?;
-            let db = connect(&database_url,&cipher).await?;
-            demo::load(&cipher,&db).await.map_err(|error| error.to_string())?;
+        Command::DemoData { database_url, key_file } => {
+            let cipher = Cipher::from_hex(&read(&key_file)?)?;
+            let db = connect(&database_url, &cipher).await?;
+            demo::load(&cipher, &db).await.map_err(|error| error.to_string())?;
             println!("Added demo data.");
         }
         Command::GenerateKey => println!("{}", hex::encode(random_bytes::<32>())),
-        Command::Recover { database_url, email,key_file } => {
-            let cipher=Cipher::from_hex(&read(&key_file)?)?;
-            let db = connect(&database_url,&cipher).await?;
-            let password = users::recover(&cipher,&db, &email).await.map_err(|error| error.to_string())?;
+        Command::Recover { database_url, email, key_file } => {
+            let cipher = Cipher::from_hex(&read(&key_file)?)?;
+            let db = connect(&database_url, &cipher).await?;
+            let password =
+                users::recover(&cipher, &db, &email).await.map_err(|error| error.to_string())?;
             println!("One-time password:  {password}");
         }
         Command::Healthcheck { address } => {
@@ -266,10 +278,10 @@ async fn pool(url: &str) -> Result<sqlx::PgPool> {
     Ok(options.connect(url).await?)
 }
 
-async fn connect(url: &str,cipher:&Cipher) -> Result<sqlx::PgPool> {
+async fn connect(url: &str, cipher: &Cipher) -> Result<sqlx::PgPool> {
     let db = pool(url).await?;
     MIGRATOR.run(&db).await?;
-    infraplot::crypto_migrate::encrypt_existing_rows(&db,cipher).await?;
+    infraplot::crypto_migrate::encrypt_existing_rows(&db, cipher).await?;
     Ok(db)
 }
 

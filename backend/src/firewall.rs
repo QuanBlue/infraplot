@@ -159,7 +159,7 @@ async fn list(user: User, State(state): State<AppState>) -> ApiResult<Json<Vec<F
     .bind(user.id)
     .fetch_all(&state.db)
     .await?;
-    let rows:Vec<FirewallRow>=state.cipher.decode_all("firewall_rules",rows)?;
+    let rows: Vec<FirewallRow> = state.cipher.decode_all("firewall_rules", rows)?;
     Ok(Json(rows))
 }
 
@@ -172,13 +172,15 @@ async fn create(
     require_edit(&mut tx, &user, input.project_id).await?;
     clean(&mut input)?;
     let id = Uuid::now_v7();
-    let row = crud::insert(&state.cipher,&mut tx, &TABLE, id, &input).await?;
+    let row = crud::insert(&state.cipher, &mut tx, &TABLE, id, &input).await?;
     audit::record(&state.cipher, &mut tx, Some(&user), "create", "firewall_rule", id, row).await?;
-    let saved = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT * FROM firewall_rows WHERE id = $1) rec")
-        .bind(id)
-        .fetch_one(&mut *tx)
-        .await?;
-    let saved:FirewallRow=state.cipher.decode("firewall_rules",saved)?;
+    let saved = sqlx::query_scalar(
+        "SELECT to_jsonb(rec) FROM (SELECT * FROM firewall_rows WHERE id = $1) rec",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    let saved: FirewallRow = state.cipher.decode("firewall_rules", saved)?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(saved)))
 }
@@ -195,13 +197,15 @@ async fn update(
         require_edit(&mut tx, &user, input.data.project_id).await?;
     }
     clean(&mut input.data)?;
-    let before = crud::lock(&state.cipher,&mut tx, &TABLE, id, input.version).await?;
-    let after = crud::update(&state.cipher,&mut tx, &TABLE, id, &input.data).await?;
+    let before = crud::lock(&state.cipher, &mut tx, &TABLE, id, input.version).await?;
+    let after = crud::update(&state.cipher, &mut tx, &TABLE, id, &input.data).await?;
     sqlx::query("UPDATE firewall_rules SET updated_at = now() WHERE id = $1")
         .bind(id)
         .execute(&mut *tx)
         .await?;
-    audit::record(&state.cipher, &mut tx,
+    audit::record(
+        &state.cipher,
+        &mut tx,
         Some(&user),
         "update",
         "firewall_rule",
@@ -209,11 +213,13 @@ async fn update(
         json!({ "before": before, "after": after }),
     )
     .await?;
-    let saved = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT * FROM firewall_rows WHERE id = $1) rec")
-        .bind(id)
-        .fetch_one(&mut *tx)
-        .await?;
-    let saved:FirewallRow=state.cipher.decode("firewall_rules",saved)?;
+    let saved = sqlx::query_scalar(
+        "SELECT to_jsonb(rec) FROM (SELECT * FROM firewall_rows WHERE id = $1) rec",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    let saved: FirewallRow = state.cipher.decode("firewall_rules", saved)?;
     tx.commit().await?;
     Ok(Json(saved))
 }
@@ -226,7 +232,8 @@ async fn remove(
     let mut tx = state.db.begin().await?;
     lock_for_edit(&mut tx, &user, id).await?;
     sqlx::query("DELETE FROM firewall_rules WHERE id = $1").bind(id).execute(&mut *tx).await?;
-    audit::record(&state.cipher, &mut tx, Some(&user), "delete", "firewall_rule", id, json!({})).await?;
+    audit::record(&state.cipher, &mut tx, Some(&user), "delete", "firewall_rule", id, json!({}))
+        .await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -254,9 +261,10 @@ async fn export_xlsx(
     .bind(query.status.as_deref().filter(|s| !s.is_empty()))
     .fetch_all(&state.db)
     .await?;
-    let rows:Vec<FirewallRow>=state.cipher.decode_all("firewall_rules",rows)?;
+    let rows: Vec<FirewallRow> = state.cipher.decode_all("firewall_rules", rows)?;
 
-    let mut rows=rows;rows.sort_by_key(|r|r.project.clone().unwrap_or_default());
+    let mut rows = rows;
+    rows.sort_by_key(|r| r.project.clone().unwrap_or_default());
     let mut book = Workbook::new();
     let sheet = book.add_worksheet();
     sheet.set_name("Firewall_NAT_Matrix")?;

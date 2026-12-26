@@ -69,7 +69,12 @@ impl Setup {
         let (user, cookie) = self.app.account(&self.admin, "dev@example.com", "project").await;
         let path = format!("/projects/{}/members", self.project);
         self.app
-            .call(&self.admin, "PUT", &path, json!({ "user_ids": [user] }))
+            .call(
+                &self.admin,
+                "PUT",
+                &path,
+                json!({ "members": [{"user_id":user,"role":"member"}] }),
+            )
             .await
             .expect(StatusCode::NO_CONTENT);
         cookie
@@ -442,7 +447,17 @@ async fn writes_need_the_matching_permission(db: PgPool) {
     let none = "00000000-0000-0000-0000-000000000000";
     let mut cookies = vec![("admin", s.admin.clone())];
     for role in ["it", "project", "hr", "employee"] {
-        let (_, cookie) = s.app.account(&s.admin, &format!("{role}@example.com"), role).await;
+        let (uid, cookie) = s.app.account(&s.admin, &format!("{role}@example.com"), role).await;
+        // Make the server visible so these probes test edit rights, not a hidden record's 404.
+        s.app
+            .call(
+                &s.admin,
+                "PUT",
+                &format!("/users/{uid}/projects"),
+                json!({"project_ids":[s.project]}),
+            )
+            .await
+            .expect(StatusCode::NO_CONTENT);
         cookies.push((role, cookie));
     }
     let infra: &[&str] = &["admin", "it"];
@@ -451,12 +466,19 @@ async fn writes_need_the_matching_permission(db: PgPool) {
     let import = json!({ "csv": "name\n", "create_missing": false, "commit": false });
     let definition =
         json!({ "dataset": "servers", "columns": [], "filters": [], "split_by": null });
-    let secret = json!({ "kind": "password", "label": "", "username": "", "value": "" });
+    let secret = json!({ "kind": "password", "label": "test", "username": "", "value": "test" });
+    let secret_id = uuid::Uuid::now_v7();
+    let cipher = &s.app.cipher;
+    sqlx::query("INSERT INTO secrets(id,server_id,kind,label,username,value) VALUES($1,$2,'password',$3,$4,$5)")
+        .bind(secret_id).bind(uuid::Uuid::parse_str(&server).unwrap())
+        .bind(cipher.encrypt_text(&format!("secrets.label:{secret_id}"),"test").unwrap())
+        .bind(cipher.encrypt_text(&format!("secrets.username:{secret_id}"),"").unwrap())
+        .bind(cipher.encrypt(&format!("secret:{secret_id}"),b"test").unwrap()).execute(&s.app.db).await.unwrap();
     let routes: Vec<(&str, String, Value, &[&str])> = vec![
         ("POST", "/servers".into(), s.server("", ""), infra),
         ("POST", "/servers/bulk".into(), json!({ "ids": [] }), infra),
-        ("POST", format!("/servers/{none}/review"), Value::Null, infra),
-        ("POST", format!("/servers/{none}/release-ips"), Value::Null, infra),
+        ("POST", format!("/servers/{server}/review"), Value::Null, infra),
+        ("POST", format!("/servers/{server}/release-ips"), Value::Null, infra),
         ("POST", "/import/servers".into(), import.clone(), infra),
         ("POST", "/networks".into(), json!({ "name": "", "note": "" }), infra),
         ("POST", "/ips".into(), json!({ "network_id": none, "address": "", "note": "" }), infra),
@@ -492,10 +514,10 @@ async fn writes_need_the_matching_permission(db: PgPool) {
         ("PUT", format!("/groups/{none}/members"), json!({ "user_ids": [] }), &["admin"]),
         ("GET", "/backups".into(), Value::Null, &["admin"]),
         ("POST", "/backups".into(), Value::Null, &["admin"]),
-        ("GET", format!("/servers/{none}/secrets"), Value::Null, &["admin"]),
-        ("GET", format!("/servers/{none}/secret-log"), Value::Null, &["admin"]),
-        ("POST", format!("/servers/{none}/secrets"), secret, &["admin"]),
-        ("POST", format!("/secrets/{none}/reveal"), json!({ "code": "000000" }), &["admin"]),
+        ("GET", format!("/servers/{server}/secrets"), Value::Null, &["admin"]),
+        ("GET", format!("/servers/{server}/secret-log"), Value::Null, &["admin"]),
+        ("POST", format!("/servers/{server}/secrets"), secret, &["admin"]),
+        ("POST", format!("/secrets/{secret_id}/reveal"), json!({ "code": "000000" }), &["admin"]),
     ];
     for (method, path, body, allowed) in routes {
         s.app.call("", method, &path, body.clone()).await.expect(StatusCode::UNAUTHORIZED);
@@ -702,6 +724,19 @@ async fn devices_are_handed_over_returned_and_counted(db: PgPool) {
 
     let mine = s.app.get(&an, "/my/assets").await.expect(StatusCode::OK);
     let confirm = format!("/my/assets/{}/confirm", mine[0]["assignment_id"].as_str().unwrap());
+    // A copied lookup index must never grant access to another person's devices.
+    let set_lookup = async |email: &str| {
+        sqlx::query("UPDATE contacts SET email_bidx=$1 WHERE id=$2")
+            .bind(s.app.cipher.blind_index("contacts.email", email).to_vec())
+            .bind(s.owner.parse::<uuid::Uuid>().unwrap())
+            .execute(&s.app.db)
+            .await
+            .unwrap();
+    };
+    set_lookup("hr@example.com").await;
+    assert_eq!(s.app.get(&hr, "/my/assets").await.expect(StatusCode::OK), json!([]));
+    s.app.call(&hr, "POST", &confirm, Value::Null).await.expect(StatusCode::NOT_FOUND);
+    set_lookup("an@example.com").await;
     s.app.call(&hr, "POST", &confirm, Value::Null).await.expect(StatusCode::NOT_FOUND);
     s.app.call(&an, "POST", &confirm, Value::Null).await.expect(StatusCode::NO_CONTENT);
 
@@ -806,7 +841,10 @@ async fn files_are_checked_and_only_downloaded(db: PgPool) {
         .header(header::COOKIE, &s.admin)
         .body(Body::empty());
     let response = s.app.router.clone().oneshot(request.unwrap()).await.unwrap();
-    assert_eq!(response.headers()[header::CONTENT_DISPOSITION], "attachment; filename=\"so-do.pdf\"");
+    assert_eq!(
+        response.headers()[header::CONTENT_DISPOSITION],
+        "attachment; filename=\"so-do.pdf\""
+    );
     assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
 }
 
@@ -864,9 +902,15 @@ async fn credentials_need_permission_and_a_fresh_code(db: PgPool) {
 
     let (old, new) =
         (Cipher::from_hex(&"07".repeat(32)).unwrap(), Cipher::from_hex(&"08".repeat(32)).unwrap());
-    assert_eq!(secrets::rotate_key(&s.app.db, &old, &new).await.unwrap(), 2);
+    let changed = secrets::rotate_key(&s.app.db, &old, &new).await.unwrap();
+    assert!(changed > 2);
+    let (secret_id, rotated): (uuid::Uuid, Vec<u8>) =
+        sqlx::query_as("SELECT id,value FROM secrets").fetch_one(&s.app.db).await.unwrap();
+    assert_eq!(new.decrypt(&format!("secret:{secret_id}"), &rotated).unwrap(), VALUE.as_bytes());
+    assert!(old.decrypt(&format!("secret:{secret_id}"), &rotated).is_err());
     assert!(secrets::rotate_key(&s.app.db, &old, &new).await.is_err());
-    assert_eq!(secrets::rotate_key(&s.app.db, &new, &old).await.unwrap(), 2);
+    // Rotation added one encrypted audit entry (actor and detail).
+    assert_eq!(secrets::rotate_key(&s.app.db, &new, &old).await.unwrap(), changed + 2);
 }
 
 #[sqlx::test]
@@ -953,8 +997,9 @@ async fn demo_data_loads_once(db: PgPool) {
     let mut max_blocks = 0usize;
     for (map_id, version, raw_data) in rows {
         assert!(raw_data.get("_enc").is_some(), "map_versions.data must be encrypted at rest");
-        let plain =
-            cipher.decrypt_json(&format!("map_versions.data:{map_id}:{version}"), &raw_data).unwrap();
+        let plain = cipher
+            .decrypt_json(&format!("map_versions.data:{map_id}:{version}"), &raw_data)
+            .unwrap();
         let count = plain["nodes"].as_array().map_or(0, Vec::len);
         max_blocks = max_blocks.max(count);
     }
@@ -966,4 +1011,189 @@ async fn demo_data_loads_once(db: PgPool) {
     .await
     .unwrap();
     assert_eq!(without_map, 0);
+}
+
+#[sqlx::test]
+async fn encrypted_storage_round_trips_through_http(db: PgPool) {
+    use infraplot::crypto::{is_encrypted_json, is_encrypted_text};
+    let s = Setup::new(db.clone()).await;
+    let project = format!("/projects/{}", s.project);
+    let create =
+        async |path: &str, body: Value| s.post(path, body).await.expect(StatusCode::CREATED);
+    let get = async |path: &str| s.app.get(&s.admin, path).await.expect(StatusCode::OK);
+    let vpcs = format!("{project}/vpcs");
+    let vpc =
+        create(&vpcs, json!({"name":"private-vpc","cidr":"10.32.0.0/16","provider":"test-cloud"}))
+            .await;
+    let groups = format!("{project}/security-groups");
+    let sg=create(&groups,json!({"name":"private-sg","vpc_name":"private-vpc","rules":[{"direction":"inbound","protocol":"tcp","port":"443","cidr_or_sg":"10.32.0.0/16","note":"internal rule"}]})).await;
+    let mut input = s.server("private-web", "10.0.0.5");
+    input["vpc_id"] = vpc["id"].clone();
+    input["security_group_ids"] = json!([sg["id"]]);
+    input["disks"] =
+        json!([{"disk_id":"disk-main","partition":"root","note":"disk note","size_gb":32}]);
+    input["access"] = json!("access via vpn");
+    let saved = create("/servers", input).await;
+    let server = id(&saved["server"]);
+    let domain=create("/domains",json!({"kind":"domain","name":"private.example.org","project_id":s.project,"server_id":server,"provider":"registrar"})).await;
+    let rule=create("/firewall",json!({"direction":"inbound","action":"allow","source":"office","destination":"private-web","port":"443","protocol":"tcp","status":"active","project_id":s.project,"ticket":"ticket-403"})).await;
+    let maps = format!("{project}/maps");
+    let data = json!({"nodes":[{"id":"node1","kind":"note","label":"private canvas","note":"","x":2.0,"y":1.0,"width":null,"height":null,"server_id":null}],"edges":[]});
+    let map = create(&maps, json!({"name":"private-map","data":data})).await;
+    let files = format!("/attachments?server_id={server}");
+    let upload = Request::post(format!("/api/v1{files}&name=private.txt"))
+        .header(header::COOKIE, &s.admin)
+        .body(Body::from("private bytes"))
+        .unwrap();
+    s.app.send(upload).await.expect(StatusCode::CREATED);
+    let raw:Vec<String>=sqlx::query_scalar(
+        "SELECT unnest(ARRAY[p.code,p.name,p.description,p.category,p.summary,s.name,s.vmid,s.os,
+         s.access,s.note,s.vip_ip,s.zone,s.bandwidth,d.name,d.target,d.provider,d.note,f.source,
+         f.destination,f.port,f.ticket,f.nat_private,f.nat_public,f.requester,f.note,v.name,v.cidr,
+         v.provider,v.note,g.name,g.sg_id,g.vpc_name,g.description,a.name,a.mime,a.uploaded_by,
+         m.name,mv.saved_by,sd.disk_id,sd.partition,sd.note,sp.service,sp.allowed_from])
+         FROM projects p,servers s,domains d,firewall_rules f,project_vpcs v,project_security_groups g,
+         attachments a,maps m,map_versions mv,server_disks sd,server_ports sp"
+    ).fetch_all(&db).await.unwrap();
+    assert!(!raw.is_empty() && raw.iter().all(|v| is_encrypted_text(v)));
+    let json_fields:Vec<Value>=sqlx::query_scalar("SELECT links FROM projects UNION ALL SELECT rules FROM project_security_groups UNION ALL SELECT data FROM map_versions UNION ALL SELECT detail FROM audit_log").fetch_all(&db).await.unwrap();
+    assert!(json_fields.len() > 3 && json_fields.iter().all(is_encrypted_json));
+    let (file_id, bytes, size): (uuid::Uuid, Vec<u8>, i32) =
+        sqlx::query_as("SELECT id,data,size FROM attachments").fetch_one(&db).await.unwrap();
+    assert_eq!(size, 13);
+    assert_eq!(bytes[0], 1);
+    assert!(!bytes.windows(13).any(|part| part == b"private bytes"));
+    let index: Vec<u8> =
+        sqlx::query_scalar("SELECT vmid_bidx FROM servers").fetch_one(&db).await.unwrap();
+    assert_eq!(index, s.app.cipher.blind_index("servers.vmid", "vm-private-web"));
+    let check = async || {
+        assert_eq!(get(&project).await["name"], "P1");
+        assert_eq!(get(&vpcs).await[0], vpc);
+        assert_eq!(get(&groups).await[0], sg);
+        assert_eq!(sg["rules"][0]["note"], "internal rule");
+        assert_eq!(get("/domains").await[0], domain);
+        assert_eq!(domain["server"], "private-web");
+        assert_eq!(get("/firewall").await[0], rule);
+        assert_eq!(rule["ticket"], "ticket-403");
+        let detail = get(&format!("/servers/{server}")).await;
+        assert_eq!(detail["server"]["access"], "access via vpn");
+        assert_eq!(detail["server"]["vpc_name"], "private-vpc");
+        assert_eq!(detail["disks"][0]["disk_id"], "disk-main");
+        assert_eq!(detail["ports"][0]["service"], "HTTPS");
+        assert_eq!(get(&maps).await[0]["name"], "private-map");
+        assert_eq!(get(&format!("/maps/{}", id(&map))).await["data"], data);
+        let file = get(&files).await;
+        assert_eq!(file[0]["size"], 13);
+        assert_eq!(file[0]["name"], "private.txt");
+        let request = Request::get(format!("/api/v1/attachments/{file_id}"))
+            .header(header::COOKIE, &s.admin)
+            .body(Body::empty())
+            .unwrap();
+        let response = s.app.router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.into_body().collect().await.unwrap().to_bytes(), "private bytes");
+        assert_eq!(get("/search?q=PRIVATE-W").await[0]["id"], server);
+        assert!(get("/search?q=p1").await.as_array().unwrap().iter().any(|h| h["id"] == s.project));
+        for path in
+            ["/projects", "/servers", "/ips", "/contacts", "/audit", "/changes", "/settings/alerts"]
+        {
+            let response = get(path).await.to_string();
+            assert!(!response.contains("enc:v1:") && !response.contains("_bidx"), "{path}");
+        }
+    };
+    check().await;
+    let next = Cipher::from_hex(&"42".repeat(32)).unwrap();
+    secrets::rotate_key(&db, &s.app.cipher, &next).await.unwrap();
+    let updated: Vec<u8> =
+        sqlx::query_scalar("SELECT vmid_bidx FROM servers").fetch_one(&db).await.unwrap();
+    assert_eq!(updated, next.blind_index("servers.vmid", "vm-private-web"));
+    assert_ne!(updated, index);
+    infraplot::crypto_migrate::encrypt_existing_rows(&db, &next).await.unwrap();
+    secrets::rotate_key(&db, &next, &s.app.cipher).await.unwrap();
+    check().await;
+}
+
+#[sqlx::test]
+async fn cloud_lookups_and_issue_views_use_decrypted_values(db: PgPool) {
+    let s = Setup::new(db.clone()).await;
+    let create = async |resource: &str, body: Value| {
+        s.post(&format!("/projects/{}/{resource}", s.project), body)
+            .await
+            .expect(StatusCode::CREATED)
+    };
+    let list = async |resource: &str| {
+        s.app
+            .get(&s.admin, &format!("/projects/{}/{resource}", s.project))
+            .await
+            .expect(StatusCode::OK)
+    };
+    let vpc = create("vpcs", json!({"name":"cloud-east","cidr":"10.41.0.0/16"})).await;
+    create(
+        "subnets",
+        json!({
+            "vpc_id": vpc["id"], "name":"workloads", "external_id":"sub-1", "cidr":"10.41.8.0/24"
+        }),
+    )
+    .await;
+    let subnets = list("subnets").await;
+    assert_eq!(subnets[0]["name"], "workloads");
+    assert_eq!(subnets[0]["vpc_name"], "cloud-east");
+    let peering = create(
+        "peerings",
+        json!({
+            "name":"vpn-east", "kind":"vpn", "status":"active", "local_vpc":"cloud-east",
+            "remote_vpc":"headquarters", "remote_cidr":"10.42.0.0/16"
+        }),
+    )
+    .await;
+    assert_eq!(list("peerings").await[0], peering);
+    let service = json!({
+        "name":"gateway", "kind":"load_balancer", "status":"active", "endpoint":"10.41.8.5",
+        "vpc_id":vpc["id"], "subnet_id":subnets[0]["id"],
+        "details":{"listeners":[{"protocol":"https","port":"443"}]}
+    });
+    let created = create("services", service.clone()).await;
+    assert_eq!(list("services").await[0], created);
+    let mut duplicate = service;
+    duplicate["name"] = json!("GATEWAY");
+    assert_eq!(
+        field(s.post(&format!("/projects/{}/services", s.project), duplicate).await),
+        "name"
+    );
+    let group = create("server-groups", json!({"name":"web tier","note":"internal"})).await;
+    assert_eq!(list("server-groups").await[0], group);
+    let protected: bool = sqlx::query_scalar(
+        "SELECT p.name LIKE 'enc:v1:%' AND p.external_id LIKE 'enc:v1:%' AND p.cidr::text='10.41.8.0/24'
+           AND s.endpoint LIKE 'enc:v1:%' AND s.details->>'_enc' LIKE 'enc:v1:%'
+           AND x.remote_cidr LIKE 'enc:v1:%' AND g.name LIKE 'enc:v1:%'
+         FROM prefixes p, project_services s, project_peerings x, project_server_groups g"
+    ).fetch_one(&db).await.unwrap();
+    assert!(protected);
+
+    let mut server = s.server("issue-web", "10.0.0.8");
+    server["server_group_id"] = group["id"].clone();
+    let saved = s.post("/servers", server).await.expect(StatusCode::CREATED);
+    assert_eq!(saved["server"]["server_group_name"], "web tier");
+    s.post(
+        "/domains",
+        json!({
+            "kind":"domain","name":"expired.example.org","project_id":s.project,
+            "provider":"registrar","expires_on":"2020-01-01"
+        }),
+    )
+    .await
+    .expect(StatusCode::CREATED);
+    sqlx::query("UPDATE contacts SET active=false WHERE id=$1")
+        .bind(s.owner.parse::<uuid::Uuid>().unwrap())
+        .execute(&db)
+        .await
+        .unwrap();
+    let issues = s.app.get(&s.admin, "/issues").await.expect(StatusCode::OK);
+    let rows = issues.as_array().unwrap();
+    assert!(
+        rows.iter()
+            .any(|r| r["name"] == "issue-web" && r["detail"] == "An, An" && r["project"] == "P1")
+    );
+    assert!(rows.iter().any(|r| r["name"] == "expired.example.org" && r["owner"] == "registrar"));
+    assert!(!issues.to_string().contains("enc:v1:"));
+    assert!(rows.iter().all(|r| r.get("owner_id").is_none() && r.get("bo_inactive").is_none()));
 }

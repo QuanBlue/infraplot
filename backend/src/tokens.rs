@@ -88,7 +88,8 @@ pub async fn authenticate(
     .bind(row.token_id)
     .execute(&state.db)
     .await?;
-    row.user.name=state.cipher.decrypt_text(&format!("users.name:{}",row.user.id),&row.user.name)?;
+    row.user.name =
+        state.cipher.decrypt_text(&format!("users.name:{}", row.user.id), &row.user.name)?;
     // The second factor was checked when the token was created.
     Ok(PendingUser { user: row.user, token_hash, verified: true })
 }
@@ -120,7 +121,7 @@ async fn list(user: User, State(state): State<AppState>) -> ApiResult<Json<Vec<A
     .bind(user.id)
     .fetch_all(&state.db)
     .await?;
-    let tokens:Vec<ApiToken>=state.cipher.decode_all("api_tokens",tokens)?;
+    let tokens: Vec<ApiToken> = state.cipher.decode_all("api_tokens", tokens)?;
     Ok(Json(tokens))
 }
 
@@ -196,8 +197,17 @@ async fn revoke(
             .bind(user.id)
             .fetch_one(&mut *tx)
             .await?;
-    let name=state.cipher.decrypt_text(&format!("api_tokens.name:{id}"),&name)?;
-    audit::record(&state.cipher, &mut tx, Some(&user), "delete", "api_token", id, json!({ "name": name })).await?;
+    let name = state.cipher.decrypt_text(&format!("api_tokens.name:{id}"), &name)?;
+    audit::record(
+        &state.cipher,
+        &mut tx,
+        Some(&user),
+        "delete",
+        "api_token",
+        id,
+        json!({ "name": name }),
+    )
+    .await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

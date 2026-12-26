@@ -188,16 +188,15 @@ async fn check_server(db: &mut PgConnection, user: &User, input: &DomainInput) -
 }
 
 async fn list(user: User, State(state): State<AppState>) -> ApiResult<Json<Vec<DomainRow>>> {
-    let rows = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT * FROM domain_rows
-         WHERE $1 OR project_id IS NULL OR project_id IN (SELECT project_id FROM project_members WHERE user_id = $2)
-         ORDER BY expires_on ASC NULLS LAST, lower(name)) rec",
+    let rows = sqlx::query_scalar("SELECT to_jsonb(rec) FROM domain_rows rec
+         WHERE $1 OR project_id IS NULL OR project_id IN (SELECT project_id FROM project_members WHERE user_id = $2)",
     )
     .bind(user.sees_all_projects())
     .bind(user.id)
     .fetch_all(&state.db)
     .await?;
-    let mut rows:Vec<DomainRow>=state.cipher.decode_all("domains",rows)?;
-    rows.sort_by_key(|r|(r.expires_on.is_none(),r.expires_on,r.name.to_lowercase()));
+    let mut rows: Vec<DomainRow> = state.cipher.decode_all("domains", rows)?;
+    rows.sort_by_key(|r| (r.expires_on.is_none(), r.expires_on, r.name.to_lowercase()));
     Ok(Json(rows))
 }
 
@@ -211,13 +210,13 @@ async fn create(
     clean_input(&mut input)?;
     check_server(&mut tx, &user, &input).await?;
     let id = Uuid::now_v7();
-    let row = crud::insert(&state.cipher,&mut tx, &TABLE, id, &input).await?;
+    let row = crud::insert(&state.cipher, &mut tx, &TABLE, id, &input).await?;
     audit::record(&state.cipher, &mut tx, Some(&user), "create", "domain", id, row).await?;
-    let saved = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT * FROM domain_rows WHERE id = $1) rec")
+    let saved = sqlx::query_scalar("SELECT to_jsonb(rec) FROM domain_rows rec WHERE id = $1")
         .bind(id)
         .fetch_one(&mut *tx)
         .await?;
-    let saved:DomainRow=state.cipher.decode("domains",saved)?;
+    let saved: DomainRow = state.cipher.decode("domains", saved)?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(saved)))
 }
@@ -235,13 +234,15 @@ async fn update(
     }
     clean_input(&mut input.data)?;
     check_server(&mut tx, &user, &input.data).await?;
-    let before = crud::lock(&state.cipher,&mut tx, &TABLE, id, input.version).await?;
-    let after = crud::update(&state.cipher,&mut tx, &TABLE, id, &input.data).await?;
+    let before = crud::lock(&state.cipher, &mut tx, &TABLE, id, input.version).await?;
+    let after = crud::update(&state.cipher, &mut tx, &TABLE, id, &input.data).await?;
     sqlx::query("UPDATE domains SET updated_at = now() WHERE id = $1")
         .bind(id)
         .execute(&mut *tx)
         .await?;
-    audit::record(&state.cipher, &mut tx,
+    audit::record(
+        &state.cipher,
+        &mut tx,
         Some(&user),
         "update",
         "domain",
@@ -249,11 +250,11 @@ async fn update(
         json!({ "before": before, "after": after }),
     )
     .await?;
-    let saved = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT * FROM domain_rows WHERE id = $1) rec")
+    let saved = sqlx::query_scalar("SELECT to_jsonb(rec) FROM domain_rows rec WHERE id = $1")
         .bind(id)
         .fetch_one(&mut *tx)
         .await?;
-    let saved:DomainRow=state.cipher.decode("domains",saved)?;
+    let saved: DomainRow = state.cipher.decode("domains", saved)?;
     tx.commit().await?;
     Ok(Json(saved))
 }
@@ -269,8 +270,17 @@ async fn remove(
         .bind(id)
         .fetch_one(&mut *tx)
         .await?;
-    let name=state.cipher.decrypt_text(&format!("domains.name:{id}"),&name)?;
-    audit::record(&state.cipher, &mut tx, Some(&user), "delete", "domain", id, json!({ "name": name })).await?;
+    let name = state.cipher.decrypt_text(&format!("domains.name:{id}"), &name)?;
+    audit::record(
+        &state.cipher,
+        &mut tx,
+        Some(&user),
+        "delete",
+        "domain",
+        id,
+        json!({ "name": name }),
+    )
+    .await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -316,13 +326,14 @@ async fn list_files(
     if let Some(pid) = project_id {
         crate::projects::require_visible(&mut tx, &user, pid).await?;
     }
-    let files = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT id, domain_id, name, kind, size, uploaded_by, created_at
+    let files = sqlx::query_scalar(
+        "SELECT to_jsonb(rec) FROM (SELECT id, domain_id, name, kind, size, uploaded_by, created_at
          FROM domain_files WHERE domain_id = $1 ORDER BY created_at DESC) rec",
     )
     .bind(domain_id)
     .fetch_all(&mut *tx)
     .await?;
-    let files:Vec<DomainFile>=state.cipher.decode_all("domain_files",files)?;
+    let files: Vec<DomainFile> = state.cipher.decode_all("domain_files", files)?;
     tx.commit().await?;
     Ok(Json(files))
 }
@@ -370,9 +381,11 @@ async fn upload_file(
     .bind(state.cipher.encrypt_text(&format!("domain_files.uploaded_by:{id}"), &user.email)?)
     .fetch_one(&mut *tx)
     .await?;
-    file.name=name.clone();
-    file.uploaded_by=user.email.clone();
-    audit::record(&state.cipher, &mut tx,
+    file.name = name.clone();
+    file.uploaded_by = user.email.clone();
+    audit::record(
+        &state.cipher,
+        &mut tx,
         Some(&user),
         "upload_cert",
         "domain",
@@ -400,9 +413,11 @@ async fn download_file(
         .fetch_one(&mut *tx)
         .await?;
     require_edit(&mut tx, &user, project_id).await?;
-    let name=state.cipher.decrypt_text(&format!("domain_files.name:{file_id}"),&name)?;
+    let name = state.cipher.decrypt_text(&format!("domain_files.name:{file_id}"), &name)?;
     let plain = state.cipher.decrypt(&cert_context(file_id), &data)?;
-    audit::record(&state.cipher, &mut tx,
+    audit::record(
+        &state.cipher,
+        &mut tx,
         Some(&user),
         "download_cert",
         "domain",
@@ -437,9 +452,11 @@ async fn delete_file(
     .fetch_one(&mut *tx)
     .await?;
     require_edit(&mut tx, &user, project_id).await?;
-    let name=state.cipher.decrypt_text(&format!("domain_files.name:{file_id}"),&name)?;
+    let name = state.cipher.decrypt_text(&format!("domain_files.name:{file_id}"), &name)?;
     sqlx::query("DELETE FROM domain_files WHERE id = $1").bind(file_id).execute(&mut *tx).await?;
-    audit::record(&state.cipher, &mut tx,
+    audit::record(
+        &state.cipher,
+        &mut tx,
         Some(&user),
         "delete_cert",
         "domain",
@@ -462,11 +479,10 @@ async fn export_xlsx(
     State(state): State<AppState>,
     Query(query): Query<DomainExportQuery>,
 ) -> ApiResult<impl IntoResponse> {
-    let rows = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT * FROM domain_rows
+    let rows = sqlx::query_scalar("SELECT to_jsonb(rec) FROM domain_rows rec
          WHERE ($1 OR project_id IS NULL OR project_id IN (SELECT project_id FROM project_members WHERE user_id = $2))
            AND ($3::uuid IS NULL OR project_id = $3)
-           AND ($4::text IS NULL OR kind = $4)
-         ORDER BY expires_on ASC NULLS LAST, lower(name)) rec",
+           AND ($4::text IS NULL OR kind = $4)",
     )
     .bind(user.sees_all_projects())
     .bind(user.id)
@@ -474,8 +490,8 @@ async fn export_xlsx(
     .bind(query.kind.as_deref().filter(|k| !k.is_empty() && *k != "all"))
     .fetch_all(&state.db)
     .await?;
-    let mut rows:Vec<DomainRow>=state.cipher.decode_all("domains",rows)?;
-    rows.sort_by_key(|r|(r.expires_on.is_none(),r.expires_on,r.name.to_lowercase()));
+    let mut rows: Vec<DomainRow> = state.cipher.decode_all("domains", rows)?;
+    rows.sort_by_key(|r| (r.expires_on.is_none(), r.expires_on, r.name.to_lowercase()));
 
     let mut book = Workbook::new();
     let sheet = book.add_worksheet();

@@ -153,13 +153,12 @@ impl Row<'_> {
             return Ok(None);
         }
         let bidx = self.cipher.index("catalog", "name", &name);
-        let found: Option<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM catalog WHERE kind = $1 AND name_bidx = $2",
-        )
-        .bind(kind)
-        .bind(bidx.as_slice())
-        .fetch_optional(&mut *self.db)
-        .await?;
+        let found: Option<Uuid> =
+            sqlx::query_scalar("SELECT id FROM catalog WHERE kind = $1 AND name_bidx = $2")
+                .bind(kind)
+                .bind(bidx.as_slice())
+                .fetch_optional(&mut *self.db)
+                .await?;
         match found {
             Some(id) => Ok(Some(id)),
             // A new source is never guessed: whether it is a cloud decides if VMID is required.
@@ -320,7 +319,12 @@ async fn server(user: &User, mut row: Row<'_>) -> ApiResult<()> {
     let mut ips = Vec::new();
     if !addresses.is_empty() {
         let network_id = row
-            .named_bidx("network", "networks", "name", "SELECT id FROM networks WHERE name_bidx = $1")
+            .named_bidx(
+                "network",
+                "networks",
+                "name",
+                "SELECT id FROM networks WHERE name_bidx = $1",
+            )
             .await?;
         // The first address in the cell is the main one.
         ips.extend(addresses.into_iter().enumerate().map(|(index, address)| AssignedIp {
@@ -473,38 +477,6 @@ importer!(
 );
 importer!(assets, |u: &User| u.can(Permission::AssetsEdit), ASSET_COLUMNS, asset);
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reads_excel_files() {
-        let rows =
-            parse("\u{feff}Name;VMID\r\nweb;'-1\r\n;\r\ndb;007\r\n", &["name", "vmid"]).unwrap();
-        assert_eq!(rows.len(), 2);
-        assert_eq!((rows[0].0, rows[0].1["vmid"].as_str()), (2, "-1"));
-        assert_eq!((rows[1].0, rows[1].1["vmid"].as_str()), (4, "007"));
-        assert!(parse("name,oops\na,b", &["name"]).is_err());
-        assert!(parse("name\n", &["name"]).is_err());
-    }
-
-    #[test]
-    fn spreadsheet_escapes_round_trip() {
-        for value in ["=2+2", " \u{feff}-text", "\tname", "\nabc", "regular", "'quoted"] {
-            assert_eq!(unescape(&crate::security::safe_spreadsheet_cell(value)), value);
-        }
-    }
-
-    #[test]
-    fn reads_ports() {
-        let parsed = ports("443/tcp, 53/UDP,22").unwrap();
-        let shown: Vec<_> = parsed.iter().map(|p| (p.port, p.protocol)).collect();
-        assert_eq!(shown, [(443, Protocol::Tcp), (53, Protocol::Udp), (22, Protocol::Tcp)]);
-        assert!(ports("http").is_err());
-        assert!(ports("1/icmp").is_err());
-    }
-}
-
 async fn template_xlsx(_user: User, Path(kind): Path<String>) -> ApiResult<impl IntoResponse> {
     let (filename, rows): (&str, &[(&str, &str, &str)]) = match kind.as_str() {
         "assets" => (
@@ -586,9 +558,44 @@ async fn template_xlsx(_user: User, Path(kind): Path<String>) -> ApiResult<impl 
     let bytes = book.save_to_buffer()?;
     Ok((
         [
-            (header::CONTENT_TYPE, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet".to_string()),
+            (
+                header::CONTENT_TYPE,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet".to_string(),
+            ),
             (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{filename}\"")),
         ],
         bytes,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_excel_files() {
+        let rows =
+            parse("\u{feff}Name;VMID\r\nweb;'-1\r\n;\r\ndb;007\r\n", &["name", "vmid"]).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!((rows[0].0, rows[0].1["vmid"].as_str()), (2, "-1"));
+        assert_eq!((rows[1].0, rows[1].1["vmid"].as_str()), (4, "007"));
+        assert!(parse("name,oops\na,b", &["name"]).is_err());
+        assert!(parse("name\n", &["name"]).is_err());
+    }
+
+    #[test]
+    fn spreadsheet_escapes_round_trip() {
+        for value in ["=2+2", " \u{feff}-text", "\tname", "\nabc", "regular", "'quoted"] {
+            assert_eq!(unescape(&crate::security::safe_spreadsheet_cell(value)), value);
+        }
+    }
+
+    #[test]
+    fn reads_ports() {
+        let parsed = ports("443/tcp, 53/UDP,22").unwrap();
+        let shown: Vec<_> = parsed.iter().map(|p| (p.port, p.protocol)).collect();
+        assert_eq!(shown, [(443, Protocol::Tcp), (53, Protocol::Udp), (22, Protocol::Tcp)]);
+        assert!(ports("http").is_err());
+        assert!(ports("1/icmp").is_err());
+    }
 }

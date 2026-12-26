@@ -202,7 +202,7 @@ async fn list(
     for map in &mut maps {
         map.name = state.cipher.decrypt_text(&format!("maps.name:{}", map.id), &map.name)?;
     }
-    maps.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    maps.sort_by_key(|a| a.name.to_lowercase());
     Ok(Json(maps))
 }
 
@@ -247,11 +247,15 @@ async fn view(state: &AppState, user: &User, map: MapSummary, version: i32) -> A
             None => None,
         };
         let role = match (row.role, row.role_id) {
-            (Some(v), Some(rid)) => Some(state.cipher.decrypt_text(&format!("catalog.name:{rid}"), &v)?),
+            (Some(v), Some(rid)) => {
+                Some(state.cipher.decrypt_text(&format!("catalog.name:{rid}"), &v)?)
+            }
             _ => None,
         };
         let project = match (row.project, row.project_id) {
-            (Some(v), Some(pid)) => Some(state.cipher.decrypt_text(&format!("projects.code:{pid}"), &v)?),
+            (Some(v), Some(pid)) => {
+                Some(state.cipher.decrypt_text(&format!("projects.code:{pid}"), &v)?)
+            }
             _ => None,
         };
         servers.push(MapServer {
@@ -503,7 +507,16 @@ async fn archive(
     }
     let mut tx = state.db.begin().await?;
     sqlx::query("UPDATE maps SET archived = true WHERE id = $1").bind(id).execute(&mut *tx).await?;
-    audit::record(&state.cipher, &mut tx, Some(&user), "archive", "map", id, json!({ "name": map.name })).await?;
+    audit::record(
+        &state.cipher,
+        &mut tx,
+        Some(&user),
+        "archive",
+        "map",
+        id,
+        json!({ "name": map.name }),
+    )
+    .await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

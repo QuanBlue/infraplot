@@ -97,6 +97,7 @@ impl App {
     }
 
     pub async fn admin(&self) -> String {
+        infraplot::crypto_migrate::encrypt_existing_rows(&self.db, &self.cipher).await.unwrap();
         let password =
             users::create_first_admin(&self.cipher, &self.db, "Boss@Example.com", "Boss").await;
         self.activate("boss@example.com", &password.unwrap()).await
@@ -104,8 +105,40 @@ impl App {
 
     /// Creates an account and returns its id and session cookie.
     pub async fn account(&self, admin: &str, email: &str, role: &str) -> (String, String) {
-        let input = json!({ "email": email, "name": role, "role": role });
+        // Since migration 0003 these test profiles are permission groups on user accounts.
+        let (account_role, permissions): (&str, &[&str]) = match role {
+            "admin" => ("admin", &[]),
+            "it" => (
+                "user",
+                &[
+                    "projects.edit",
+                    "servers.edit",
+                    "maps.edit",
+                    "networks.edit",
+                    "assets.edit",
+                    "reports.edit",
+                ],
+            ),
+            "hr" => ("user", &["assets.edit", "reports.edit"]),
+            "employee" | "project" | "user" => ("user", &[]),
+            _ => panic!("Unknown test profile {role}"),
+        };
+        let input = json!({ "email": email, "name": role, "role": account_role });
         let created = self.call(admin, "POST", "/users", input).await.expect(StatusCode::CREATED);
+        if !permissions.is_empty() {
+            let group = self
+                .call(admin, "POST", "/groups", json!({"name":email,"permissions":permissions}))
+                .await
+                .expect(StatusCode::CREATED);
+            self.call(
+                admin,
+                "PUT",
+                &format!("/groups/{}/members", id(&group)),
+                json!({"user_ids":[created["account"]["id"]]}),
+            )
+            .await
+            .expect(StatusCode::NO_CONTENT);
+        }
         let one_time = created["one_time_password"].as_str().unwrap();
         let cookie = self.activate(email, one_time).await;
         (created["account"]["id"].as_str().unwrap().to_owned(), cookie)

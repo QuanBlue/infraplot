@@ -11,9 +11,11 @@ A backup on the same disk does not survive that disk. Keep these three things on
 
 1. the backup files,
 2. `deploy/secrets/backup.key`, which opens them,
-3. `deploy/secrets/infraplot.key`, which opens saved server credentials and two-factor secrets.
+3. `deploy/secrets/infraplot.key`, which opens [encrypted database fields](encryption.md).
 
-Store the keys apart from the backup files.
+Store the keys apart from the backup files. Retain the master key used when each backup was
+created. `verify-backup` checks the backup file. Restore also checks the database key in a
+staging database before replacing the destination.
 
 ### Copy backups automatically
 

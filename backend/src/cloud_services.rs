@@ -255,16 +255,17 @@ async fn clean(db: &mut PgConnection, project_id: Uuid, input: &mut ServiceInput
 }
 
 pub(crate) async fn project_services(
-    cipher: &crate::crypto::Cipher, db: &mut PgConnection,
+    cipher: &crate::crypto::Cipher,
+    db: &mut PgConnection,
     project_id: Uuid,
 ) -> ApiResult<Vec<ProjectService>> {
-    let services = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT * FROM project_services WHERE project_id = $1 ORDER BY kind, lower(name)) rec",
-    )
-    .bind(project_id)
-    .fetch_all(db)
-    .await?;
-    let mut services:Vec<ProjectService>=cipher.decode_all("project_services",services)?;
-    services.sort_by_key(|r|(r.kind.clone(),r.name.to_lowercase()));
+    let services =
+        sqlx::query_scalar("SELECT to_jsonb(rec) FROM project_services rec WHERE project_id = $1")
+            .bind(project_id)
+            .fetch_all(db)
+            .await?;
+    let mut services: Vec<ProjectService> = cipher.decode_all("project_services", services)?;
+    services.sort_by_key(|r| (r.kind.clone(), r.name.to_lowercase()));
     Ok(services)
 }
 
@@ -275,7 +276,7 @@ async fn list(
 ) -> ApiResult<Json<Vec<ProjectService>>> {
     let mut db = state.db.acquire().await?;
     crate::projects::require_visible(&mut db, &user, project_id).await?;
-    Ok(Json(project_services(&state.cipher,&mut db, project_id).await?))
+    Ok(Json(project_services(&state.cipher, &mut db, project_id).await?))
 }
 
 const DUPLICATE: &str = "Dự án đã có dịch vụ cùng loại mang tên này.";
@@ -307,15 +308,23 @@ async fn create(
     .bind(state.cipher.encrypt_text(&format!("project_services.endpoint:{id}"), &input.endpoint)?)
     .bind(state.cipher.encrypt_text(&format!("project_services.public_ip:{id}"), &input.public_ip)?)
     .bind(input.size_gb)
-    .bind(state.cipher.encrypt_json(&format!("project_services.details:{id}"),&json!(input.details))?)
+    .bind(state.cipher.encrypt_json(&format!("project_services.details:{id}"), &json!(input.details))?)
     .bind(state.cipher.encrypt_text(&format!("project_services.note:{id}"), &input.note)?)
-.bind(state.cipher.index("project_services","name",&input.name))
+    .bind(state.cipher.index("project_services", "name", &input.name))
     .fetch_one(&mut *tx)
     .await
     .map_err(on_duplicate("name", DUPLICATE))?;
-    let row:ProjectService=state.cipher.decode("project_services",row)?;
-    audit::record(&state.cipher, &mut tx, Some(&user), "create", &input.kind, id, json!({ "name": row.name }))
-        .await?;
+    let row: ProjectService = state.cipher.decode("project_services", row)?;
+    audit::record(
+        &state.cipher,
+        &mut tx,
+        Some(&user),
+        "create",
+        &input.kind,
+        id,
+        json!({ "name": row.name }),
+    )
+    .await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(row)))
 }
@@ -340,7 +349,8 @@ async fn update(
     input.data.kind = kind;
     clean(&mut tx, project_id, &mut input.data).await?;
     let data = &input.data;
-    let row = sqlx::query_scalar("UPDATE project_services
+    let row = sqlx::query_scalar(
+        "UPDATE project_services
          SET name = $2, external_id = $3, region = $4, status = $5, vpc_id = $6, subnet_id = $7,
              endpoint = $8, public_ip = $9, size_gb = $10, details = $11, note = $12, name_bidx=$13,
              version = version + 1, updated_at = now()
@@ -349,7 +359,11 @@ async fn update(
     )
     .bind(id)
     .bind(state.cipher.encrypt_text(&format!("project_services.name:{id}"), &data.name)?)
-    .bind(state.cipher.encrypt_text(&format!("project_services.external_id:{id}"), &data.external_id)?)
+    .bind(
+        state
+            .cipher
+            .encrypt_text(&format!("project_services.external_id:{id}"), &data.external_id)?,
+    )
     .bind(state.cipher.encrypt_text(&format!("project_services.region:{id}"), &data.region)?)
     .bind(&data.status)
     .bind(data.vpc_id)
@@ -357,15 +371,27 @@ async fn update(
     .bind(state.cipher.encrypt_text(&format!("project_services.endpoint:{id}"), &data.endpoint)?)
     .bind(state.cipher.encrypt_text(&format!("project_services.public_ip:{id}"), &data.public_ip)?)
     .bind(data.size_gb)
-    .bind(state.cipher.encrypt_json(&format!("project_services.details:{id}"),&json!(data.details))?)
+    .bind(
+        state
+            .cipher
+            .encrypt_json(&format!("project_services.details:{id}"), &json!(data.details))?,
+    )
     .bind(state.cipher.encrypt_text(&format!("project_services.note:{id}"), &data.note)?)
-.bind(state.cipher.index("project_services","name",&data.name))
+    .bind(state.cipher.index("project_services", "name", &data.name))
     .fetch_one(&mut *tx)
     .await
     .map_err(on_duplicate("name", DUPLICATE))?;
-    let row:ProjectService=state.cipher.decode("project_services",row)?;
-    audit::record(&state.cipher, &mut tx, Some(&user), "update", &data.kind, id, json!({ "name": row.name }))
-        .await?;
+    let row: ProjectService = state.cipher.decode("project_services", row)?;
+    audit::record(
+        &state.cipher,
+        &mut tx,
+        Some(&user),
+        "update",
+        &data.kind,
+        id,
+        json!({ "name": row.name }),
+    )
+    .await?;
     tx.commit().await?;
     Ok(Json(row))
 }
@@ -383,7 +409,16 @@ async fn remove(
             .await?;
     require_project_edit(&mut tx, &user, project_id).await?;
     sqlx::query("DELETE FROM project_services WHERE id = $1").bind(id).execute(&mut *tx).await?;
-    audit::record(&state.cipher, &mut tx, Some(&user), "delete", &kind, id, json!({ "name": state.cipher.decrypt_text(&format!("project_services.name:{id}"),&name)? })).await?;
+    audit::record(
+        &state.cipher,
+        &mut tx,
+        Some(&user),
+        "delete",
+        &kind,
+        id,
+        json!({ "name": state.cipher.decrypt_text(&format!("project_services.name:{id}"),&name)? }),
+    )
+    .await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

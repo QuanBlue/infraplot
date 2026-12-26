@@ -1,4 +1,4 @@
-//! Finds servers, projects, assets and contacts by any part of their name or address.
+//! Search the fields visible to this user. Only fetch columns used by search.
 
 use axum::{
     Json, Router,
@@ -57,8 +57,10 @@ async fn search(
 
     // 1. Servers (authorized projects only)
     let raw_servers: Vec<Value> = sqlx::query_scalar(
-        "SELECT to_jsonb(r) FROM server_rows r
-         WHERE $1 OR project_id IN (SELECT project_id FROM project_members WHERE user_id = $2)",
+        "SELECT to_jsonb(r) FROM (
+            SELECT id,name,vmid,ips,primary_ip,project,project_id,project_name,owner,owner_id,bo,bo_id,status
+            FROM server_rows WHERE $1 OR project_id IN (SELECT project_id FROM project_members WHERE user_id = $2)
+        ) r",
     )
     .bind(user.sees_all_projects())
     .bind(user.id)
@@ -67,7 +69,8 @@ async fn search(
     let mut server_matches = Vec::new();
     for raw in raw_servers {
         let row = state.cipher.open_record("servers", raw)?;
-        let id = row["id"].as_str().and_then(|s| Uuid::parse_str(s).ok()).unwrap_or_default();
+        let id =
+            serde_json::from_value(row["id"].clone()).map_err(crate::error::ApiError::internal)?;
         let name = str_field(&row, "name");
         let vmid = str_field(&row, "vmid");
         let ips = str_field(&row, "ips");
@@ -77,7 +80,8 @@ async fn search(
         let owner = str_field(&row, "owner");
         let bo = str_field(&row, "bo");
         let status = str_field(&row, "status");
-        let hay = format!("{name} {vmid} {ips} {project} {project_name} {owner} {bo}").to_lowercase();
+        let hay =
+            format!("{name} {vmid} {ips} {project} {project_name} {owner} {bo}").to_lowercase();
         if hay.contains(&needle) {
             let prefix = name.to_lowercase().starts_with(&needle);
             let retired = status == "retired";
@@ -99,8 +103,10 @@ async fn search(
 
     // 2. Projects (authorized projects only)
     let raw_projects: Vec<Value> = sqlx::query_scalar(
-        "SELECT to_jsonb(p) FROM projects p
-         WHERE $1 OR id IN (SELECT project_id FROM project_members WHERE user_id = $2)",
+        "SELECT to_jsonb(p) FROM (
+            SELECT id,code,name,archived FROM projects
+            WHERE $1 OR id IN (SELECT project_id FROM project_members WHERE user_id = $2)
+        ) p",
     )
     .bind(user.sees_all_projects())
     .bind(user.id)
@@ -109,7 +115,8 @@ async fn search(
     let mut project_matches = Vec::new();
     for raw in raw_projects {
         let row = state.cipher.open_record("projects", raw)?;
-        let id = row["id"].as_str().and_then(|s| Uuid::parse_str(s).ok()).unwrap_or_default();
+        let id =
+            serde_json::from_value(row["id"].clone()).map_err(crate::error::ApiError::internal)?;
         let code = str_field(&row, "code");
         let name = str_field(&row, "name");
         let archived = row["archived"].as_bool().unwrap_or(false);
@@ -127,13 +134,14 @@ async fn search(
 
     // 3. Assets (requires AssetsView permission)
     if user.can(Permission::AssetsView) {
-        let raw_assets: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(r) FROM asset_rows r")
+        let raw_assets: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(r) FROM (SELECT id,tag,serial,model,type,type_id,holder,holder_id FROM asset_rows) r")
             .fetch_all(&state.db)
             .await?;
         let mut asset_matches = Vec::new();
         for raw in raw_assets {
             let row = state.cipher.open_record("assets", raw)?;
-            let id = row["id"].as_str().and_then(|s| Uuid::parse_str(s).ok()).unwrap_or_default();
+            let id = serde_json::from_value(row["id"].clone())
+                .map_err(crate::error::ApiError::internal)?;
             let tag = str_field(&row, "tag");
             let serial = str_field(&row, "serial");
             let model = str_field(&row, "model");

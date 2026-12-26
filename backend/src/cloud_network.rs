@@ -55,7 +55,8 @@ pub(crate) async fn require_project_edit(
 }
 
 async fn require_project_vpc(
-    cipher: &crate::crypto::Cipher, db: &mut PgConnection,
+    cipher: &crate::crypto::Cipher,
+    db: &mut PgConnection,
     project_id: Uuid,
     field: &'static str,
     vpc_label: &str,
@@ -64,13 +65,22 @@ async fn require_project_vpc(
     if trimmed.is_empty() {
         return Err(ApiError::invalid(field, "Hãy tạo và chọn VPC của dự án trước."));
     }
-    let candidates:Vec<(Uuid,String,String)>=sqlx::query_as("SELECT id,name,cidr FROM project_vpcs WHERE project_id=$1").bind(project_id).fetch_all(db).await?;
-    let mut exists=false;
-    for (id,name,cidr) in candidates {
-        let name=cipher.decrypt_text(&format!("project_vpcs.name:{id}"),&name)?;
-        let cidr=cipher.decrypt_text(&format!("project_vpcs.cidr:{id}"),&cidr)?;
-        let wanted=trimmed.to_lowercase();
-        if wanted==name.to_lowercase() || (!cidr.is_empty() && wanted==format!("{name} ({cidr})").to_lowercase()) {exists=true;break;}
+    let candidates: Vec<(Uuid, String, String)> =
+        sqlx::query_as("SELECT id,name,cidr FROM project_vpcs WHERE project_id=$1")
+            .bind(project_id)
+            .fetch_all(db)
+            .await?;
+    let mut exists = false;
+    for (id, name, cidr) in candidates {
+        let name = cipher.decrypt_text(&format!("project_vpcs.name:{id}"), &name)?;
+        let cidr = cipher.decrypt_text(&format!("project_vpcs.cidr:{id}"), &cidr)?;
+        let wanted = trimmed.to_lowercase();
+        if wanted == name.to_lowercase()
+            || (!cidr.is_empty() && wanted == format!("{name} ({cidr})").to_lowercase())
+        {
+            exists = true;
+            break;
+        }
     }
     if exists {
         Ok(())
@@ -143,12 +153,13 @@ async fn list_vpcs(
 ) -> ApiResult<Json<Vec<ProjectVpc>>> {
     let mut db = state.db.acquire().await?;
     crate::projects::require_visible(&mut db, &user, project_id).await?;
-    let rows = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT * FROM project_vpcs WHERE project_id = $1 ORDER BY lower(name)) rec")
+    let rows =
+        sqlx::query_scalar("SELECT to_jsonb(rec) FROM project_vpcs rec WHERE project_id = $1")
             .bind(project_id)
             .fetch_all(&mut *db)
             .await?;
-    let mut rows:Vec<ProjectVpc>=state.cipher.decode_all("project_vpcs",rows)?;
-    rows.sort_by_key(|r|r.name.to_lowercase());
+    let mut rows: Vec<ProjectVpc> = state.cipher.decode_all("project_vpcs", rows)?;
+    rows.sort_by_key(|r| r.name.to_lowercase());
     Ok(Json(rows))
 }
 
@@ -177,8 +188,10 @@ async fn create_vpc(
     .bind(state.cipher.encrypt_text(&format!("project_vpcs.note:{id}"), &input.note)?)
     .fetch_one(&mut *tx)
     .await?;
-    let row:ProjectVpc=state.cipher.decode("project_vpcs",row)?;
-    audit::record(&state.cipher, &mut tx,
+    let row: ProjectVpc = state.cipher.decode("project_vpcs", row)?;
+    audit::record(
+        &state.cipher,
+        &mut tx,
         Some(&user),
         "create",
         "vpc",
@@ -207,7 +220,8 @@ async fn update_vpc(
     if version != input.version {
         return Err(ApiError::Stale);
     }
-    let row = sqlx::query_scalar("UPDATE project_vpcs
+    let row = sqlx::query_scalar(
+        "UPDATE project_vpcs
          SET name = $2, provider = $3, region = $4, vpc_id = $5, cidr = $6, subnets = $7, note = $8,
              version = version + 1, updated_at = now()
          WHERE id = $1
@@ -223,8 +237,10 @@ async fn update_vpc(
     .bind(state.cipher.encrypt_text(&format!("project_vpcs.note:{id}"), &input.data.note)?)
     .fetch_one(&mut *tx)
     .await?;
-    let row:ProjectVpc=state.cipher.decode("project_vpcs",row)?;
-    audit::record(&state.cipher, &mut tx,
+    let row: ProjectVpc = state.cipher.decode("project_vpcs", row)?;
+    audit::record(
+        &state.cipher,
+        &mut tx,
         Some(&user),
         "update",
         "vpc",
@@ -249,7 +265,16 @@ async fn delete_vpc(
             .await?;
     require_project_edit(&mut tx, &user, project_id).await?;
     sqlx::query("DELETE FROM project_vpcs WHERE id = $1").bind(id).execute(&mut *tx).await?;
-    audit::record(&state.cipher, &mut tx, Some(&user), "delete", "vpc", id, json!({ "name": state.cipher.decrypt_text(&format!("project_vpcs.name:{id}"),&name)? })).await?;
+    audit::record(
+        &state.cipher,
+        &mut tx,
+        Some(&user),
+        "delete",
+        "vpc",
+        id,
+        json!({ "name": state.cipher.decrypt_text(&format!("project_vpcs.name:{id}"),&name)? }),
+    )
+    .await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -281,7 +306,11 @@ pub struct SubnetInput {
     pub note: String,
 }
 
-async fn project_subnets(cipher: &crate::crypto::Cipher, db: &mut PgConnection, project_id: Uuid) -> ApiResult<Vec<ProjectSubnet>> {
+async fn project_subnets(
+    cipher: &crate::crypto::Cipher,
+    db: &mut PgConnection,
+    project_id: Uuid,
+) -> ApiResult<Vec<ProjectSubnet>> {
     let subnets = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT p.id, v.id AS vpc_id, v.name AS vpc_name, p.network_id, p.name, p.external_id,
                 p.cidr::text AS cidr, p.note
          FROM prefixes p JOIN project_vpcs v ON v.id = p.vpc_id
@@ -290,8 +319,8 @@ async fn project_subnets(cipher: &crate::crypto::Cipher, db: &mut PgConnection, 
     .bind(project_id)
     .fetch_all(db)
     .await?;
-    let mut subnets:Vec<ProjectSubnet>=cipher.decode_all("prefixes",subnets)?;
-    subnets.sort_by_key(|r|r.vpc_name.to_lowercase());
+    let mut subnets: Vec<ProjectSubnet> = cipher.decode_all("prefixes", subnets)?;
+    subnets.sort_by_key(|r| r.vpc_name.to_lowercase());
     Ok(subnets)
 }
 
@@ -302,7 +331,7 @@ async fn list_subnets(
 ) -> ApiResult<Json<Vec<ProjectSubnet>>> {
     let mut db = state.db.acquire().await?;
     crate::projects::require_visible(&mut db, &user, project_id).await?;
-    Ok(Json(project_subnets(&state.cipher,&mut db, project_id).await?))
+    Ok(Json(project_subnets(&state.cipher, &mut db, project_id).await?))
 }
 
 /// Each VPC gets its own network in IP management the first time it has a subnet.
@@ -333,9 +362,11 @@ async fn create_subnet(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| ApiError::invalid("vpc_id", "VPC không thuộc dự án này."))?;
-    let vpc_name=state.cipher.decrypt_text(&format!("project_vpcs.name:{}",input.vpc_id),&vpc_name)?;
-    let vpc_cidr=state.cipher.decrypt_text(&format!("project_vpcs.cidr:{}",input.vpc_id),&vpc_cidr)?;
-    let code=state.cipher.decrypt_text(&format!("projects.code:{project_id}"),&code)?;
+    let vpc_name =
+        state.cipher.decrypt_text(&format!("project_vpcs.name:{}", input.vpc_id), &vpc_name)?;
+    let vpc_cidr =
+        state.cipher.decrypt_text(&format!("project_vpcs.cidr:{}", input.vpc_id), &vpc_cidr)?;
+    let code = state.cipher.decrypt_text(&format!("projects.code:{project_id}"), &code)?;
     if !vpc_cidr.is_empty() {
         let inside: bool = sqlx::query_scalar("SELECT $1::cidr <<= $2::cidr")
             .bind(&cidr)
@@ -367,17 +398,17 @@ async fn create_subnet(
     let network_id = match existing {
         Some(id) => id,
         None => {
-            let network=Uuid::now_v7();
-            let label=format!("{code} · {vpc_name}");
+            let network = Uuid::now_v7();
+            let label = format!("{code} · {vpc_name}");
             sqlx::query_scalar(
                 "INSERT INTO networks (id, name, note,name_bidx) VALUES ($1,$2,$3,$4)
                  ON CONFLICT (name_bidx) DO UPDATE SET note = networks.note
                  RETURNING id",
             )
             .bind(network)
-            .bind(state.cipher.encrypt_text(&format!("networks.name:{network}"),&label)?)
-            .bind(state.cipher.encrypt_text(&format!("networks.note:{network}"),"VPC")?)
-            .bind(state.cipher.index("networks","name",&label))
+            .bind(state.cipher.encrypt_text(&format!("networks.name:{network}"), &label)?)
+            .bind(state.cipher.encrypt_text(&format!("networks.note:{network}"), "VPC")?)
+            .bind(state.cipher.index("networks", "name", &label))
             .fetch_one(&mut *tx)
             .await?
         }
@@ -398,7 +429,9 @@ async fn create_subnet(
     .execute(&mut *tx)
     .await
     .map_err(on_duplicate("cidr", "Dải IP này đã có trong vùng mạng."))?;
-    audit::record(&state.cipher, &mut tx,
+    audit::record(
+        &state.cipher,
+        &mut tx,
         Some(&user),
         "create",
         "subnet",
@@ -433,7 +466,16 @@ async fn delete_subnet(
         ));
     }
     sqlx::query("DELETE FROM prefixes WHERE id = $1").bind(id).execute(&mut *tx).await?;
-    audit::record(&state.cipher, &mut tx, Some(&user), "delete", "subnet", id, json!({ "name": state.cipher.decrypt_text(&format!("prefixes.name:{id}"),&name)? })).await?;
+    audit::record(
+        &state.cipher,
+        &mut tx,
+        Some(&user),
+        "delete",
+        "subnet",
+        id,
+        json!({ "name": state.cipher.decrypt_text(&format!("prefixes.name:{id}"),&name)? }),
+    )
+    .await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -500,12 +542,13 @@ async fn list_peerings(
 ) -> ApiResult<Json<Vec<ProjectPeering>>> {
     let mut db = state.db.acquire().await?;
     crate::projects::require_visible(&mut db, &user, project_id).await?;
-    let rows = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT * FROM project_peerings WHERE project_id = $1 ORDER BY lower(name)) rec")
+    let rows =
+        sqlx::query_scalar("SELECT to_jsonb(rec) FROM project_peerings rec WHERE project_id = $1")
             .bind(project_id)
             .fetch_all(&mut *db)
             .await?;
-    let mut rows:Vec<ProjectPeering>=state.cipher.decode_all("project_peerings",rows)?;
-    rows.sort_by_key(|r|r.name.to_lowercase());
+    let mut rows: Vec<ProjectPeering> = state.cipher.decode_all("project_peerings", rows)?;
+    rows.sort_by_key(|r| r.name.to_lowercase());
     Ok(Json(rows))
 }
 
@@ -519,7 +562,7 @@ async fn create_peering(
     require_project_edit(&mut tx, &user, project_id).await?;
     clean_peering(&mut input)?;
     let id = Uuid::now_v7();
-    require_project_vpc(&state.cipher,&mut tx, project_id, "local_vpc", &input.local_vpc).await?;
+    require_project_vpc(&state.cipher, &mut tx, project_id, "local_vpc", &input.local_vpc).await?;
     let row = sqlx::query_scalar("INSERT INTO project_peerings (id, project_id, name, kind, local_vpc, remote_vpc, remote_cidr, status, note)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          RETURNING to_jsonb(project_peerings)",
@@ -535,9 +578,17 @@ async fn create_peering(
     .bind(state.cipher.encrypt_text(&format!("project_peerings.note:{id}"), &input.note)?)
     .fetch_one(&mut *tx)
     .await?;
-    let row:ProjectPeering=state.cipher.decode("project_peerings",row)?;
-    audit::record(&state.cipher, &mut tx, Some(&user), "create", "peering", id, json!({ "name": row.name }))
-        .await?;
+    let row: ProjectPeering = state.cipher.decode("project_peerings", row)?;
+    audit::record(
+        &state.cipher,
+        &mut tx,
+        Some(&user),
+        "create",
+        "peering",
+        id,
+        json!({ "name": row.name }),
+    )
+    .await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(row)))
 }
@@ -556,11 +607,13 @@ async fn update_peering(
             .fetch_one(&mut *tx)
             .await?;
     require_project_edit(&mut tx, &user, project_id).await?;
-    require_project_vpc(&state.cipher,&mut tx, project_id, "local_vpc", &input.data.local_vpc).await?;
+    require_project_vpc(&state.cipher, &mut tx, project_id, "local_vpc", &input.data.local_vpc)
+        .await?;
     if version != input.version {
         return Err(ApiError::Stale);
     }
-    let row = sqlx::query_scalar("UPDATE project_peerings
+    let row = sqlx::query_scalar(
+        "UPDATE project_peerings
          SET name = $2, kind = $3, local_vpc = $4, remote_vpc = $5, remote_cidr = $6,
              status = $7, note = $8, version = version + 1, updated_at = now()
          WHERE id = $1
@@ -569,16 +622,36 @@ async fn update_peering(
     .bind(id)
     .bind(state.cipher.encrypt_text(&format!("project_peerings.name:{id}"), &input.data.name)?)
     .bind(&input.data.kind)
-    .bind(state.cipher.encrypt_text(&format!("project_peerings.local_vpc:{id}"), &input.data.local_vpc)?)
-    .bind(state.cipher.encrypt_text(&format!("project_peerings.remote_vpc:{id}"), &input.data.remote_vpc)?)
-    .bind(state.cipher.encrypt_text(&format!("project_peerings.remote_cidr:{id}"), &input.data.remote_cidr)?)
+    .bind(
+        state
+            .cipher
+            .encrypt_text(&format!("project_peerings.local_vpc:{id}"), &input.data.local_vpc)?,
+    )
+    .bind(
+        state
+            .cipher
+            .encrypt_text(&format!("project_peerings.remote_vpc:{id}"), &input.data.remote_vpc)?,
+    )
+    .bind(
+        state
+            .cipher
+            .encrypt_text(&format!("project_peerings.remote_cidr:{id}"), &input.data.remote_cidr)?,
+    )
     .bind(&input.data.status)
     .bind(state.cipher.encrypt_text(&format!("project_peerings.note:{id}"), &input.data.note)?)
     .fetch_one(&mut *tx)
     .await?;
-    let row:ProjectPeering=state.cipher.decode("project_peerings",row)?;
-    audit::record(&state.cipher, &mut tx, Some(&user), "update", "peering", id, json!({ "name": row.name }))
-        .await?;
+    let row: ProjectPeering = state.cipher.decode("project_peerings", row)?;
+    audit::record(
+        &state.cipher,
+        &mut tx,
+        Some(&user),
+        "update",
+        "peering",
+        id,
+        json!({ "name": row.name }),
+    )
+    .await?;
     tx.commit().await?;
     Ok(Json(row))
 }
@@ -596,7 +669,16 @@ async fn delete_peering(
             .await?;
     require_project_edit(&mut tx, &user, project_id).await?;
     sqlx::query("DELETE FROM project_peerings WHERE id = $1").bind(id).execute(&mut *tx).await?;
-    audit::record(&state.cipher, &mut tx, Some(&user), "delete", "peering", id, json!({ "name": state.cipher.decrypt_text(&format!("project_peerings.name:{id}"),&name)? })).await?;
+    audit::record(
+        &state.cipher,
+        &mut tx,
+        Some(&user),
+        "delete",
+        "peering",
+        id,
+        json!({ "name": state.cipher.decrypt_text(&format!("project_peerings.name:{id}"),&name)? }),
+    )
+    .await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -673,18 +755,19 @@ fn clean_sg(input: &mut SecurityGroupInput) -> ApiResult<()> {
 }
 
 async fn validate_sg_rules(
-    cipher: &crate::crypto::Cipher, db: &mut PgConnection,
+    cipher: &crate::crypto::Cipher,
+    db: &mut PgConnection,
     project_id: Uuid,
     rules: &[SgRule],
 ) -> ApiResult<()> {
-    let mut sg_refs: Vec<(Uuid,String, String)> =
+    let mut sg_refs: Vec<(Uuid, String, String)> =
         sqlx::query_as("SELECT id,name, sg_id FROM project_security_groups WHERE project_id = $1")
             .bind(project_id)
             .fetch_all(db)
             .await?;
-    for (id,name,sg_id) in &mut sg_refs {
-        *name=cipher.decrypt_text(&format!("project_security_groups.name:{id}"),name)?;
-        *sg_id=cipher.decrypt_text(&format!("project_security_groups.sg_id:{id}"),sg_id)?;
+    for (id, name, sg_id) in &mut sg_refs {
+        *name = cipher.decrypt_text(&format!("project_security_groups.name:{id}"), name)?;
+        *sg_id = cipher.decrypt_text(&format!("project_security_groups.sg_id:{id}"), sg_id)?;
     }
     for r in rules {
         let target = r.cidr_or_sg.trim();
@@ -693,7 +776,7 @@ async fn validate_sg_rules(
         }
         let is_cidr = ipam::check_cidr("rules", target).is_ok();
         let is_ip = ipam::parse_ip("rules", target).is_ok();
-        let is_sg = sg_refs.iter().any(|(_,name, sg_id)| {
+        let is_sg = sg_refs.iter().any(|(_, name, sg_id)| {
             target.eq_ignore_ascii_case(name)
                 || (!sg_id.is_empty()
                     && (target.eq_ignore_ascii_case(sg_id)
@@ -718,13 +801,15 @@ async fn list_sgs(
 ) -> ApiResult<Json<Vec<ProjectSecurityGroup>>> {
     let mut db = state.db.acquire().await?;
     crate::projects::require_visible(&mut db, &user, project_id).await?;
-    let rows = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT * FROM project_security_groups WHERE project_id = $1 ORDER BY lower(name)) rec",
+    let rows = sqlx::query_scalar(
+        "SELECT to_jsonb(rec) FROM project_security_groups rec WHERE project_id = $1",
     )
     .bind(project_id)
     .fetch_all(&mut *db)
     .await?;
-    let mut rows:Vec<ProjectSecurityGroup>=state.cipher.decode_all("project_security_groups",rows)?;
-    rows.sort_by_key(|r|r.name.to_lowercase());
+    let mut rows: Vec<ProjectSecurityGroup> =
+        state.cipher.decode_all("project_security_groups", rows)?;
+    rows.sort_by_key(|r| r.name.to_lowercase());
     Ok(Json(rows))
 }
 
@@ -741,9 +826,10 @@ async fn create_sg(
     let rules_json =
         serde_json::to_value(&input.rules).map_err(|_| ApiError::internal("json error"))?;
     if !input.vpc_name.is_empty() {
-        require_project_vpc(&state.cipher,&mut tx, project_id, "vpc_name", &input.vpc_name).await?;
+        require_project_vpc(&state.cipher, &mut tx, project_id, "vpc_name", &input.vpc_name)
+            .await?;
     }
-    validate_sg_rules(&state.cipher,&mut tx, project_id, &input.rules).await?;
+    validate_sg_rules(&state.cipher, &mut tx, project_id, &input.rules).await?;
     let row = sqlx::query_scalar("INSERT INTO project_security_groups (id, project_id, name, sg_id, vpc_name, description, rules)
          VALUES ($1, $2, $3, $4, $5, $6, $7)
          RETURNING to_jsonb(project_security_groups)",
@@ -757,8 +843,10 @@ async fn create_sg(
     .bind(state.cipher.encrypt_json(&format!("project_security_groups.rules:{id}"),&rules_json)?)
     .fetch_one(&mut *tx)
     .await?;
-    let row:ProjectSecurityGroup=state.cipher.decode("project_security_groups",row)?;
-    audit::record(&state.cipher, &mut tx,
+    let row: ProjectSecurityGroup = state.cipher.decode("project_security_groups", row)?;
+    audit::record(
+        &state.cipher,
+        &mut tx,
         Some(&user),
         "create",
         "security_group",
@@ -788,28 +876,48 @@ async fn update_sg(
     .await?;
     require_project_edit(&mut tx, &user, project_id).await?;
     if !input.data.vpc_name.is_empty() {
-        require_project_vpc(&state.cipher,&mut tx, project_id, "vpc_name", &input.data.vpc_name).await?;
+        require_project_vpc(&state.cipher, &mut tx, project_id, "vpc_name", &input.data.vpc_name)
+            .await?;
     }
-    validate_sg_rules(&state.cipher,&mut tx, project_id, &input.data.rules).await?;
+    validate_sg_rules(&state.cipher, &mut tx, project_id, &input.data.rules).await?;
     if version != input.version {
         return Err(ApiError::Stale);
     }
-    let row = sqlx::query_scalar("UPDATE project_security_groups
+    let row = sqlx::query_scalar(
+        "UPDATE project_security_groups
          SET name = $2, sg_id = $3, vpc_name = $4, description = $5, rules = $6,
              version = version + 1, updated_at = now()
          WHERE id = $1
          RETURNING to_jsonb(project_security_groups)",
     )
     .bind(id)
-    .bind(state.cipher.encrypt_text(&format!("project_security_groups.name:{id}"), &input.data.name)?)
-    .bind(state.cipher.encrypt_text(&format!("project_security_groups.sg_id:{id}"), &input.data.sg_id)?)
-    .bind(state.cipher.encrypt_text(&format!("project_security_groups.vpc_name:{id}"), &input.data.vpc_name)?)
-    .bind(state.cipher.encrypt_text(&format!("project_security_groups.description:{id}"), &input.data.description)?)
-    .bind(state.cipher.encrypt_json(&format!("project_security_groups.rules:{id}"),&rules_json)?)
+    .bind(
+        state
+            .cipher
+            .encrypt_text(&format!("project_security_groups.name:{id}"), &input.data.name)?,
+    )
+    .bind(
+        state
+            .cipher
+            .encrypt_text(&format!("project_security_groups.sg_id:{id}"), &input.data.sg_id)?,
+    )
+    .bind(
+        state.cipher.encrypt_text(
+            &format!("project_security_groups.vpc_name:{id}"),
+            &input.data.vpc_name,
+        )?,
+    )
+    .bind(state.cipher.encrypt_text(
+        &format!("project_security_groups.description:{id}"),
+        &input.data.description,
+    )?)
+    .bind(state.cipher.encrypt_json(&format!("project_security_groups.rules:{id}"), &rules_json)?)
     .fetch_one(&mut *tx)
     .await?;
-    let row:ProjectSecurityGroup=state.cipher.decode("project_security_groups",row)?;
-    audit::record(&state.cipher, &mut tx,
+    let row: ProjectSecurityGroup = state.cipher.decode("project_security_groups", row)?;
+    audit::record(
+        &state.cipher,
+        &mut tx,
         Some(&user),
         "update",
         "security_group",
@@ -882,12 +990,13 @@ async fn export_cloud_xlsx(
         .set_font_color(Color::RGB(0x0F172A));
 
     if section == "all" || section == "vpcs" {
-        let rows = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT * FROM project_vpcs WHERE project_id = $1 ORDER BY lower(name)) rec")
+        let rows =
+            sqlx::query_scalar("SELECT to_jsonb(rec) FROM project_vpcs rec WHERE project_id = $1")
                 .bind(project_id)
                 .fetch_all(&mut *db)
                 .await?;
-    let mut rows:Vec<ProjectVpc>=state.cipher.decode_all("project_vpcs",rows)?;
-    rows.sort_by_key(|r|r.name.to_lowercase());
+        let mut rows: Vec<ProjectVpc> = state.cipher.decode_all("project_vpcs", rows)?;
+        rows.sort_by_key(|r| r.name.to_lowercase());
         let sheet = book.add_worksheet();
         sheet.set_name("VPC_Subnets")?;
         for (c, h) in
@@ -911,7 +1020,7 @@ async fn export_cloud_xlsx(
         sheet.autofit();
     }
     if matches!(section, "all" | "vpcs" | "subnets") {
-        let subnets = project_subnets(&state.cipher,&mut db, project_id).await?;
+        let subnets = project_subnets(&state.cipher, &mut db, project_id).await?;
         let sheet = book.add_worksheet();
         sheet.set_name("Subnets")?;
         for (c, h) in ["STT", "Subnet", "Subnet ID", "VPC", "CIDR", "Ghi chú"].iter().enumerate() {
@@ -930,13 +1039,14 @@ async fn export_cloud_xlsx(
     }
 
     if section == "all" || section == "peerings" {
-        let rows = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT * FROM project_peerings WHERE project_id = $1 ORDER BY lower(name)) rec",
+        let rows = sqlx::query_scalar(
+            "SELECT to_jsonb(rec) FROM project_peerings rec WHERE project_id = $1",
         )
         .bind(project_id)
         .fetch_all(&mut *db)
         .await?;
-    let mut rows:Vec<ProjectPeering>=state.cipher.decode_all("project_peerings",rows)?;
-    rows.sort_by_key(|r|r.name.to_lowercase());
+        let mut rows: Vec<ProjectPeering> = state.cipher.decode_all("project_peerings", rows)?;
+        rows.sort_by_key(|r| r.name.to_lowercase());
         let sheet = book.add_worksheet();
         sheet.set_name("VPC_Peering")?;
         for (c, h) in [
@@ -969,13 +1079,15 @@ async fn export_cloud_xlsx(
     }
 
     if section == "all" || section == "sgs" {
-        let rows = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT * FROM project_security_groups WHERE project_id = $1 ORDER BY lower(name)) rec",
+        let rows = sqlx::query_scalar(
+            "SELECT to_jsonb(rec) FROM project_security_groups rec WHERE project_id = $1",
         )
         .bind(project_id)
         .fetch_all(&mut *db)
         .await?;
-    let mut rows:Vec<ProjectSecurityGroup>=state.cipher.decode_all("project_security_groups",rows)?;
-    rows.sort_by_key(|r|r.name.to_lowercase());
+        let mut rows: Vec<ProjectSecurityGroup> =
+            state.cipher.decode_all("project_security_groups", rows)?;
+        rows.sort_by_key(|r| r.name.to_lowercase());
         let sheet = book.add_worksheet();
         sheet.set_name("Security_Groups")?;
         for (c, h) in [
@@ -1032,20 +1144,24 @@ async fn export_cloud_xlsx(
         sheet.autofit();
     }
 
-    let services = cloud_services::project_services(&state.cipher,&mut db, project_id).await?;
+    let services = cloud_services::project_services(&state.cipher, &mut db, project_id).await?;
     let mut vpc_names: Vec<(Uuid, String)> =
         sqlx::query_as("SELECT id, name FROM project_vpcs WHERE project_id = $1")
             .bind(project_id)
             .fetch_all(&mut *db)
             .await?;
-    let subnet_names = project_subnets(&state.cipher,&mut db, project_id).await?;
+    let subnet_names = project_subnets(&state.cipher, &mut db, project_id).await?;
     let mut server_names: Vec<(Uuid, String)> =
         sqlx::query_as("SELECT id, name FROM servers WHERE project_id = $1")
             .bind(project_id)
             .fetch_all(&mut *db)
             .await?;
-    for (id,name) in &mut vpc_names { *name=state.cipher.decrypt_text(&format!("project_vpcs.name:{id}"),name)?; }
-    for (id,name) in &mut server_names { *name=state.cipher.decrypt_text(&format!("servers.name:{id}"),name)?; }
+    for (id, name) in &mut vpc_names {
+        *name = state.cipher.decrypt_text(&format!("project_vpcs.name:{id}"), name)?;
+    }
+    for (id, name) in &mut server_names {
+        *name = state.cipher.decrypt_text(&format!("servers.name:{id}"), name)?;
+    }
     for (kind, title) in [
         ("load_balancer", "Load_Balancer"),
         ("object_storage", "Object_Storage"),

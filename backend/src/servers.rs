@@ -275,15 +275,13 @@ impl ServerInput {
         }
         self.access = text("access", &self.access, 0, 5000)?;
         self.note = text("note", &self.note, 0, 5000)?;
-        for (field, value) in
-            [
+        for (field, value) in [
             ("cpu", self.cpu),
             ("ram_gb", self.ram_gb),
             ("disk_gb", self.disk_gb),
             ("gpu", self.gpu),
             ("gpu_ram_gb", self.gpu_ram_gb),
-        ]
-        {
+        ] {
             if value.is_some_and(|n| n < 1) {
                 return Err(ApiError::invalid(field, "Phải lớn hơn 0."));
             }
@@ -316,9 +314,15 @@ impl ServerInput {
                 return Err(ApiError::invalid("disks", "Dung lượng ổ đĩa phải lớn hơn 0 GB."));
             }
         }
-        self.disks.retain(|d| !d.disk_id.is_empty() || !d.partition.is_empty() || d.size_gb.is_some() || !d.note.is_empty());
+        self.disks.retain(|d| {
+            !d.disk_id.is_empty()
+                || !d.partition.is_empty()
+                || d.size_gb.is_some()
+                || !d.note.is_empty()
+        });
         if !self.disks.is_empty() {
-            let total: i32 = self.disks.iter().filter_map(|d| d.size_gb).fold(0, i32::saturating_add);
+            let total: i32 =
+                self.disks.iter().filter_map(|d| d.size_gb).fold(0, i32::saturating_add);
             self.disk_gb = (total > 0).then_some(total);
         }
         Ok(())
@@ -326,16 +330,16 @@ impl ServerInput {
 }
 
 async fn list(user: User, State(state): State<AppState>) -> ApiResult<Json<Vec<ServerRow>>> {
-    let servers = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT * FROM server_rows
-         WHERE $1 OR project_id IN (SELECT project_id FROM project_members WHERE user_id = $2)
-         ORDER BY lower(name), id) rec",
+    let servers = sqlx::query_scalar(
+        "SELECT to_jsonb(rec) FROM server_rows rec
+         WHERE $1 OR project_id IN (SELECT project_id FROM project_members WHERE user_id = $2)",
     )
     .bind(user.sees_all_projects())
     .bind(user.id)
     .fetch_all(&state.db)
     .await?;
-    let mut servers:Vec<ServerRow>=state.cipher.decode_all("servers",servers)?;
-    servers.sort_by_key(|r|(r.name.to_lowercase(),r.id));
+    let mut servers: Vec<ServerRow> = state.cipher.decode_all("servers", servers)?;
+    servers.sort_by_key(|r| (r.name.to_lowercase(), r.id));
     Ok(Json(servers))
 }
 
@@ -353,37 +357,42 @@ pub async fn require_visible(db: &mut PgConnection, user: &User, id: Uuid) -> Ap
     Ok(project_id)
 }
 
-async fn detail(cipher: &crate::crypto::Cipher, db: &mut PgConnection, user: &User, id: Uuid) -> ApiResult<ServerDetail> {
+async fn detail(
+    cipher: &crate::crypto::Cipher,
+    db: &mut PgConnection,
+    user: &User,
+    id: Uuid,
+) -> ApiResult<ServerDetail> {
     require_visible(db, user, id).await?;
-    let server = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT * FROM server_rows WHERE id = $1) rec")
+    let server = sqlx::query_scalar("SELECT to_jsonb(rec) FROM server_rows rec WHERE id = $1")
         .bind(id)
         .fetch_one(&mut *db)
         .await?;
-    let server:ServerRow=cipher.decode("servers",server)?;
+    let server: ServerRow = cipher.decode("servers", server)?;
     let ports = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT server_id,port, protocol, service, allowed_from FROM server_ports WHERE server_id = $1
          ORDER BY port, protocol) rec",
     )
     .bind(id)
     .fetch_all(&mut *db)
     .await?;
-    let ports:Vec<Port>=cipher.decode_all("server_ports",ports)?;
+    let ports: Vec<Port> = cipher.decode_all("server_ports", ports)?;
     let disks = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT id,disk_id, partition, size_gb, kind, note FROM server_disks
-         WHERE server_id = $1 ORDER BY sort_order, disk_id, partition) rec",
+         WHERE server_id = $1 ORDER BY sort_order) rec",
     )
     .bind(id)
     .fetch_all(&mut *db)
     .await?;
-    let disks:Vec<ServerDisk>=cipher.decode_all("server_disks",disks)?;
+    let disks: Vec<ServerDisk> = cipher.decode_all("server_disks", disks)?;
     let mut linked = Vec::new();
     for sql in [
         "SELECT d.depends_on_id AS server_id, d.note, s.name, s.primary_ip
          FROM server_dependencies d LEFT JOIN server_rows s ON s.id = d.depends_on_id
             AND ($1 OR s.project_id IN (SELECT project_id FROM project_members WHERE user_id = $2))
-         WHERE d.server_id = $3 ORDER BY lower(s.name)",
+         WHERE d.server_id = $3",
         "SELECT d.server_id, d.note, s.name, s.primary_ip
          FROM server_dependencies d LEFT JOIN server_rows s ON s.id = d.server_id
             AND ($1 OR s.project_id IN (SELECT project_id FROM project_members WHERE user_id = $2))
-         WHERE d.depends_on_id = $3 ORDER BY lower(s.name)",
+         WHERE d.depends_on_id = $3",
     ] {
         let mut rows: Vec<LinkedServer> = sqlx::query_as(sql)
             .bind(user.sees_all_projects())
@@ -392,16 +401,19 @@ async fn detail(cipher: &crate::crypto::Cipher, db: &mut PgConnection, user: &Us
             .fetch_all(&mut *db)
             .await?;
         for row in &mut rows {
-            let (from,to)=if linked.is_empty(){(id,row.server_id)}else{(row.server_id,id)};
-            row.note=cipher.decrypt_text(&format!("server_dependencies.note:{from}:{to}"),&row.note)?;
-            row.name=cipher.decrypt_opt(&format!("servers.name:{}",row.server_id),row.name.as_deref())?;
+            let (from, to) =
+                if linked.is_empty() { (id, row.server_id) } else { (row.server_id, id) };
+            row.note =
+                cipher.decrypt_text(&format!("server_dependencies.note:{from}:{to}"), &row.note)?;
+            row.name = cipher
+                .decrypt_opt(&format!("servers.name:{}", row.server_id), row.name.as_deref())?;
         }
-        rows.sort_by_key(|r|(r.name.is_none(),r.name.as_ref().map(|n|n.to_lowercase())));
+        rows.sort_by_key(|r| (r.name.is_none(), r.name.as_ref().map(|n| n.to_lowercase())));
         linked.push(rows);
     }
     let used_by = linked.pop().unwrap_or_default();
     let depends_on = linked.pop().unwrap_or_default();
-    let ips = ipam::assigned(cipher,db, IpOwner::Server(id)).await?;
+    let ips = ipam::assigned(cipher, db, IpOwner::Server(id)).await?;
     Ok(ServerDetail { server, ips, ports, disks, depends_on, used_by })
 }
 
@@ -410,24 +422,35 @@ async fn read(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> ApiResult<Json<ServerDetail>> {
-    Ok(Json(detail(&state.cipher,&mut *state.db.acquire().await?, &user, id).await?))
+    Ok(Json(detail(&state.cipher, &mut *state.db.acquire().await?, &user, id).await?))
 }
 
 /// What the audit log keeps about a server.
-async fn snapshot(cipher: &crate::crypto::Cipher, db: &mut PgConnection, id: Uuid) -> ApiResult<Value> {
-    let stored=sqlx::query_scalar("SELECT to_jsonb(r) FROM server_rows r WHERE id=$1").bind(id).fetch_one(&mut *db).await?;
-    let mut row=cipher.open_record("servers",stored)?;
+async fn snapshot(
+    cipher: &crate::crypto::Cipher,
+    db: &mut PgConnection,
+    id: Uuid,
+) -> ApiResult<Value> {
+    let stored = sqlx::query_scalar("SELECT to_jsonb(r) FROM server_rows r WHERE id=$1")
+        .bind(id)
+        .fetch_one(&mut *db)
+        .await?;
+    let mut row = cipher.open_record("servers", stored)?;
     let linked:Vec<(Uuid,String)>=sqlx::query_as("SELECT s.id,s.name FROM server_dependencies d JOIN servers s ON s.id=d.depends_on_id WHERE d.server_id=$1").bind(id).fetch_all(db).await?;
-    let mut names=linked.into_iter().map(|(id,name)|cipher.decrypt_text(&format!("servers.name:{id}"),&name)).collect::<ApiResult<Vec<_>>>()?;
+    let mut names = linked
+        .into_iter()
+        .map(|(id, name)| cipher.decrypt_text(&format!("servers.name:{id}"), &name))
+        .collect::<ApiResult<Vec<_>>>()?;
     names.sort();
-    row["depends_on"]=json!(names);
+    row["depends_on"] = json!(names);
     Ok(row)
 }
 
 /// Creates a server, or changes the one given with its version. All or nothing when the
 /// caller uses a transaction.
 pub async fn save(
-    cipher: &crate::crypto::Cipher, db: &mut PgConnection,
+    cipher: &crate::crypto::Cipher,
+    db: &mut PgConnection,
     user: &User,
     existing: Option<(Uuid, i32)>,
     mut input: ServerInput,
@@ -442,8 +465,8 @@ pub async fn save(
             if !user.can_edit_project_servers(current_project) {
                 return Err(ApiError::Forbidden);
             }
-            crud::lock(cipher,db, &TABLE, id, version).await?;
-            Some(snapshot(cipher,db, id).await?)
+            crud::lock(cipher, db, &TABLE, id, version).await?;
+            Some(snapshot(cipher, db, id).await?)
         }
         None => None,
     };
@@ -494,7 +517,10 @@ pub async fn save(
         .fetch_one(&mut *db)
         .await?;
         if count as usize != input.security_group_ids.len() {
-            return Err(ApiError::invalid("security_group_ids", "Security Group không thuộc dự án này."));
+            return Err(ApiError::invalid(
+                "security_group_ids",
+                "Security Group không thuộc dự án này.",
+            ));
         }
     }
     if let Some(group_id) = input.server_group_id {
@@ -521,7 +547,7 @@ pub async fn save(
 
     let id = match existing {
         Some((id, _)) => {
-            crud::update(cipher,db, &TABLE, id, &input).await?;
+            crud::update(cipher, db, &TABLE, id, &input).await?;
             sqlx::query("UPDATE servers SET updated_at = now() WHERE id = $1")
                 .bind(id)
                 .execute(&mut *db)
@@ -530,16 +556,19 @@ pub async fn save(
         }
         None => {
             let id = Uuid::now_v7();
-            crud::insert(cipher,db, &TABLE, id, &input).await?;
+            crud::insert(cipher, db, &TABLE, id, &input).await?;
             id
         }
     };
-    ipam::assign(cipher,db, user, IpOwner::Server(id), &input.ips).await?;
+    ipam::assign(cipher, db, user, IpOwner::Server(id), &input.ips).await?;
 
     sqlx::query("DELETE FROM server_ports WHERE server_id = $1").bind(id).execute(&mut *db).await?;
     for port in &input.ports {
-        let protocol=match port.protocol {Protocol::Tcp=>"tcp",Protocol::Udp=>"udp"};
-        let key=format!("{id}:{}:{protocol}",port.port);
+        let protocol = match port.protocol {
+            Protocol::Tcp => "tcp",
+            Protocol::Udp => "udp",
+        };
+        let key = format!("{id}:{}:{protocol}", port.port);
         sqlx::query(
             "INSERT INTO server_ports (server_id, port, protocol, service, allowed_from)
              VALUES ($1, $2, $3, $4, $5)",
@@ -555,7 +584,7 @@ pub async fn save(
 
     sqlx::query("DELETE FROM server_disks WHERE server_id = $1").bind(id).execute(&mut *db).await?;
     for (idx, disk) in input.disks.iter().enumerate() {
-        let disk_key=Uuid::now_v7();
+        let disk_key = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO server_disks (id, server_id, disk_id, partition, size_gb, kind, note, sort_order)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
@@ -593,17 +622,20 @@ pub async fn save(
         )
         .bind(id)
         .bind(target)
-        .bind(cipher.encrypt_text(&format!("server_dependencies.note:{id}:{target}"),&text("depends_on", &dependency.note, 0, 1000)?)?)
+        .bind(cipher.encrypt_text(
+            &format!("server_dependencies.note:{id}:{target}"),
+            &text("depends_on", &dependency.note, 0, 1000)?,
+        )?)
         .execute(&mut *db)
         .await?;
     }
 
-    let after = snapshot(cipher,db, id).await?;
+    let after = snapshot(cipher, db, id).await?;
     let (action, detail) = match before {
         Some(before) => ("update", json!({ "before": before, "after": after })),
         None => ("create", after),
     };
-    audit::record(cipher,db, Some(user), action, "server", id, detail).await?;
+    audit::record(cipher, db, Some(user), action, "server", id, detail).await?;
     Ok(id)
 }
 
@@ -613,8 +645,8 @@ async fn create(
     Body(input): Body<ServerInput>,
 ) -> ApiResult<(StatusCode, Json<ServerDetail>)> {
     let mut tx = state.db.begin().await?;
-    let id = save(&state.cipher,&mut tx, &user, None, input).await?;
-    let created = detail(&state.cipher,&mut tx, &user, id).await?;
+    let id = save(&state.cipher, &mut tx, &user, None, input).await?;
+    let created = detail(&state.cipher, &mut tx, &user, id).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(created)))
 }
@@ -626,8 +658,8 @@ async fn change(
     Body(input): Body<Edit<ServerInput>>,
 ) -> ApiResult<Json<ServerDetail>> {
     let mut tx = state.db.begin().await?;
-    save(&state.cipher,&mut tx, &user, Some((id, input.version)), input.data).await?;
-    let changed = detail(&state.cipher,&mut tx, &user, id).await?;
+    save(&state.cipher, &mut tx, &user, Some((id, input.version)), input.data).await?;
+    let changed = detail(&state.cipher, &mut tx, &user, id).await?;
     tx.commit().await?;
     Ok(Json(changed))
 }
@@ -648,7 +680,16 @@ async fn review(
             .bind(id)
             .fetch_one(&mut *tx)
             .await?;
-    audit::record(&state.cipher, &mut tx, Some(&user), "review", "server", id, json!({ "name": state.cipher.decrypt_text(&format!("servers.name:{id}"),&name)? })).await?;
+    audit::record(
+        &state.cipher,
+        &mut tx,
+        Some(&user),
+        "review",
+        "server",
+        id,
+        json!({ "name": state.cipher.decrypt_text(&format!("servers.name:{id}"),&name)? }),
+    )
+    .await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -721,7 +762,7 @@ async fn bulk(
             .bind(id)
             .execute(&mut *tx)
             .await?;
-        let before = snapshot(&state.cipher,&mut tx, id).await?;
+        let before = snapshot(&state.cipher, &mut tx, id).await?;
         if input.status.is_some_and(|s| s != ServerStatus::Retired)
             && before["primary_ip"].is_null()
         {
@@ -741,7 +782,8 @@ async fn bulk(
         .bind(input.status)
         .execute(&mut *tx)
         .await?;
-        let detail = json!({ "before": before, "after": snapshot(&state.cipher,&mut tx, id).await? });
+        let detail =
+            json!({ "before": before, "after": snapshot(&state.cipher,&mut tx, id).await? });
         audit::record(&state.cipher, &mut tx, Some(&user), "update", "server", id, detail).await?;
     }
     tx.commit().await?;
@@ -789,16 +831,17 @@ async fn list_groups(
 ) -> ApiResult<Json<Vec<ProjectServerGroup>>> {
     let mut conn = state.db.acquire().await?;
     crate::projects::require_visible(&mut conn, &user, project_id).await?;
-    let rows = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT id, project_id, name, icon, note, sort_order, version
+    let rows = sqlx::query_scalar(
+        "SELECT to_jsonb(rec) FROM (SELECT id, project_id, name, icon, note, sort_order, version
          FROM project_server_groups
-         WHERE project_id = $1
-         ORDER BY sort_order, lower(name)) rec",
+         WHERE project_id = $1) rec",
     )
     .bind(project_id)
     .fetch_all(&mut *conn)
     .await?;
-    let mut rows:Vec<ProjectServerGroup>=state.cipher.decode_all("project_server_groups",rows)?;
-    rows.sort_by_key(|r|(r.sort_order,r.name.to_lowercase()));
+    let mut rows: Vec<ProjectServerGroup> =
+        state.cipher.decode_all("project_server_groups", rows)?;
+    rows.sort_by_key(|r| (r.sort_order, r.name.to_lowercase()));
     Ok(Json(rows))
 }
 
@@ -823,7 +866,8 @@ async fn create_group(
     let mut tx = state.db.begin().await?;
     require_group_edit(&mut tx, &user, project_id).await?;
     let id = Uuid::now_v7();
-    let row = sqlx::query_scalar("INSERT INTO project_server_groups (id, project_id, name, icon, note, sort_order,name_bidx)
+    let row = sqlx::query_scalar(
+        "INSERT INTO project_server_groups (id, project_id, name, icon, note, sort_order,name_bidx)
          VALUES ($1, $2, $3, $4, $5, $6,$7)
          RETURNING to_jsonb(project_server_groups)",
     )
@@ -833,7 +877,7 @@ async fn create_group(
     .bind(&icon)
     .bind(state.cipher.encrypt_text(&format!("project_server_groups.note:{id}"), &note)?)
     .bind(input.sort_order)
-    .bind(state.cipher.index("project_server_groups","name",&name))
+    .bind(state.cipher.index("project_server_groups", "name", &name))
     .fetch_one(&mut *tx)
     .await
     .map_err(|e| match &e {
@@ -842,8 +886,10 @@ async fn create_group(
         }
         _ => ApiError::from(e),
     })?;
-    let row:ProjectServerGroup=state.cipher.decode("project_server_groups",row)?;
-    audit::record(&state.cipher, &mut tx,
+    let row: ProjectServerGroup = state.cipher.decode("project_server_groups", row)?;
+    audit::record(
+        &state.cipher,
+        &mut tx,
         Some(&user),
         "create",
         "server_group",
@@ -891,9 +937,17 @@ async fn update_group(
         }
         _ => ApiError::from(e),
     })?;
-    let row:ProjectServerGroup=state.cipher.decode("project_server_groups",row)?;
-    audit::record(&state.cipher, &mut tx, Some(&user), "update", "server_group", id, json!({ "name": name }))
-        .await?;
+    let row: ProjectServerGroup = state.cipher.decode("project_server_groups", row)?;
+    audit::record(
+        &state.cipher,
+        &mut tx,
+        Some(&user),
+        "update",
+        "server_group",
+        id,
+        json!({ "name": name }),
+    )
+    .await?;
     tx.commit().await?;
     Ok(Json(row))
 }
@@ -944,7 +998,7 @@ async fn assign_group(
             return Err(ApiError::invalid("server_group_id", "Nhóm server không thuộc dự án này."));
         }
     }
-    let before = snapshot(&state.cipher,&mut tx, id).await?;
+    let before = snapshot(&state.cipher, &mut tx, id).await?;
     sqlx::query(
         "UPDATE servers SET server_group_id = $2, version = version + 1, updated_at = now() WHERE id = $1",
     )
@@ -952,8 +1006,17 @@ async fn assign_group(
     .bind(input.server_group_id)
     .execute(&mut *tx)
     .await?;
-    let after = snapshot(&state.cipher,&mut tx, id).await?;
-    audit::record(&state.cipher, &mut tx, Some(&user), "update", "server", id, json!({ "before": before, "after": after })).await?;
+    let after = snapshot(&state.cipher, &mut tx, id).await?;
+    audit::record(
+        &state.cipher,
+        &mut tx,
+        Some(&user),
+        "update",
+        "server",
+        id,
+        json!({ "before": before, "after": after }),
+    )
+    .await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }

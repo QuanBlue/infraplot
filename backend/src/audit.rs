@@ -27,25 +27,31 @@ pub type Actor<'a> = Option<&'a User>;
 
 /// Call inside the same transaction as the change, so neither can exist without the other.
 pub async fn record(
-    cipher: &crate::crypto::Cipher, db: &mut PgConnection,
+    cipher: &crate::crypto::Cipher,
+    db: &mut PgConnection,
     actor: Actor<'_>,
     action: &str,
     entity: &str,
     entity_id: impl ToString,
     detail: Value,
 ) -> ApiResult<()> {
-    let id:i64=sqlx::query_scalar("SELECT nextval(pg_get_serial_sequence('audit_log','id'))").fetch_one(&mut *db).await?;
+    let id: i64 = sqlx::query_scalar("SELECT nextval(pg_get_serial_sequence('audit_log','id'))")
+        .fetch_one(&mut *db)
+        .await?;
     sqlx::query(
         "INSERT INTO audit_log (id, actor_id, actor_email, action, entity, entity_id, detail)
          OVERRIDING SYSTEM VALUE VALUES ($7,$1, $2, $3, $4, $5, $6)",
     )
     .bind(actor.map(|user| user.id))
-    .bind(cipher.encrypt_text(&format!("audit_log.actor_email:{id}"),actor.map_or("system", |user| &user.email))?)
+    .bind(cipher.encrypt_text(
+        &format!("audit_log.actor_email:{id}"),
+        actor.map_or("system", |user| &user.email),
+    )?)
     .bind(action)
     .bind(entity)
     .bind(entity_id.to_string())
-    .bind(cipher.encrypt_json(&format!("audit_log.detail:{id}"),&detail)?)
-.bind(id)
+    .bind(cipher.encrypt_json(&format!("audit_log.detail:{id}"), &detail)?)
+    .bind(id)
     .execute(db)
     .await?;
     Ok(())
@@ -102,7 +108,7 @@ async fn list(
     .await?;
     let more = entries.len() as i64 > PAGE_SIZE;
     entries.truncate(PAGE_SIZE as usize);
-    decrypt(&state.cipher,&mut entries)?;
+    decrypt(&state.cipher, &mut entries)?;
     let next = if more { entries.last().map(|entry| entry.id) } else { None };
     Ok(Json(AuditPage { entries, next }))
 }
@@ -120,7 +126,7 @@ async fn server_changes(
 ) -> ApiResult<Json<Vec<AuditEntry>>> {
     user.require(Permission::ServersEdit)?;
     // Someone who may edit servers through a group still only sees their own projects.
-    let mut entries:Vec<AuditEntry> = sqlx::query_as(
+    let mut entries: Vec<AuditEntry> = sqlx::query_as(
         "SELECT a.* FROM audit_log a
          WHERE a.entity = 'server' AND ($1::text IS NULL OR a.entity_id = $1)
            AND ($2 OR a.entity_id IN (
@@ -134,14 +140,15 @@ async fn server_changes(
     .bind(PAGE_SIZE)
     .fetch_all(&state.db)
     .await?;
-    decrypt(&state.cipher,&mut entries)?;
+    decrypt(&state.cipher, &mut entries)?;
     Ok(Json(entries))
 }
 
-fn decrypt(cipher:&crate::crypto::Cipher,entries:&mut [AuditEntry])->ApiResult<()>{
+fn decrypt(cipher: &crate::crypto::Cipher, entries: &mut [AuditEntry]) -> ApiResult<()> {
     for e in entries {
-        e.actor_email=cipher.decrypt_text(&format!("audit_log.actor_email:{}",e.id),&e.actor_email)?;
-        e.detail=cipher.decrypt_json(&format!("audit_log.detail:{}",e.id),&e.detail)?;
+        e.actor_email =
+            cipher.decrypt_text(&format!("audit_log.actor_email:{}", e.id), &e.actor_email)?;
+        e.detail = cipher.decrypt_json(&format!("audit_log.detail:{}", e.id), &e.detail)?;
     }
     Ok(())
 }

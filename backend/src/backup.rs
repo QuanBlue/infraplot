@@ -319,7 +319,11 @@ pub async fn verify(file: &Path, key: &[u8; 32]) -> Result<Manifest> {
 
 /// Replaces the current database. The old one is kept under another name, which is returned.
 /// The server must be stopped.
-pub async fn restore(cipher: &crate::crypto::Cipher, config: &Config, file: &Path) -> Result<(Manifest, String)> {
+pub async fn restore(
+    cipher: &crate::crypto::Cipher,
+    config: &Config,
+    file: &Path,
+) -> Result<(Manifest, String)> {
     let manifest = verify(file, &config.key).await?;
     let options: PgConnectOptions = config.database_url.parse()?;
     let target = options.get_database().ok_or("the database URL has no database name")?.to_owned();
@@ -338,7 +342,8 @@ pub async fn restore(cipher: &crate::crypto::Cipher, config: &Config, file: &Pat
     }
 
     execute(&mut maintenance, format!("CREATE DATABASE \"{fresh}\"")).await?;
-    let filled = fill(cipher,config, file, &options.clone().database(&fresh), &fresh, &manifest).await;
+    let filled =
+        fill(cipher, config, file, &options.clone().database(&fresh), &fresh, &manifest).await;
     if let Err(error) = filled {
         let _ = execute(&mut maintenance, format!("DROP DATABASE \"{fresh}\"")).await;
         return Err(error);
@@ -361,7 +366,8 @@ async fn execute(db: &mut PgConnection, sql: String) -> Result<()> {
 }
 
 async fn fill(
-    cipher: &crate::crypto::Cipher, config: &Config,
+    cipher: &crate::crypto::Cipher,
+    config: &Config,
     file: &Path,
     options: &PgConnectOptions,
     name: &str,
@@ -383,22 +389,34 @@ async fn fill(
     }
     sent?;
 
-    let mut db = PgConnection::connect_with(options).await?;
-    let rows = count_rows(&mut db).await?;
-    if rows != manifest.rows {
-        return Err("the restored data does not match the backup; nothing was replaced".into());
-    }
-    MIGRATOR.run(&mut db).await?;
-    let pool=PgPool::connect_with(options.clone()).await?;
-    let migrated=crate::crypto_migrate::encrypt_existing_rows(&pool,cipher).await;
-    pool.close().await;
-    migrated?;
-    // Old sign-ins must not come back to life.
-    sqlx::query("DELETE FROM sessions").execute(&mut db).await?;
-    audit::record(cipher,&mut db, None, "restore", "backup", "", json!({ "from": manifest.created_at }))
+    let pool = PgPool::connect_with(options.clone()).await?;
+    let result = async {
+        let rows = count_rows(&mut *pool.acquire().await?).await?;
+        if rows != manifest.rows {
+            return Err("the restored data does not match the backup; nothing was replaced".into());
+        }
+        MIGRATOR.run(&pool).await?;
+        crate::crypto_migrate::encrypt_existing_rows(&pool, cipher).await?;
+        // Old sign-ins must not come back to life.
+        let mut tx = pool.begin().await?;
+        sqlx::query("DELETE FROM sessions").execute(&mut *tx).await?;
+        audit::record(
+            cipher,
+            &mut tx,
+            None,
+            "restore",
+            "backup",
+            "",
+            json!({ "from": manifest.created_at }),
+        )
         .await?;
-    db.close().await?;
-    Ok(())
+        tx.commit().await?;
+        Ok(())
+    }
+    .await;
+    // Close all connections before renaming or removing the staging database.
+    pool.close().await;
+    result
 }
 
 // ---------------------------------------------------------------- schedule

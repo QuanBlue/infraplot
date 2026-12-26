@@ -307,11 +307,10 @@ pub async fn load(cipher: &Cipher, db: &PgPool) -> ApiResult<()> {
         let enc_desc = cipher.encrypt_text(&format!("projects.description:{id}"), "")?;
         let enc_summary = cipher.encrypt_text(&format!("projects.summary:{id}"), "")?;
         let enc_cat = cipher.encrypt_text(&format!("projects.category:{id}"), "")?;
-        let enc_icon = cipher.encrypt_text(&format!("projects.icon_data:{id}"), "")?;
         let enc_links = cipher.encrypt_json(&format!("projects.links:{id}"), &json!([]))?;
         sqlx::query(
-            "INSERT INTO projects (id, code, code_bidx, name, description, summary, category, icon_data, links, owner_id, bo_id)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+            "INSERT INTO projects (id, code, code_bidx, name, description, summary, category, links, owner_id, bo_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
         )
         .bind(id)
         .bind(enc_code)
@@ -320,7 +319,6 @@ pub async fn load(cipher: &Cipher, db: &PgPool) -> ApiResult<()> {
         .bind(enc_desc)
         .bind(enc_summary)
         .bind(enc_cat)
-        .bind(enc_icon)
         .bind(sqlx::types::Json(enc_links))
         .bind(contacts[owner])
         .bind(contacts[1])
@@ -396,12 +394,10 @@ pub async fn load(cipher: &Cipher, db: &PgPool) -> ApiResult<()> {
         };
         servers.insert(&sample.name, servers::save(cipher, &mut tx, &actor, None, input).await?);
     }
-    sqlx::query(
-        "UPDATE servers SET reviewed_at = now() - interval '5 months' WHERE id = ANY($1)",
-    )
-    .bind([servers["portal-cache-01"], servers["erp-db-01"], servers["mail-app-01"]])
-    .execute(&mut *tx)
-    .await?;
+    sqlx::query("UPDATE servers SET reviewed_at = now() - interval '5 months' WHERE id = ANY($1)")
+        .bind([servers["portal-cache-01"], servers["erp-db-01"], servers["mail-app-01"]])
+        .execute(&mut *tx)
+        .await?;
 
     for &(code, ..) in PROJECTS {
         for (environment, name) in
@@ -413,7 +409,8 @@ pub async fn load(cipher: &Cipher, db: &PgPool) -> ApiResult<()> {
                 .filter(|sample| sample.name != "wms-app-old")
                 .collect();
             if !shown.is_empty() {
-                maps::add(cipher, &mut tx, &actor, projects[code].0, name, draw(&shown, &servers)?).await?;
+                maps::add(cipher, &mut tx, &actor, projects[code].0, name, draw(&shown, &servers)?)
+                    .await?;
             }
         }
     }

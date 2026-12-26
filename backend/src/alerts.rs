@@ -212,7 +212,7 @@ async fn test_alert(user: User, State(state): State<AppState>) -> ApiResult<Json
     .fetch_one(&state.db)
     .await?;
 
-    let settings=settings.decrypt(&state.cipher)?;
+    let settings = settings.decrypt(&state.cipher)?;
     let mut notes = Vec::new();
     if settings.smtp_enabled {
         if !valid_smtp_host(&settings.smtp_host) {
@@ -258,6 +258,17 @@ async fn test_alert(user: User, State(state): State<AppState>) -> ApiResult<Json
     Ok(Json(AlertTestResult { ok: true, message: notes.join(" ") }))
 }
 
+impl AlertSettings {
+    fn decrypt(mut self, cipher: &crate::crypto::Cipher) -> ApiResult<Self> {
+        self.smtp_host = cipher.decrypt_text("alert_settings.smtp_host:1", &self.smtp_host)?;
+        self.smtp_from = cipher.decrypt_text("alert_settings.smtp_from:1", &self.smtp_from)?;
+        self.smtp_to = cipher.decrypt_text("alert_settings.smtp_to:1", &self.smtp_to)?;
+        self.webhook_url =
+            cipher.decrypt_text("alert_settings.webhook_url:1", &self.webhook_url)?;
+        Ok(self)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -294,15 +305,5 @@ mod tests {
         assert_eq!(webhook_target("https://[fd00::1]/hook").unwrap(), ("fd00::1".into(), 443));
         assert_eq!(webhook_target("http://lan:8080?x=1").unwrap(), ("lan".into(), 8080));
         assert!(webhook_target("https://user:secret@host").is_err());
-    }
-}
-
-impl AlertSettings {
-    fn decrypt(mut self,cipher:&crate::crypto::Cipher)->ApiResult<Self>{
-        self.smtp_host=cipher.decrypt_text("alert_settings.smtp_host:1",&self.smtp_host)?;
-        self.smtp_from=cipher.decrypt_text("alert_settings.smtp_from:1",&self.smtp_from)?;
-        self.smtp_to=cipher.decrypt_text("alert_settings.smtp_to:1",&self.smtp_to)?;
-        self.webhook_url=cipher.decrypt_text("alert_settings.webhook_url:1",&self.webhook_url)?;
-        Ok(self)
     }
 }

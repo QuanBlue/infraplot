@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/github-thumbnail.png" alt="InfraPlot: open-source, self-hosted server inventory, IPAM, Cloud VPC tracker, and auto-generated topology maps" width="100%">
+<img src="docs/infraplot-icon-512.png" alt="InfraPlot logo" width="88" height="88">
 
 # InfraPlot
 
@@ -63,18 +63,18 @@ Lightweight NetBox & Snipe-IT alternative. Zero per-seat pricing. Zero telemetry
 
 ---
 
-## How InfraPlot compares
+## Screenshots
 
-| Capability | InfraPlot | NetBox | Snipe-IT | Spreadsheets + Draw.io |
-|---|---|---|---|---|
-| **License & self-hosting** | **Apache-2.0, self-hosted** | Apache-2.0, self-hosted | AGPL-3.0, self-hosted | Mixed / manual |
-| **Footprint & runtime** | **1 Rust binary + PostgreSQL** | Python/Django + PG + Redis | PHP/Laravel + MySQL | N/A |
-| **Server inventory + IPAM** | **Built-in (Project + Office)** | Built-in (DCIM/IPAM) | Assets only (no IPAM) | Manual, duplicate-prone |
-| **Auto-generated live topology map** | **Built-in (from Cloud/VPC/Groups)** | Via plugins | No | Static, drifts out of sync |
-| **IT Assets & QR labels** | **Built-in (PCs, handovers, A4 QR)** | No | Built-in | Manual |
-| **Application-layer DB encryption** | **AES-256-GCM (128 cols / 36 tables)** | Disk-level only | Selective fields | None |
-| **2FA-gated credential vault** | **Built-in + audited reveals** | No | No | Unsafe |
-| **Best fit** | **Ops & DevOps teams wanting one fast, encrypted CMDB + live maps** | Large enterprise DCIM/network engineering | Dedicated IT asset & license teams | Ad-hoc tracking |
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/overview.png" alt="InfraPlot unified server overview tree table and MinIO-style sidebar"><br><sub>Unified Overview &amp; Project Tree</sub></td>
+    <td width="50%"><img src="docs/screenshots/server-map.png" alt="InfraPlot auto-generated live server and VPC topology map"><br><sub>Auto-Generated Server &amp; VPC Topology Map</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/cloud-network.png" alt="InfraPlot Cloud and Network Security Groups with Inbound and Outbound tabs"><br><sub>Cloud &amp; Network · Security Groups</sub></td>
+    <td width="50%"><img src="docs/screenshots/appearance.png" alt="InfraPlot Appearance settings with 18 theme color presets and live preview"><br><sub>18 Theme Presets &amp; Live Workspace Preview</sub></td>
+  </tr>
+</table>
 
 ---
 

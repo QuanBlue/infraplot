@@ -1,77 +1,192 @@
+<div align="center">
+
+<img src="docs/github-thumbnail.png" alt="InfraPlot: open-source, self-hosted server inventory, IPAM, Cloud VPC tracker, and auto-generated topology maps" width="100%">
+
 # InfraPlot
 
-Self-hosted server inventory, IP address management, IT asset tracking and live project maps
-for small ops teams. One Rust binary with an embedded React interface, and PostgreSQL.
+**The open-source, self-hosted Server Inventory, IPAM, IT Asset Manager, and Auto-Generated Topology Map workspace.**<br>
+Manage servers, Cloud VPCs & Security Groups, Domains & SSL certificates, office IPAM, PCs & IT devices, and live architecture diagrams in a single **Rust + React** binary backed by **AES-256-GCM encrypted PostgreSQL**.<br>
+Lightweight NetBox & Snipe-IT alternative. Zero per-seat pricing. Zero telemetry. 100% on your own infrastructure.
 
-- **Servers**: IP, ports, VMID, function, project, owner, business owner, dependencies, history,
-  CSV import, and a list of what needs attention (no owner, overdue review, undeclared ports).
-- **IP addresses**: networks, ranges and free addresses. The database refuses duplicates.
-- **Server maps**: draw each project from its real servers; names and IPs follow the inventory.
-  Versions, PNG and PDF export.
-- **Assets**: PCs and devices, handover and return, QR labels, stocktaking.
-- **Reports**: choose columns and filters, save templates, export CSV or Excel.
-- **Security**: roles and permission groups, two-factor authentication, append-only audit log,
-  encrypted server credentials, read-only API tokens.
-- **Backup**: encrypted every night, checked after writing, restored with one command.
+[![Stars](https://img.shields.io/github/stars/QuanBlue/infraplot?color=f6cf8f)](https://github.com/QuanBlue/infraplot/stargazers)
+[![Forks](https://img.shields.io/github/forks/QuanBlue/infraplot)](https://github.com/QuanBlue/infraplot/network/members)
+[![Release](https://img.shields.io/github/v/release/QuanBlue/infraplot)](https://github.com/QuanBlue/infraplot/releases/latest)
+[![Last Commit](https://img.shields.io/github/last-commit/QuanBlue/infraplot)](https://github.com/QuanBlue/infraplot/commits/main)
+[![License](https://img.shields.io/badge/license-Apache--2.0-0a64d8)](LICENSE)
+![Rust](https://img.shields.io/badge/Rust-Axum%20%2B%20SQLx-000000?logo=rust&logoColor=white)
+![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17-4169E1?logo=postgresql&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
 
-The interface is in Vietnamese. See the [user guide](docs/guide.md).
+**[Website](https://infraplot.thanhquan.dev/)** · **[Wiki](https://github.com/QuanBlue/infraplot/wiki)** · **[Releases](https://github.com/QuanBlue/infraplot/releases)** · **[Encryption Architecture](docs/encryption.md)** · **[Security](docs/security.md)** · **[Issues](https://github.com/QuanBlue/infraplot/issues)**
 
-## Install
+</div>
 
-You need Docker with Compose, and a host name that points to the server.
+---
 
-```sh
-cd deploy
+## Why InfraPlot
+
+- **One workspace instead of four disconnected tools.** Replaces spreadsheets, static Draw.io diagrams, separate IPAM trackers, and IT asset lists with a single unified CMDB built for real operations teams.
+- **Auto-generated live Server Maps.** Automatically generate interactive project architecture diagrams directly from your Cloud & Network inventory (VPCs, Subnets, VPC Peerings, Security Groups, Cloud Services, and custom Server Groups). When an IP or server status changes, diagrams stay in sync — with full version history and PNG/PDF export.
+- **Full application-layer AES-256-GCM database encryption.** Encrypts **128 columns across 36 PostgreSQL tables** with per-row/column AAD binding, 17 HKDF-SHA256 blind indexes, a startup key-verification sentinel, and transactional zero-downtime key rotation (`infraplot rotate-key`). Even a raw SQL dump reveals zero plaintext.
+- **Single static Rust binary + PostgreSQL.** Fast Axum + SQLx backend with the React 19 UI embedded inside. Runs in a hardened non-root, read-only container with all Linux capabilities dropped.
+- **English & Vietnamese out of the box.** Instant language switching, 18 curated theme presets + custom hex color, custom brand logo upload, and Dark/Light mode.
+
+---
+
+## Features
+
+**Project & Server Inventory**
+
+- **Unified Overview & Triage**: Collapsible project-to-server tree table with instant `⌘K` / `Ctrl+K` global search across hostnames, IPs, VMIDs, projects, and owners. Automatically flags overdue reviews, undeclared ports, and inactive owners.
+- **Custom Project Types & Server Groups**: Group projects by customer, SaaS, or internal category; organize servers into custom per-project Server Groups (with automatic role fallback).
+- **Rich Server Records**: Hardware/VM specs, IP assignments, open ports, attached Security Groups, dependencies, change history, attachments, and 2FA-gated encrypted server credentials.
+- **Bulk Excel & CSV Import/Export**: Downloadable Excel/CSV templates with column previews and formula-injection-safe exports across every major section.
+
+**Cloud & Network + Live Topology Maps**
+
+- **Cloud & Network**: Track VPCs, Subnets, VPC Peerings, Security Groups (dedicated Inbound / Outbound rule tabs with resizable scrollable tables), Firewall policies, and managed Cloud Services (DB, Cache, LB, Object Storage, File Storage).
+- **Auto-Generated Server Map**: One-click topology generation from Cloud & Network + Server Groups, interactive drag-and-drop editing, version snapshots on every save, and PNG/PDF export.
+- **Domains & SSL Vault**: Track domains, DNS records, TLS expiry alerts, and encrypted certificate file attachments.
+
+**Office Management (IPAM & IT Assets)**
+
+- **Office IPAM**: Visual IP matrix for office VLANs and employee subnets with database-level duplicate IP prevention.
+- **PCs & Devices**: Track laptops, workstations, monitors, and peripherals with employee handover/return logs, stocktaking, and A4 printable QR inventory labels.
+
+**Security, Encryption & Administration**
+
+- **At-Rest PostgreSQL Encryption**: 128 encrypted columns across 36 tables (`AES-256-GCM` + per-row AAD + 17 HKDF blind indexes). See [docs/encryption.md](docs/encryption.md) and the [Architecture & Encryption Wiki](https://github.com/QuanBlue/infraplot/wiki/Architecture-and-Encryption).
+- **Auth & Per-Project RBAC**: Argon2id passwords, RFC 6238 TOTP 2FA with single-use recovery codes, Super Admin / Project Admin / Member roles, and IP-restricted read-only API tokens.
+- **Immutable Audit Log & Nightly Backups**: Append-only before/after audit trail, SSRF-protected alert webhooks, and automated encrypted nightly backups verified after writing.
+- **Custom Reports & Appearance**: Column-picker report builder with multi-condition filters (`Filter rows where`) and saved Excel/CSV templates, plus 18 theme presets and custom brand icon upload.
+
+---
+
+## How InfraPlot compares
+
+| Capability | InfraPlot | NetBox | Snipe-IT | Spreadsheets + Draw.io |
+|---|---|---|---|---|
+| **License & self-hosting** | **Apache-2.0, self-hosted** | Apache-2.0, self-hosted | AGPL-3.0, self-hosted | Mixed / manual |
+| **Footprint & runtime** | **1 Rust binary + PostgreSQL** | Python/Django + PG + Redis | PHP/Laravel + MySQL | N/A |
+| **Server inventory + IPAM** | **Built-in (Project + Office)** | Built-in (DCIM/IPAM) | Assets only (no IPAM) | Manual, duplicate-prone |
+| **Auto-generated live topology map** | **Built-in (from Cloud/VPC/Groups)** | Via plugins | No | Static, drifts out of sync |
+| **IT Assets & QR labels** | **Built-in (PCs, handovers, A4 QR)** | No | Built-in | Manual |
+| **Application-layer DB encryption** | **AES-256-GCM (128 cols / 36 tables)** | Disk-level only | Selective fields | None |
+| **2FA-gated credential vault** | **Built-in + audited reveals** | No | No | Unsafe |
+| **Best fit** | **Ops & DevOps teams wanting one fast, encrypted CMDB + live maps** | Large enterprise DCIM/network engineering | Dedicated IT asset & license teams | Ad-hoc tracking |
+
+---
+
+## FAQ
+
+<details>
+<summary><strong>Is InfraPlot free for commercial self-hosting?</strong></summary>
+
+Yes. InfraPlot is open-source under the [Apache-2.0 License](LICENSE) with no per-seat fees, feature paywalls, or external cloud dependencies.
+</details>
+
+<details>
+<summary><strong>How does at-rest PostgreSQL encryption work?</strong></summary>
+
+InfraPlot encrypts 128 sensitive columns across 36 PostgreSQL tables at the application layer using `AES-256-GCM` with per-row/column AAD binding, using an external 32-byte `master_key` stored outside the database. Exact lookups and unique constraints use 17 HKDF-SHA256 blind-index columns. You can rotate keys transactionally with `infraplot rotate-key`. Full details in [docs/encryption.md](docs/encryption.md).
+</details>
+
+<details>
+<summary><strong>How does Auto-Gen Server Map work?</strong></summary>
+
+Define your project's VPCs, Subnets, VPC Peerings, Security Groups, Cloud Services, and custom Server Groups once — then click **Auto-gen** in Server Map to generate a grouped, live-linked architecture diagram automatically. You can refine positions manually, track version history, and export PNG/PDF.
+</details>
+
+<details>
+<summary><strong>Can I import existing server and device spreadsheets?</strong></summary>
+
+Yes. Both Servers and PCs & Devices support Excel (`.xlsx`) and CSV bulk import with downloadable reference templates and column mapping previews, plus Excel/CSV export across all sections.
+</details>
+
+---
+
+## Quick Start
+
+Requires **Docker Engine** and **Docker Compose v2**.
+
+```bash
+git clone https://github.com/QuanBlue/infraplot.git
+cd infraplot/deploy
 ./setup.sh infraplot.example.internal
 docker compose up -d --build
-docker compose exec app infraplot create-admin --email you@example.com --name "Your name"
+docker compose exec app infraplot create-admin --email you@example.com --name "Your Name"
 ```
 
-Open `https://infraplot.example.internal` and sign in with the printed one-time password.
-The certificate comes from Caddy's internal authority, so browsers warn until you trust it.
+Open `https://infraplot.example.internal` and sign in with the printed one-time password. Caddy provisions HTTPS automatically.
 
-To look around first, add made-up data to the empty installation:
-`docker compose exec app infraplot demo-data`.
+To explore with realistic sample data first:
 
-**Keep a copy of both files in `deploy/secrets/` away from this server.** One key opens backup
-files and the other opens [encrypted database fields](docs/encryption.md). See
-[backup and restore](docs/backup.md).
+```bash
+docker compose exec app infraplot demo-data
+```
 
-Update with `git pull && docker compose up -d --build`. When the database layout changes, a backup
-is taken first.
+> [!IMPORTANT]
+> **Back up `deploy/secrets/` off-server.** One key decrypts nightly backup archives and the other (`master_key`) decrypts [at-rest PostgreSQL fields](docs/encryption.md). See [Deployment Guide](https://github.com/QuanBlue/infraplot/wiki/Deployment-Guide) and [docs/backup.md](docs/backup.md).
 
-Locked out? `docker compose exec app infraplot recover --email you@example.com` resets the
-password and two-factor authentication of an account.
+### Upgrade & Recovery
 
-## Settings
+```bash
+git pull origin main
+cd deploy && docker compose up -d --build
+```
 
-Set these in `deploy/.env`, then run `docker compose up -d`.
+Locked out of an account? Reset password and 2FA via CLI:
 
-| Variable | Default | Meaning |
+```bash
+docker compose exec app infraplot recover --email you@example.com
+```
+
+---
+
+## Configuration
+
+Set these in `deploy/.env`, then run `docker compose up -d`:
+
+| Variable | Default | Description |
 |---|---|---|
-| `INFRAPLOT_REQUIRE_2FA` | `staff` | Who must use two-factor authentication: `optional`, `staff` (admins and IT) or `everyone` |
-| `INFRAPLOT_BACKUP_HOUR` | `19` | Hour of the nightly backup, in UTC |
-| `HTTP_PORT`, `HTTPS_PORT` | `80`, `443` | Published ports |
+| `INFRAPLOT_REQUIRE_2FA` | `staff` | 2FA policy: `optional`, `staff` (admins & IT), or `everyone` |
+| `INFRAPLOT_BACKUP_HOUR` | `19` | Nightly encrypted backup schedule (UTC hour) |
+| `HTTP_PORT`, `HTTPS_PORT` | `80`, `443` | Published Caddy proxy ports |
 
-## Develop
+---
 
-Rust stable, Node.js 22 and Docker.
+## Documentation
 
-```sh
+- **[GitHub Wiki](https://github.com/QuanBlue/infraplot/wiki)** — Complete operational documentation
+  - [Features Overview](https://github.com/QuanBlue/infraplot/wiki/Features-Overview)
+  - [Deployment Guide](https://github.com/QuanBlue/infraplot/wiki/Deployment-Guide)
+  - [Architecture & At-Rest Encryption](https://github.com/QuanBlue/infraplot/wiki/Architecture-and-Encryption)
+  - [Security & RBAC](https://github.com/QuanBlue/infraplot/wiki/Security-and-RBAC)
+  - [CLI & API Reference](https://github.com/QuanBlue/infraplot/wiki/CLI-and-API-Reference)
+- [Encryption Column Inventory (`docs/encryption.md`)](docs/encryption.md)
+- [Security Architecture (`docs/security.md`)](docs/security.md) & [Security Policy (`SECURITY.md`)](SECURITY.md)
+
+---
+
+## Local Development
+
+Requires **Rust stable**, **Node.js 22+**, and **Docker**.
+
+```bash
 docker compose -f deploy/docker-compose.dev.yml up -d
 export DATABASE_URL=postgres://infraplot:dev@127.0.0.1:55432/infraplot
 
 cd backend
-cargo test                                     # also regenerates frontend/src/api/types.ts
+cargo test                                     # runs unit/integration tests & regenerates frontend/src/api/types.ts
 cargo run -- generate-key > /tmp/infraplot.key
 cargo run -- serve --insecure-cookies --key-file /tmp/infraplot.key
 
 cd frontend && npm install && npm run dev      # http://localhost:5180
 ```
 
-Build the frontend once (`npm run build`) if you want port 8200 to serve the interface too.
-See [CONTRIBUTING.md](CONTRIBUTING.md) before you send a change.
+See [CONTRIBUTING.md](CONTRIBUTING.md) before submitting pull requests.
 
-See [docs/security.md](docs/security.md) for the security design and
-[SECURITY.md](SECURITY.md) to report a vulnerability. Licensed under [Apache-2.0](LICENSE).
-The bundled IBM Plex fonts use the [SIL Open Font License](frontend/src/fonts/OFL-LICENSE.txt).
+## License
+
+Licensed under the [Apache-2.0 License](LICENSE). Bundled IBM Plex fonts use the [SIL Open Font License](frontend/src/fonts/OFL-LICENSE.txt).

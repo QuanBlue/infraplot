@@ -1,0 +1,51 @@
+# Features Overview
+
+InfraPlot organizes day-to-day infrastructure operations into three clear areas in the sidebar: **Project management**, **Office management**, and **Administration**.
+
+---
+
+## 1. Project Management
+
+### Overview
+- Unified, collapsible tree table grouping all servers by project with status filters (`All`, `Attention`, `Active`, `Maintenance`, `Decommissioned`).
+- Proactive triage automatically highlights servers that are overdue for review, missing port declarations, or assigned to inactive owners.
+- Instant global search (`⌘K` / `Ctrl+K`) across hostnames, IPs, VMIDs, projects, and owners.
+
+### Projects
+- **List & Grouped views**: Organize projects by custom project types (e.g., Customer, SaaS, Internal) with collapsible headers.
+- **Project Overview**: KPI summary cards (Servers, vCPU/RAM totals, Open Alerts, Architecture Maps), combined About & Ownership panel, Servers grouped by custom **Server Groups** (or fallback role), and featured Server Map preview.
+- **Servers**: Full hardware/VM specs, IP assignments, open ports, attached Security Groups, credentials vault (2FA-gated), and Excel/CSV import & export with downloadable templates.
+- **Cloud & Network**:
+  - **VPCs & Subnets**: Track CIDR blocks, regions, gateways, and subnet allocations.
+  - **VPC Peerings**: Document cross-VPC peering links and routing.
+  - **Security Groups**: Dedicated Inbound / Outbound rule tabs with resizable scrollable rule tables and clean modal editing.
+  - **Firewall Rules**: Project-scoped firewall policies with Excel export.
+  - **Cloud Services**: Managed databases, caches, load balancers, object storage, and file storage.
+
+### Auto-Generated Server Map
+- Interactive drag-and-drop topology canvas powered by live inventory data.
+- **Auto-Gen from Cloud & Network**: Automatically lays out VPCs, Subnets, Peering connections, Security Group flows, Cloud Services, and Servers grouped by custom **Server Groups**.
+- Automatic version history on every save + PNG / PDF export.
+
+### Domains & SSL
+- Track internal/external domains, DNS records, TLS certificate expiry alerts, and encrypted certificate file attachments.
+
+---
+
+## 2. Office Management
+
+- **Office IP**: Visual IPAM matrix for office VLANs & employee subnets with database-level duplicate IP prevention.
+- **PCs & Devices**: IT asset tracking for laptops, workstations, monitors, and peripherals with handover history, A4 printable QR inventory labels, and Excel/CSV import/export.
+
+---
+
+## 3. Administration & Appearance
+
+- **Reports**: Custom report builder with column picker, multi-condition filters (`Filter rows where`), saved templates, and Excel/CSV export.
+- **Catalogs**: Manage reusable environments, server roles, OS images, locations, and vendors.
+- **Users & RBAC**: Manage Super Admins, Project Admins, Members, API tokens (read-only, IP-restricted, rate-limited), and permission groups.
+- **System Settings**:
+  - **Audit Log**: Immutable append-only history of every create/update/delete/reveal event.
+  - **Backups**: Encrypted nightly backups with integrity verification and one-command restore.
+  - **Appearance**: 18 curated theme color presets (plus custom hex), custom brand icon upload, and live workspace preview with explicit Save/Discard workflow.
+  - **Alerts**: Webhook & notification rules with built-in SSRF protection.

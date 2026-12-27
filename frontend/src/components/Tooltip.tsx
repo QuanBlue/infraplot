@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 type Side = "top" | "bottom" | "left" | "right";
 
@@ -93,9 +93,28 @@ function computePosition(host: HTMLElement, pointerY?: number): TipState {
  */
 export function TooltipLayer() {
   const [tip, setTip] = useState<TipState | null>(null);
+  const tipRef = useRef<HTMLDivElement | null>(null);
   const activeHost = useRef<HTMLElement | null>(null);
   const timer = useRef<number | null>(null);
   const lastClosedAt = useRef(0);
+
+  useLayoutEffect(() => {
+    const el = tipRef.current;
+    if (!tip || !el) return;
+    el.style.left = `${tip.x}px`;
+    el.style.top = `${tip.y}px`;
+    const rect = el.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    let dx = 0;
+    let dy = 0;
+    if (rect.right > vw - MARGIN) dx = vw - MARGIN - rect.right;
+    else if (rect.left < MARGIN) dx = MARGIN - rect.left;
+    if (rect.bottom > vh - MARGIN) dy = vh - MARGIN - rect.bottom;
+    else if (rect.top < MARGIN) dy = MARGIN - rect.top;
+    if (dx !== 0) el.style.left = `${tip.x + dx}px`;
+    if (dy !== 0) el.style.top = `${tip.y + dy}px`;
+  }, [tip]);
 
   useEffect(() => {
     const clearTimer = () => {
@@ -184,6 +203,7 @@ export function TooltipLayer() {
 
   return (
     <div
+      ref={tipRef}
       role="tooltip"
       className={`app-tooltip app-tooltip--${tip.side}`}
       style={{ left: tip.x, top: tip.y }}

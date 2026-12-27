@@ -52,71 +52,147 @@ export function System() {
 function AppearanceSettings() {
   const t = useT();
   const current = useSyncExternalStore(subscribeAppearance, getAppearance);
+  const [draftColor, setDraftColor] = useState(current.theme_color);
   const [customHex, setCustomHex] = useState(current.theme_color.startsWith("#") ? current.theme_color : "#4f46e5");
+  const [pendingIconFile, setPendingIconFile] = useState<File | null>(null);
+  const [pendingIconUrl, setPendingIconUrl] = useState<string | null>(null);
+  const [pendingResetIcon, setPendingResetIcon] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
+  useEffect(() => {
+    return () => {
+      if (pendingIconUrl) URL.revokeObjectURL(pendingIconUrl);
+    };
+  }, [pendingIconUrl]);
+
   const presetLabel = (id: string, fallback: string) =>
     ({
       monochrome: t("Đơn sắc", "Monochrome"),
-      indigo: t("Chàm", "Indigo"),
+      slate: t("Đá phiến", "Slate"),
+      navy: t("Xanh hải quân", "Deep Navy"),
       cobalt: t("Xanh dương", "Cobalt"),
+      sky: t("Xanh da trời", "Sky"),
+      cyan: t("Xanh lơ", "Cyan"),
+      teal: t("Mòng két", "Teal"),
       emerald: t("Xanh ngọc", "Emerald"),
+      forest: t("Xanh rừng", "Forest"),
+      indigo: t("Chàm", "Indigo"),
+      violet: t("Tím lam", "Violet"),
+      purple: t("Tím", "Purple"),
+      fuchsia: t("Hồng tím", "Fuchsia"),
       rose: t("Đỏ hồng", "Rose"),
+      crimson: t("Đỏ thẫm", "Crimson"),
+      orange: t("Cam", "Orange"),
       amber: t("Hổ phách", "Amber"),
+      bronze: t("Nâu đồng", "Bronze"),
     })[id] ?? fallback;
 
-  const pickColor = async (color: string) => {
-    setBusy(true);
-    setError(null);
-    try {
-      const updated = await api<AppAppearance>("PATCH", "/settings/appearance", { theme_color: color });
-      applyAppearance(updated);
-      toast(t("Đã cập nhật màu chủ đề ứng dụng", "Application theme color updated"));
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : t("Không lưu được màu chủ đề.", "Failed to save theme color."));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const isValidHex = /^#[0-9a-fA-F]{6}$/.test(customHex);
+  const colorChanged = draftColor !== current.theme_color;
+  const iconChanged = pendingIconFile !== null || (pendingResetIcon && current.icon_version > 0);
+  const isDirty = colorChanged || iconChanged;
 
-  const uploadIcon = async (file: File | undefined) => {
+  const chooseIconFile = (file: File | undefined) => {
     if (!file) return;
     setError(null);
     if (file.size > 1024 * 1024) {
       setError(t("Icon ứng dụng tối đa 1 MB.", "Application icon must be at most 1 MB."));
       return;
     }
-    setBusy(true);
-    try {
-      const res = await fetch("/api/settings/icon", { method: "PUT", credentials: "same-origin", body: file });
-      if (!res.ok) throw new Error(t("Chỉ hỗ trợ ảnh PNG, SVG, JPG hoặc WebP (tối đa 1 MB).", "Only PNG, SVG, JPG, or WebP images (up to 1 MB) are supported."));
-      const updated = (await res.json()) as AppAppearance;
-      applyAppearance(updated);
-      toast(t("Đã cập nhật icon ứng dụng", "Application icon updated"));
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : t("Không tải được icon.", "Failed to upload icon."));
-    } finally {
-      setBusy(false);
-    }
+    if (pendingIconUrl) URL.revokeObjectURL(pendingIconUrl);
+    setPendingIconFile(file);
+    setPendingIconUrl(URL.createObjectURL(file));
+    setPendingResetIcon(false);
   };
 
-  const resetIcon = async () => {
+  const markResetIcon = () => {
+    setError(null);
+    if (pendingIconUrl) URL.revokeObjectURL(pendingIconUrl);
+    setPendingIconFile(null);
+    setPendingIconUrl(null);
+    setPendingResetIcon(true);
+  };
+
+  const discardChanges = () => {
+    setError(null);
+    setDraftColor(current.theme_color);
+    setCustomHex(current.theme_color.startsWith("#") ? current.theme_color : "#4f46e5");
+    if (pendingIconUrl) URL.revokeObjectURL(pendingIconUrl);
+    setPendingIconFile(null);
+    setPendingIconUrl(null);
+    setPendingResetIcon(false);
+  };
+
+  const saveAll = async () => {
+    if (!isDirty) return;
     setBusy(true);
     setError(null);
     try {
-      const updated = await api<AppAppearance>("DELETE", "/settings/icon");
-      applyAppearance(updated);
-      toast(t("Đã khôi phục icon mặc định", "Default icon restored"));
+      let latest = current;
+      if (colorChanged) {
+        latest = await api<AppAppearance>("PATCH", "/settings/appearance", { theme_color: draftColor });
+      }
+      if (pendingIconFile) {
+        const res = await fetch("/api/v1/settings/icon", { method: "PUT", credentials: "same-origin", body: pendingIconFile });
+        if (!res.ok) {
+          const errBody = (await res.json().catch(() => null)) as { message?: string } | null;
+          throw new Error(
+            errBody?.message ||
+              t("Chỉ hỗ trợ ảnh PNG, SVG, JPG hoặc WebP (tối đa 1 MB).", "Only PNG, SVG, JPG, or WebP images (up to 1 MB) are supported."),
+          );
+        }
+        latest = (await res.json()) as AppAppearance;
+      } else if (pendingResetIcon && current.icon_version > 0) {
+        latest = await api<AppAppearance>("DELETE", "/settings/icon");
+      }
+      applyAppearance(latest);
+      if (pendingIconUrl) URL.revokeObjectURL(pendingIconUrl);
+      setPendingIconFile(null);
+      setPendingIconUrl(null);
+      setPendingResetIcon(false);
+      setDraftColor(latest.theme_color);
+      toast(t("Đã lưu cài đặt giao diện", "Appearance settings saved"));
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : t("Không khôi phục được icon.", "Failed to restore default icon."));
+      setError(failure instanceof Error ? failure.message : t("Không lưu được cài đặt giao diện.", "Failed to save appearance settings."));
     } finally {
       setBusy(false);
     }
   };
 
-  const activePreset = THEME_PRESETS.find((p) => p.id === current.theme_color);
+  const activePreset = THEME_PRESETS.find((p) => p.id === draftColor);
+  const previewAccent = activePreset ? activePreset.light.accent : /^#[0-9a-fA-F]{6}$/.test(draftColor) ? draftColor : "#18181b";
+  const showResetIconBtn = (current.icon_version > 0 && !pendingResetIcon) || pendingIconFile !== null;
+
+  const renderPreviewIcon = (size: number, onDark = false) => {
+    if (pendingIconUrl) {
+      return (
+        <img
+          src={pendingIconUrl}
+          alt="Brand icon"
+          width={size}
+          height={size}
+          style={{ width: size, height: size, borderRadius: Math.max(3, Math.round(size * 0.22)), objectFit: "cover" }}
+        />
+      );
+    }
+    if (pendingResetIcon || current.icon_version === 0) {
+      const pillar = onDark ? "#ffffff" : "currentColor";
+      const wing = onDark ? `color-mix(in srgb, ${previewAccent} 62%, #ffffff)` : previewAccent;
+      return (
+        <svg width={size} height={size} viewBox="0 0 36 36" fill="none" aria-hidden="true" style={{ flex: "none" }}>
+          <rect x="6" y="6" width="6.5" height="24" rx="2" fill={pillar} />
+          <path
+            d="M16 6H23.5C27.9 6 31.5 9.6 31.5 14C31.5 18.4 27.9 22 23.5 22H16V16.2H23.2C24.5 16.2 25.5 15.2 25.5 14C25.5 12.8 24.5 11.8 23.2 11.8H16V6Z"
+            fill={wing}
+          />
+          <rect x="16" y="25" width="6.5" height="5" rx="1.5" fill={wing} fillOpacity="0.6" />
+        </svg>
+      );
+    }
+    return <Logo size={size} />;
+  };
 
   return (
     <div className="appear-grid pb-4">
@@ -130,19 +206,19 @@ function AppearanceSettings() {
               <h2>{t("Màu chủ đề ứng dụng", "Application theme color")}</h2>
               <p>
                 {t(
-                  "Áp dụng đồng bộ cho nút hành động chính, thẻ đang chọn, đường viền focus và biểu tượng trên toàn hệ thống.",
-                  "Applied consistently to primary buttons, active tabs, focus rings, and accents across the entire app.",
+                  "Chọn màu để xem trước ở khung bên phải, sau đó bấm Lưu thay đổi để áp dụng toàn hệ thống.",
+                  "Pick a color to preview on the right, then click Save changes to apply across the workspace.",
                 )}
               </p>
             </div>
             <span className="tag mono">
-              {activePreset ? presetLabel(activePreset.id, activePreset.label) : current.theme_color}
+              {activePreset ? presetLabel(activePreset.id, activePreset.label) : draftColor}
             </span>
           </div>
           <div className="profile-card__body !gap-4">
             <div className="appear-swatches" role="radiogroup" aria-label={t("Chọn màu chủ đề", "Select theme color")}>
               {THEME_PRESETS.map((preset) => {
-                const active = current.theme_color === preset.id;
+                const active = draftColor === preset.id;
                 return (
                   <button
                     key={preset.id}
@@ -151,7 +227,7 @@ function AppearanceSettings() {
                     aria-checked={active}
                     disabled={busy}
                     className={`appear-swatch ${active ? "is-active" : ""}`}
-                    onClick={() => void pickColor(preset.id)}
+                    onClick={() => setDraftColor(preset.id)}
                   >
                     <span className="appear-swatch__dot" style={{ background: preset.swatch }} />
                     <span className="min-w-0 flex-1 truncate text-left">{presetLabel(preset.id, preset.label)}</span>
@@ -167,8 +243,11 @@ function AppearanceSettings() {
                 <label className="appear-hex-box">
                   <input
                     type="color"
-                    value={customHex}
-                    onChange={(event) => setCustomHex(event.target.value)}
+                    value={isValidHex ? customHex : "#4f46e5"}
+                    onChange={(event) => {
+                      setCustomHex(event.target.value);
+                      setDraftColor(event.target.value);
+                    }}
                     className="h-5 w-5 cursor-pointer border-0 bg-transparent p-0"
                   />
                   <input
@@ -176,13 +255,17 @@ function AppearanceSettings() {
                     value={customHex}
                     maxLength={7}
                     aria-label={t("Mã màu hex", "Hex color code")}
-                    onChange={(event) => setCustomHex(event.target.value)}
+                    onChange={(event) => {
+                      const val = event.target.value;
+                      setCustomHex(val);
+                      if (/^#[0-9a-fA-F]{6}$/.test(val)) setDraftColor(val);
+                    }}
                     className="mono w-[70px] border-0 bg-transparent text-[12.5px] text-text outline-none"
                   />
                 </label>
               </div>
-              <Button small disabled={busy || !/^#[0-9a-fA-F]{6}$/.test(customHex)} onClick={() => void pickColor(customHex)}>
-                {t("Áp dụng màu này", "Apply custom color")}
+              <Button small disabled={busy || !isValidHex || draftColor === customHex} onClick={() => setDraftColor(customHex)}>
+                {t("Chọn màu này", "Use custom color")}
               </Button>
             </div>
           </div>
@@ -200,8 +283,8 @@ function AppearanceSettings() {
                 )}
               </p>
             </div>
-            {current.icon_version > 0 && (
-              <Button small variant="quiet" disabled={busy} onClick={() => void resetIcon()}>
+            {showResetIconBtn && (
+              <Button small variant="quiet" disabled={busy} onClick={markResetIcon}>
                 <Icon name="restore" size={13} />
                 {t("Khôi phục mặc định", "Reset default")}
               </Button>
@@ -214,79 +297,214 @@ function AppearanceSettings() {
               accept="image/png,image/svg+xml,image/jpeg,image/webp"
               className="sr-only"
               onChange={(event) => {
-                void uploadIcon(event.target.files?.[0]);
+                chooseIconFile(event.target.files?.[0]);
                 event.target.value = "";
               }}
             />
             <div className="flex flex-wrap items-center gap-4">
               <div className="flex h-16 w-16 flex-none items-center justify-center rounded-[12px] border border-border bg-subtle">
-                <Logo size={36} />
+                {renderPreviewIcon(36)}
               </div>
               <div className="min-w-0 flex-1">
                 <div className="font-medium text-text">{t("Tải lên biểu tượng tùy chỉnh", "Upload custom brand icon")}</div>
                 <p className="mt-0.5 text-[12.5px] text-muted">
-                  {t("Hỗ trợ PNG, SVG, JPG hoặc WebP vuông, dung lượng tối đa 1 MB.", "Square PNG, SVG, JPG, or WebP up to 1 MB.")}
+                  {pendingIconFile
+                    ? t(`Đã chọn: ${pendingIconFile.name} (bấm Lưu thay đổi để áp dụng)`, `Selected: ${pendingIconFile.name} (click Save changes to apply)`)
+                    : pendingResetIcon
+                      ? t("Sẽ khôi phục icon mặc định khi bấm Lưu thay đổi.", "Default icon will be restored on Save.")
+                      : t("Hỗ trợ PNG, SVG, JPG hoặc WebP vuông, dung lượng tối đa 1 MB.", "Square PNG, SVG, JPG, or WebP up to 1 MB.")}
                 </p>
                 <div className="mt-2.5 flex flex-wrap gap-2">
                   <Button small disabled={busy} onClick={() => fileRef.current?.click()}>
                     <Icon name="upload" size={13} />
-                    {t("Tải icon mới", "Upload icon")}
+                    {t("Chọn icon mới", "Choose icon")}
                   </Button>
                 </div>
               </div>
             </div>
           </div>
         </section>
+
+        {/* Sticky Save / Discard Action Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-border bg-surface px-4 py-3">
+          <div className="text-[12.5px]">
+            {isDirty ? (
+              <span className="inline-flex items-center gap-2 font-medium text-warn">
+                <span className="h-2 w-2 rounded-full bg-warn" />
+                {t("Có thay đổi chưa lưu", "You have unsaved changes")}
+              </span>
+            ) : (
+              <span className="text-muted">{t("Mọi thay đổi đã được lưu.", "All changes are saved.")}</span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            {isDirty && (
+              <Button disabled={busy} onClick={discardChanges}>
+                {t("Hủy thay đổi", "Discard")}
+              </Button>
+            )}
+            <Button variant="primary" disabled={busy || !isDirty} onClick={() => void saveAll()}>
+              {busy ? t("Đang lưu…", "Saving…") : t("Lưu thay đổi", "Save changes")}
+            </Button>
+          </div>
+        </div>
       </div>
 
-      {/* Right Column: Live Theme Preview */}
+      {/* Right Column: True-to-App Live Preview */}
       <aside className="profile-card self-start">
         <div className="profile-card__head">
           <div>
             <h2>{t("Xem trước trực tiếp", "Live preview")}</h2>
-            <p>{t("Mô phỏng hiển thị thực tế khi áp dụng màu chủ đề và icon hiện tại.", "Preview how the active theme color and icon appear across the app.")}</p>
+            <p>{t("Mô phỏng chính xác sidebar, thanh trên và bảng làm việc theo lựa chọn hiện tại.", "Preview how the sidebar, topbar, and workspace look with your selected theme.")}</p>
           </div>
         </div>
-        <div className="profile-card__body !gap-4">
-          <div className="appear-preview-box">
-            <div className="appear-preview-tabbar">
-              <span className="appear-preview-tab">
-                <Logo size={14} />
+        <div className="profile-card__body !gap-3">
+          <div className="overflow-hidden rounded-[10px] border border-border bg-surface shadow-xs">
+            {/* Browser tab strip */}
+            <div className="flex items-center gap-2 border-b border-border bg-subtle/80 px-3 py-1.5">
+              <div className="flex items-center gap-1">
+                <span className="h-2 w-2 rounded-full bg-border-strong" />
+                <span className="h-2 w-2 rounded-full bg-border-strong" />
+                <span className="h-2 w-2 rounded-full bg-border-strong" />
+              </div>
+              <span className="inline-flex items-center gap-1.5 rounded-t-md border border-b-0 border-border bg-surface px-2.5 py-1 text-[11px] font-medium text-text">
+                {renderPreviewIcon(12)}
                 <span>InfraPlot</span>
               </span>
             </div>
-            <div className="appear-preview-body">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Logo size={20} />
-                  <span className="font-semibold text-text">InfraPlot</span>
-                  <span className="proj-code-badge">PROD</span>
+
+            {/* Miniature App Shell: Sidebar + Main */}
+            <div className="grid min-h-[290px] grid-cols-[136px_minmax(0,1fr)]">
+              {/* Mini MinIO-style Sidebar */}
+              <div
+                className="flex flex-col justify-between py-2.5 text-white"
+                style={{
+                  background: `linear-gradient(180deg, color-mix(in srgb, ${previewAccent} 44%, #181a24) 0%, color-mix(in srgb, ${previewAccent} 32%, #151722) 55%, color-mix(in srgb, ${previewAccent} 22%, #12141e) 100%)`,
+                }}
+              >
+                <div>
+                  <div className="mx-2.5 mb-2.5 border-b border-white/12 pb-2">
+                    <div className="flex items-center gap-1.5">
+                      {renderPreviewIcon(14, true)}
+                      <span
+                        className="text-[6.5px] font-bold tracking-[0.16em]"
+                        style={{ color: `color-mix(in srgb, ${previewAccent} 55%, #ffffff)` }}
+                      >
+                        INFRASTRUCTURE
+                      </span>
+                    </div>
+                    <div className="mt-1 text-[12px] leading-none tracking-[0.05em]">
+                      <strong className="font-extrabold">INFRA</strong>
+                      <span className="font-light opacity-90">PLOT</span>
+                    </div>
+                  </div>
+
+                  <div className="mx-2.5 mb-1 border-b border-white/12 pb-1 text-[8px] font-semibold text-white/90">
+                    {t("Quản lý dự án", "Project management")}
+                  </div>
+                  <div
+                    className="flex items-center justify-between px-2.5 py-1.5 text-[10px] font-semibold text-white"
+                    style={{
+                      background: `linear-gradient(90deg, rgba(255,255,255,0.03) 0%, color-mix(in srgb, ${previewAccent} 38%, rgba(255,255,255,0.22)) 100%)`,
+                    }}
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <span className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-white/65 bg-black/20">
+                        <Icon name="home" size={9} />
+                      </span>
+                      {t("Tổng quan", "Overview")}
+                    </span>
+                    <span className="rounded-full bg-white/15 px-1.5 text-[8px]">15</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 px-2.5 py-1.5 text-[10px] text-white/75">
+                    <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-black/15">
+                      <Icon name="folder" size={9} />
+                    </span>
+                    {t("Dự án", "Projects")}
+                  </div>
+                  <div className="flex items-center gap-1.5 px-2.5 py-1.5 text-[10px] text-white/75">
+                    <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-black/15">
+                      <Icon name="key" size={9} />
+                    </span>
+                    {t("Tên miền & SSL", "Domains & SSL")}
+                  </div>
                 </div>
-                <span className="btn btn--primary !h-7 !px-2.5 !text-[12px] pointer-events-none">
-                  <Icon name="plus" size={12} />
-                  {t("Thêm server", "Add server")}
-                </span>
-              </div>
-              <div className="mt-3 flex gap-4 border-b border-border text-[12px]">
-                <span className="border-b-2 border-accent pb-1.5 font-semibold text-accent">{t("Tổng quan", "Overview")}</span>
-                <span className="pb-1.5 text-muted">{t("Cài đặt", "Settings")}</span>
-              </div>
-              <div className="mt-3 flex flex-col gap-2">
-                <div className="flex items-center justify-between rounded-[7px] border border-border bg-subtle/50 px-2.5 py-2 text-[12px]">
-                  <span className="flex items-center gap-2 font-medium">
-                    <Icon name="server" size={13} className="text-accent" />
-                    app-prod-01
-                  </span>
-                  <span className="mono text-muted">10.20.20.108</span>
-                  <Status tone="ok">{t("Đang chạy", "Active")}</Status>
+
+                <div className="mx-2.5 border-t border-white/12 pt-2">
+                  <div className="flex items-center gap-1.5 text-[9.5px] text-white/80">
+                    <span className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-white/20 bg-white/15 text-[7px] font-semibold">
+                      TQ
+                    </span>
+                    <span className="truncate">Admin</span>
+                  </div>
                 </div>
-                <div className="flex items-center justify-between rounded-[7px] border border-border px-2.5 py-2 text-[12px]">
-                  <span className="flex items-center gap-2 font-medium">
-                    <Icon name="database" size={13} className="text-muted" />
-                    db-prod-01
+              </div>
+
+              {/* Mini Main Workspace */}
+              <div className="flex min-w-0 flex-col bg-subtle/40">
+                {/* Mini Topbar */}
+                <div className="flex items-center justify-between gap-2 border-b border-border bg-surface px-3 py-1.5">
+                  <span className="truncate text-[9.5px] text-muted">
+                    {t("Quản lý dự án", "Project management")} <span className="mx-0.5">›</span>{" "}
+                    <b className="font-semibold text-text">{t("Tổng quan", "Overview")}</b>
                   </span>
-                  <span className="mono text-muted">10.20.31.107</span>
-                  <Status tone="ok">{t("Đang chạy", "Active")}</Status>
+                  <span className="rounded border border-border bg-subtle/60 px-2 py-0.5 text-[8.5px] text-muted">
+                    ⌘K
+                  </span>
+                </div>
+
+                {/* Mini Content Card */}
+                <div className="m-2.5 flex flex-1 flex-col gap-2.5 rounded-lg border border-border bg-surface p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[12.5px] font-semibold text-text">{t("Tổng quan", "Overview")}</span>
+                    <span
+                      className="inline-flex items-center gap-1 rounded-[5px] px-2 py-1 text-[10px] font-medium text-white"
+                      style={{ background: previewAccent }}
+                    >
+                      <Icon name="plus" size={10} />
+                      {t("Thêm server", "Add server")}
+                    </span>
+                  </div>
+
+                  {/* Mini Tabs */}
+                  <div className="flex gap-3 border-b border-border text-[10px]">
+                    <span
+                      className="pb-1 font-semibold"
+                      style={{ color: previewAccent, borderBottom: `2px solid ${previewAccent}` }}
+                    >
+                      {t("Tất cả (112)", "All (112)")}
+                    </span>
+                    <span className="pb-1 text-muted">{t("Cần xử lý (3)", "Attention (3)")}</span>
+                  </div>
+
+                  {/* Mini Tree Table */}
+                  <div className="flex flex-col divide-y divide-border overflow-hidden rounded-md border border-border text-[10px]">
+                    <div
+                      className="flex items-center justify-between bg-surface px-2 py-1.5 font-semibold text-text"
+                      style={{ boxShadow: `inset 2.5px 0 0 ${previewAccent}` }}
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <Icon name="folder" size={10} className="text-muted" />
+                        Core API
+                        <span className="mono rounded bg-subtle px-1 text-[8.5px] font-normal text-muted">CORE</span>
+                      </span>
+                      <span className="rounded-full bg-subtle px-1.5 text-[8.5px] text-muted">2</span>
+                    </div>
+                    <div className="flex items-center justify-between bg-subtle/30 px-2 py-1.5 pl-4">
+                      <span className="flex items-center gap-1.5 border-l border-border pl-2 font-medium text-text">
+                        app-prod-01
+                      </span>
+                      <span className="mono text-[9px] text-muted">10.20.20.108</span>
+                      <span className="text-[9px] font-medium text-ok">● Active</span>
+                    </div>
+                    <div className="flex items-center justify-between bg-subtle/30 px-2 py-1.5 pl-4">
+                      <span className="flex items-center gap-1.5 border-l border-border pl-2 font-medium text-text">
+                        db-prod-01
+                      </span>
+                      <span className="mono text-[9px] text-muted">10.20.31.107</span>
+                      <span className="text-[9px] font-medium text-ok">● Active</span>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>

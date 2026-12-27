@@ -281,7 +281,7 @@ export function Projects() {
                             }
                           }}
                           className={`cursor-pointer select-none bg-surface transition-colors hover:bg-subtle/45 ${
-                            !isClosed && !g.uncategorized ? "shadow-[inset_3px_0_0_var(--accent)]" : ""
+                            !isClosed && !g.uncategorized ? "shadow-[inset_3px_0_0_var(--color-accent)]" : ""
                           }`}
                         >
                           <td colSpan={8} className="!py-2.5 !px-3.5">

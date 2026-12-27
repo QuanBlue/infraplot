@@ -101,9 +101,15 @@ function Sidebar({ open, onOpen }: { open: boolean; onOpen: (open: boolean) => v
       aria-label={t("Điều hướng chính", "Main navigation")}
     >
       <div className="sidebar-head">
-        <Link className="brand flex min-w-0 items-center gap-2" to="/" title="InfraPlot">
-          <Logo size={20} />
-          <span className="sidebar-brand__name truncate">InfraPlot</span>
+        <Link className="brand sidebar-brand" to="/" title="InfraPlot">
+          <span className="sidebar-brand__eyebrow">
+            <Logo size={open ? 18 : 24} />
+            <span className="sidebar-brand__tag">INFRASTRUCTURE</span>
+          </span>
+          <span className="sidebar-brand__wordmark">
+            <strong>INFRA</strong>
+            <span>PLOT</span>
+          </span>
         </Link>
         <IconButton
           className="sidebar-toggle"
@@ -111,7 +117,22 @@ function Sidebar({ open, onOpen }: { open: boolean; onOpen: (open: boolean) => v
           aria-expanded={open}
           onClick={() => onOpen(!open)}
         >
-          <Icon name="menu" size={15} />
+          <svg
+            width="15"
+            height="15"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+            style={{ transform: open ? undefined : "scaleX(-1)" }}
+          >
+            <path d="M2.5 3v10" />
+            <path d="M13.5 8H5.5" />
+            <path d="M8.5 5 5.5 8l3 3" />
+          </svg>
         </IconButton>
       </div>
       <div className="sidebar-nav">

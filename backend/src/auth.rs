@@ -923,10 +923,29 @@ pub struct AppearanceUpdate {
 }
 
 fn valid_theme_color(value: &str) -> bool {
-    matches!(value, "monochrome" | "indigo" | "cobalt" | "emerald" | "rose" | "amber")
-        || (value.len() == 7
-            && value.starts_with('#')
-            && value[1..].bytes().all(|b| b.is_ascii_hexdigit()))
+    matches!(
+        value,
+        "monochrome"
+            | "slate"
+            | "navy"
+            | "cobalt"
+            | "sky"
+            | "cyan"
+            | "teal"
+            | "emerald"
+            | "forest"
+            | "indigo"
+            | "violet"
+            | "purple"
+            | "fuchsia"
+            | "rose"
+            | "crimson"
+            | "orange"
+            | "amber"
+            | "bronze"
+    ) || (value.len() == 7
+        && value.starts_with('#')
+        && value[1..].bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 async fn update_appearance(

@@ -238,7 +238,7 @@ export function Overview() {
                               }}
                               className={`cursor-pointer select-none transition-colors ${
                                 open
-                                  ? "bg-surface shadow-[inset_3px_0_0_var(--accent)] hover:bg-subtle/40"
+                                  ? "bg-surface shadow-[inset_3px_0_0_var(--color-accent)] hover:bg-subtle/40"
                                   : "bg-surface hover:bg-subtle/40"
                               }`}
                             >

@@ -157,13 +157,13 @@ export function Icon({ name, size = 15, className = "" }: { name: IconName; size
   return <Glyph className={`icon ${className}`} aria-hidden="true" size={size} strokeWidth={1.75} />;
 }
 
-/** Two servers and the line between them, or the custom icon set by Super Admin. */
+/** Monolith IP frameless brand mark, or the custom icon set by Super Admin. */
 export function Logo({ size = 20 }: { size?: number }) {
   const { icon_version } = useSyncExternalStore(subscribeAppearance, getAppearance);
   if (icon_version > 0) {
     return (
       <img
-        src={`/api/settings/icon?v=${icon_version}`}
+        src={`/api/v1/settings/icon?v=${icon_version}`}
         alt=""
         aria-hidden="true"
         width={size}
@@ -173,11 +173,13 @@ export function Logo({ size = 20 }: { size?: number }) {
     );
   }
   return (
-    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 32 32" className="flex-none">
-      <rect width="32" height="32" rx="6" fill="var(--color-chrome-primary)" />
-      <path d="M10 10h12v12" fill="none" stroke="var(--color-on-chrome-primary)" strokeWidth="2.2" />
-      <rect x="6" y="6" width="8" height="8" rx="1.5" fill="var(--color-on-chrome-primary)" />
-      <rect x="18" y="18" width="8" height="8" rx="1.5" fill="var(--color-on-chrome-primary)" />
+    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 36 36" fill="none" className="flex-none">
+      <rect x="6" y="6" width="6.5" height="24" rx="2" fill="currentColor" />
+      <path
+        d="M16 6H23.5C27.9 6 31.5 9.6 31.5 14C31.5 18.4 27.9 22 23.5 22H16V16.2H23.2C24.5 16.2 25.5 15.2 25.5 14C25.5 12.8 24.5 11.8 23.2 11.8H16V6Z"
+        fill="var(--logo-accent, var(--color-accent))"
+      />
+      <rect x="16" y="25" width="6.5" height="5" rx="1.5" fill="var(--logo-accent, var(--color-accent))" fillOpacity="0.6" />
     </svg>
   );
 }

@@ -9,6 +9,7 @@ import { MeContext } from "../me";
 import "../styles/landing.css";
 
 const SOURCE = "https://github.com/QuanBlue/infraplot";
+const WIKI = `${SOURCE}/wiki`;
 const RELEASES = `${SOURCE}/releases/latest`;
 const still = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -49,6 +50,9 @@ export function Landing({ staticSite = false }: { staticSite?: boolean } = {}) {
             <a href="#map">{t("Server Map", "Server Map")}</a>
             <a href="#security">{t("Bảo mật", "Security")}</a>
             <a href="#install">{t("Tự cài đặt", "Self-host")}</a>
+            <a href={WIKI} target="_blank" rel="noreferrer">
+              Wiki
+            </a>
           </nav>
           <div className="lp-nav__actions">
             <LangSwitch />
@@ -90,8 +94,8 @@ export function Landing({ staticSite = false }: { staticSite?: boolean } = {}) {
           </h1>
           <p className="lp-hero__sub">
             {t(
-              "Một nơi duy nhất quản lý server, IPAM, port, thiết bị IT và sơ đồ hạ tầng theo từng dự án. Nhanh, gọn, bảo mật và chạy hoàn toàn trong mạng nội bộ của bạn.",
-              "One clean workspace for servers, IPAM, ports, IT assets, and live project topology maps. Fast, minimal, secure, and 100% self-hosted in your network.",
+              "Một không gian duy nhất quản lý server, Cloud & VPC, Security Group, tên miền/SSL, IP văn phòng, thiết bị IT và tự động sinh sơ đồ hạ tầng theo dự án — mã hóa toàn bộ dữ liệu PostgreSQL ở lớp ứng dụng.",
+              "One clean workspace for servers, Cloud VPCs & Security Groups, domains & SSL, office IPAM, IT assets, and auto-generated topology maps — with full application-layer AES-256-GCM PostgreSQL encryption.",
             )}
           </p>
           <div className="lp-hero__cta">
@@ -256,7 +260,7 @@ export function Landing({ staticSite = false }: { staticSite?: boolean } = {}) {
       <Security />
 
       {/* Self-Host Install Section */}
-      <Install signedIn={signedIn} />
+      <Install signedIn={signedIn} staticSite={staticSite} />
 
       {/* Minimal Footer */}
       <footer className="lp-footer">
@@ -269,6 +273,10 @@ export function Landing({ staticSite = false }: { staticSite?: boolean } = {}) {
             {t("Phần mềm mã nguồn mở theo giấy phép Apache 2.0.", "Open-source software under the Apache 2.0 license.")}{" "}
             <a className="lp-link" href={SOURCE} target="_blank" rel="noreferrer">
               GitHub
+            </a>
+            {" · "}
+            <a className="lp-link" href={WIKI} target="_blank" rel="noreferrer">
+              Wiki
             </a>
           </span>
         </div>
@@ -536,7 +544,7 @@ const SAFETY: Record<Lang, [IconName, string, string][]> = {
   vi: [
     ["shield", "Xác thực hai lớp (2FA)", "TOTP chuẩn RFC 6238 cùng mã khôi phục khi mất thiết bị."],
     ["user", "Phân quyền theo dự án", "Super Admin quản lý toàn hệ thống; mỗi dự án có Admin dự án và Thành viên riêng."],
-    ["lock", "Mã hóa mật khẩu server", "Mã hóa bằng khóa ngoài database, yêu cầu mã 2FA mỗi lần xem và ghi log đầy đủ."],
+    ["lock", "Mã hóa toàn bộ DB (AES-256-GCM)", "Mã hóa 128 cột trên 36 bảng PostgreSQL với AAD theo từng dòng, blind index HKDF và xoay khóa an toàn."],
     ["list", "Nhật ký chỉ đọc", "Lưu mọi thay đổi trước và sau — không thể sửa hay xóa từ ứng dụng."],
     ["database", "Sao lưu mã hóa hằng đêm", "Tự động sao lưu toàn bộ dữ liệu, xác minh toàn vẹn và khôi phục bằng một lệnh."],
     ["home", "100% Self-hosted", "Chạy hoàn toàn trên máy chủ nội bộ, không phụ thuộc dịch vụ đám mây bên ngoài."],
@@ -544,7 +552,7 @@ const SAFETY: Record<Lang, [IconName, string, string][]> = {
   en: [
     ["shield", "Two-factor authentication", "Standard RFC 6238 TOTP with recovery codes if a device is lost."],
     ["user", "Per-project RBAC", "Super Admins manage the app; each project has its own Project Admins and read-only Members."],
-    ["lock", "Encrypted credentials", "Encrypted with an external key, requires fresh 2FA to reveal, and logs every access."],
+    ["lock", "Full At-Rest DB Encryption", "AES-256-GCM across 128 columns in 36 PostgreSQL tables with per-row AAD binding, HKDF blind indexes, and key rotation."],
     ["list", "Append-only audit log", "Tracks who changed what with before/after values—immutable from the app."],
     ["database", "Nightly encrypted backups", "Automatic full backups verified after writing and restorable with one command."],
     ["home", "100% Self-hosted", "Runs entirely on your own server with zero external cloud dependencies."],
@@ -582,7 +590,7 @@ cd infraplot/deploy
 ./setup.sh infraplot.example.internal
 docker compose up -d --build`;
 
-function Install({ signedIn }: { signedIn: boolean }) {
+function Install({ signedIn, staticSite }: { signedIn: boolean; staticSite: boolean }) {
   const t = useT();
   const [ref, seen] = useSeen<HTMLElement>();
   const [copied, setCopied] = useState(false);
@@ -608,13 +616,27 @@ function Install({ signedIn }: { signedIn: boolean }) {
               )}
             </p>
             <div className="flex flex-wrap gap-2.5 pt-2">
-              <Link className="lp-btn lp-btn--primary" to={signedIn ? "/overview" : "/login"}>
-                {signedIn ? t("Vào ứng dụng", "Open app") : t("Đăng nhập", "Sign in")}
-                <Icon name="right" size={14} />
-              </Link>
-              <a className="lp-btn lp-btn--outline" href={SOURCE} target="_blank" rel="noreferrer">
-                {t("Xem tài liệu trên GitHub", "Docs on GitHub")}
-              </a>
+              {staticSite ? (
+                <>
+                  <a className="lp-btn lp-btn--primary" href={WIKI} target="_blank" rel="noreferrer">
+                    {t("Đọc tài liệu Wiki", "Read the Wiki")}
+                    <Icon name="right" size={14} />
+                  </a>
+                  <a className="lp-btn lp-btn--outline" href={RELEASES} target="_blank" rel="noreferrer">
+                    {t("Tải bản phát hành", "Latest release")}
+                  </a>
+                </>
+              ) : (
+                <>
+                  <Link className="lp-btn lp-btn--primary" to={signedIn ? "/overview" : "/login"}>
+                    {signedIn ? t("Vào ứng dụng", "Open app") : t("Đăng nhập", "Sign in")}
+                    <Icon name="right" size={14} />
+                  </Link>
+                  <a className="lp-btn lp-btn--outline" href={WIKI} target="_blank" rel="noreferrer">
+                    {t("Đọc tài liệu Wiki", "Read the Wiki")}
+                  </a>
+                </>
+              )}
             </div>
           </div>
           <div className="lp-terminal">

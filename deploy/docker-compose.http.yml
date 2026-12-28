@@ -1,0 +1,11 @@
+# Runs without Caddy, over plain HTTP: passwords and session cookies are NOT encrypted.
+# For trusted networks only. Turn it on by adding this line to .env:
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.http.yml
+services:
+  app:
+    ports: ["${HTTP_PORT:-18080}:8200"]
+    environment:
+      INFRAPLOT_INSECURE_COOKIES: "true"
+      # Nothing sits in front, so X-Forwarded-For would come straight from the client.
+      INFRAPLOT_TRUST_PROXY: "false"
+  proxy: !reset null

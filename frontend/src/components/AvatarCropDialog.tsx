@@ -35,7 +35,7 @@ export function AvatarCropDialog({ onClose, onSaved }: { onClose: () => void; on
         if (!active) return;
         if (meta.has_avatar) {
           setHasExisting(true);
-          setSrc(`/api/auth/avatar/original?t=${Date.now()}`);
+          setSrc(`/api/v1/auth/avatar/original?t=${Date.now()}`);
           if (meta.crop) setCrop(meta.crop);
         }
       })
@@ -84,14 +84,13 @@ export function AvatarCropDialog({ onClose, onSaved }: { onClose: () => void; on
   };
 
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!drag.current || !natural) return;
-    const dx = event.clientX - drag.current.startX;
-    const dy = event.clientY - drag.current.startY;
-    setCrop((prev) => ({
-      ...prev,
-      x: clampOffset(drag.current!.origX + dx, dispW),
-      y: clampOffset(drag.current!.origY + dy, dispH),
-    }));
+    const active = drag.current;
+    if (!active || !natural) return;
+    const dx = event.clientX - active.startX;
+    const dy = event.clientY - active.startY;
+    const nextX = clampOffset(active.origX + dx, dispW);
+    const nextY = clampOffset(active.origY + dy, dispH);
+    setCrop((prev) => ({ ...prev, x: nextX, y: nextY }));
   };
 
   const onPointerUp = () => {
@@ -111,12 +110,15 @@ export function AvatarCropDialog({ onClose, onSaved }: { onClose: () => void; on
     setError(null);
     try {
       if (newFile) {
-        const res = await fetch("/api/auth/avatar/original", {
+        const res = await fetch("/api/v1/auth/avatar/original", {
           method: "PUT",
           credentials: "same-origin",
           body: newFile,
         });
-        if (!res.ok) throw new Error(t("Không tải được ảnh gốc (tối đa 5 MB).", "Could not upload original image (max 5 MB)."));
+        if (!res.ok) {
+          const msg = await res.text().catch(() => "");
+          throw new Error(msg || t("Không tải được ảnh gốc (tối đa 5 MB).", "Could not upload original image (max 5 MB)."));
+        }
       }
       const canvas = document.createElement("canvas");
       canvas.width = OUT;
@@ -137,12 +139,15 @@ export function AvatarCropDialog({ onClose, onSaved }: { onClose: () => void; on
         x: String(Math.round(crop.x * 10) / 10),
         y: String(Math.round(crop.y * 10) / 10),
       });
-      const res = await fetch(`/api/auth/avatar/cropped?${qs}`, {
+      const res = await fetch(`/api/v1/auth/avatar/cropped?${qs}`, {
         method: "PUT",
         credentials: "same-origin",
         body: blob,
       });
-      if (!res.ok) throw new Error(t("Không lưu được ảnh đại diện.", "Could not save avatar."));
+      if (!res.ok) {
+        const msg = await res.text().catch(() => "");
+        throw new Error(msg || t("Không lưu được ảnh đại diện.", "Could not save avatar."));
+      }
       await onSaved();
       toast(t("Đã cập nhật ảnh đại diện", "Avatar updated"));
       onClose();

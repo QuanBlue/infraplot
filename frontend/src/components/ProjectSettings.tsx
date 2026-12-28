@@ -407,8 +407,8 @@ export function ProjectSettings({
             <label htmlFor="proj-desc">{t("Mô tả chi tiết / Dự án làm gì", "Detailed description / What this project does")}</label>
             <textarea
               id="proj-desc"
-              className="input !h-auto !min-h-[110px] !py-2"
-              rows={4}
+              className="input min-h-[120px] py-2"
+              rows={5}
               value={description}
               onChange={(event) => setDescription(event.target.value)}
               maxLength={5000}

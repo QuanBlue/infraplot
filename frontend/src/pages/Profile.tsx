@@ -104,7 +104,7 @@ export function Profile() {
                 onClick={() => setDialog("avatar")}
               >
                 {user.avatar_version > 0 ? (
-                  <img src={`/api/users/${user.id}/avatar?v=${user.avatar_version}`} alt={user.name} className="h-full w-full rounded-full object-cover" />
+                  <img src={`/api/v1/users/${user.id}/avatar?v=${user.avatar_version}`} alt={user.name} className="h-full w-full rounded-full object-cover" />
                 ) : (
                   initials(user.name)
                 )}

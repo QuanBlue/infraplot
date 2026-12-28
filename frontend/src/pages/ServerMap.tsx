@@ -1073,7 +1073,7 @@ function Text({
     <label className="form-field">
       <span className="text-muted">{label}</span>
       {long ? (
-        <textarea {...props} className={`${props.className} !h-28`} onChange={(event) => setText(event.target.value)} />
+        <textarea {...props} className={`${props.className} h-28 min-h-[72px]`} onChange={(event) => setText(event.target.value)} />
       ) : (
         <input
           {...props}

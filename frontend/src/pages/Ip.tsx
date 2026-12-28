@@ -1,9 +1,9 @@
 import { useMemo, useState } from "react";
 import { api, exportReport } from "../api/client";
-import { type Saved, useInternetLinks, useIps, useNetworks, usePrefixes, useRefresh } from "../api/queries";
+import { type Saved, useInternetLinks, useIps, useNetworks, usePrefixes, useProjects, useRefresh } from "../api/queries";
 import type { InternetLink, IpRow, Network, Prefix } from "../api/types";
 import { Icon } from "../components/Icon";
-import { AssignEmployeeIpDialog, IpAddresses, IpTable, PrefixDialog } from "../components/IpWidgets";
+import { AssignEmployeeIpDialog, IpAddresses, IpTable, PrefixDialog, isProjectNetwork } from "../components/IpWidgets";
 import { RecordDialog } from "../components/RecordDialog";
 import { toast } from "../components/toast";
 import { ActionButton, Button, Empty, Field, Loaded, Pagination, Panel, SortTh, Status, usePagination, useSort } from "../components/ui";
@@ -26,6 +26,7 @@ export function Ip() {
   const refresh = useRefresh();
   const networks = useNetworks();
   const prefixes = usePrefixes();
+  const projects = useProjects();
   const ips = useIps();
   const links = useInternetLinks();
   const [chosen, setChosen] = useState("");
@@ -35,6 +36,11 @@ export function Ip() {
   const [staffQuery, setStaffQuery] = useState("");
 
   const officePrefixes = useMemo(() => (prefixes.data ?? []).filter((p) => !p.project_id), [prefixes.data]);
+  const officeNetworks = useMemo(
+    () => (networks.data ?? []).filter((n) => !isProjectNetwork(n, prefixes.data ?? [], projects.data ?? [])),
+    [networks.data, prefixes.data, projects.data],
+  );
+  const officeNetworkIds = useMemo(() => new Set(officeNetworks.map((n) => n.id)), [officeNetworks]);
 
   const used = useMemo(() => {
     const map = new Map<string, IpRow[]>();
@@ -48,7 +54,7 @@ export function Ip() {
   }, [officePrefixes, ips.data]);
 
   const covered = new Set([...used.values()].flat().map((ip) => ip.id));
-  const loose = (ips.data ?? []).filter((ip) => !covered.has(ip.id) && ip.used_by !== "server");
+  const loose = (ips.data ?? []).filter((ip) => !covered.has(ip.id) && ip.used_by !== "server" && officeNetworkIds.has(ip.network_id));
   const networkName = (id: string) => networks.data?.find((network) => network.id === id)?.name ?? "";
 
   const shown = officePrefixes.filter((prefix) =>
@@ -151,106 +157,18 @@ export function Ip() {
         </ActionButton>
         {editable && (
           <>
-            <Button variant="primary" disabled={!networks.data?.length} onClick={() => setAssigningStaff(true)}>
+            <Button variant="primary" disabled={!officeNetworks.length} onClick={() => setAssigningStaff(true)}>
               <Icon name="user" size={14} />
               {t("Gán IP nhân viên", "Assign staff IP")}
             </Button>
             <Button onClick={() => setEditing({ kind: "network", record: null })}>{t("Thêm vùng mạng", "Add network")}</Button>
-            <Button disabled={!networks.data?.length} onClick={() => setEditing({ kind: "prefix", record: null })}>
+            <Button disabled={!officeNetworks.length} onClick={() => setEditing({ kind: "prefix", record: null })}>
               <Icon name="plus" size={14} />
               {t("Thêm dải mạng", "Add prefix")}
             </Button>
           </>
         )}
       </div>
-
-      <section className="flex flex-col gap-3 rounded-lg border border-border bg-subtle p-4">
-          <div className="cluster">
-            <div className="flex-1">
-              <h2 className="text-[15px] font-semibold">
-                {t("IP văn phòng gắn với nhân viên", "Office IPs assigned to staff")}{" "}
-                <span className="font-normal text-muted">({staffIps.length})</span>
-              </h2>
-              <p className="text-[12.5px] text-muted">
-                {t("Theo dõi IP tĩnh máy bàn, laptop hoặc thiết bị làm việc của từng nhân viên trong văn phòng.", "Track static desktop, laptop, or workstation IPs assigned to office staff.")}
-              </p>
-            </div>
-            <input
-              className="input !w-[240px]"
-              type="search"
-              aria-label={t("Tìm IP nhân viên", "Search staff IPs")}
-              placeholder={t("IP, mã NV, tên nhân viên, phòng ban…", "IP, emp ID, name, department…")}
-              value={staffQuery}
-              onChange={(event) => {
-                setStaffQuery(event.target.value);
-                staffPaged.setPage(0);
-              }}
-            />
-          </div>
-          {sortedStaffIps.length > 0 ? (
-            <>
-              <div className="table-scroll scroll-hover max-h-80 rounded-md border border-border bg-surface">
-                <table className="table min-w-[680px]">
-                  <thead>
-                    <tr>
-                      <SortTh col="address" sort={staffSort} onSort={toggleStaffSort} className="w-[16%]">IP</SortTh>
-                      <SortTh col="network" sort={staffSort} onSort={toggleStaffSort} className="w-[15%]">{t("Vùng mạng", "Network")}</SortTh>
-                      <SortTh col="code" sort={staffSort} onSort={toggleStaffSort} className="w-[12%]">{t("Mã NV", "Emp ID")}</SortTh>
-                      <SortTh col="contact" sort={staffSort} onSort={toggleStaffSort} className="w-[20%]">{t("Nhân viên", "Employee")}</SortTh>
-                      <SortTh col="department" sort={staffSort} onSort={toggleStaffSort} className="w-[16%]">{t("Phòng ban", "Department")}</SortTh>
-                      <SortTh col="note" sort={staffSort} onSort={toggleStaffSort}>{t("Ghi chú", "Note")}</SortTh>
-                      {editable && <th className="w-[90px]" />}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {staffPaged.items.map((ip) => (
-                      <tr key={ip.id}>
-                        <th className="mono">{ip.address}</th>
-                        <td>{ip.network}</td>
-                        <td className="mono text-muted">{ip.contact_code || "—"}</td>
-                        <td className="font-medium">{ip.contact}</td>
-                        <td>{ip.contact_department || "—"}</td>
-                        <td>{ip.note}</td>
-                        {editable && (
-                          <td className="text-right">
-                            <ActionButton
-                              small
-                              variant="quiet"
-                              action={async () => {
-                                await api("DELETE", `/ips/${ip.id}`);
-                                await refresh();
-                                toast(t(`Đã thu hồi ${ip.address}`, `Released ${ip.address}`));
-                              }}
-                            >
-                              {t("Thu hồi", "Release")}
-                            </ActionButton>
-                          </td>
-                        )}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              <Pagination
-                page={staffPaged.page}
-                pages={staffPaged.pages}
-                pageSize={staffPaged.pageSize}
-                total={staffPaged.total}
-                start={staffPaged.start}
-                end={staffPaged.end}
-                onPage={staffPaged.setPage}
-                onPageSize={staffPaged.setPageSize}
-                unit="IP"
-              />
-            </>
-          ) : (
-            <p className="py-2 text-muted">
-              {staffQuery
-                ? t("Không tìm thấy IP nhân viên nào khớp.", "No matching employee IPs.")
-                : t('Chưa có IP văn phòng nào gắn với nhân viên. Bấm "Gán IP nhân viên" hoặc chọn ô trống trong dải mạng bên dưới.', 'No office IPs assigned to employees yet. Click "Assign staff IP" or pick an available cell below.')}
-            </p>
-          )}
-        </section>
 
       <div className="cluster">
         <h2 className="flex-1 text-[15px] font-semibold">
@@ -354,6 +272,94 @@ export function Ip() {
         />
       )}
 
+      <section className="flex flex-col gap-3 rounded-lg border border-border bg-subtle p-4">
+        <div className="cluster">
+          <div className="flex-1">
+            <h2 className="text-[15px] font-semibold">
+              {t("IP văn phòng gắn với nhân viên", "Office IPs assigned to staff")}{" "}
+              <span className="font-normal text-muted">({staffIps.length})</span>
+            </h2>
+            <p className="text-[12.5px] text-muted">
+              {t("Tra cứu, lọc nhanh theo IP / mã NV / tên / phòng ban hoặc thu hồi IP tĩnh đã cấp cho nhân viên.", "Search and filter by IP, employee ID, name, or department, or release assigned staff IPs.")}
+            </p>
+          </div>
+          <input
+            className="input !w-[240px]"
+            type="search"
+            aria-label={t("Tìm IP nhân viên", "Search staff IPs")}
+            placeholder={t("IP, mã NV, tên nhân viên, phòng ban…", "IP, emp ID, name, department…")}
+            value={staffQuery}
+            onChange={(event) => {
+              setStaffQuery(event.target.value);
+              staffPaged.setPage(0);
+            }}
+          />
+        </div>
+        {sortedStaffIps.length > 0 ? (
+          <>
+            <div className="table-scroll scroll-hover !flex-none max-h-[420px] rounded-md border border-border bg-surface">
+              <table className="table min-w-[680px]">
+                <thead>
+                  <tr>
+                    <SortTh col="address" sort={staffSort} onSort={toggleStaffSort} className="w-[16%]">IP</SortTh>
+                    <SortTh col="network" sort={staffSort} onSort={toggleStaffSort} className="w-[15%]">{t("Vùng mạng", "Network")}</SortTh>
+                    <SortTh col="code" sort={staffSort} onSort={toggleStaffSort} className="w-[12%]">{t("Mã NV", "Emp ID")}</SortTh>
+                    <SortTh col="contact" sort={staffSort} onSort={toggleStaffSort} className="w-[20%]">{t("Nhân viên", "Employee")}</SortTh>
+                    <SortTh col="department" sort={staffSort} onSort={toggleStaffSort} className="w-[16%]">{t("Phòng ban", "Department")}</SortTh>
+                    <SortTh col="note" sort={staffSort} onSort={toggleStaffSort}>{t("Ghi chú", "Note")}</SortTh>
+                    {editable && <th className="w-[90px]" />}
+                  </tr>
+                </thead>
+                <tbody>
+                  {staffPaged.items.map((ip) => (
+                    <tr key={ip.id}>
+                      <th className="mono">{ip.address}</th>
+                      <td>{ip.network}</td>
+                      <td className="mono text-muted">{ip.contact_code || "—"}</td>
+                      <td className="font-medium">{ip.contact}</td>
+                      <td>{ip.contact_department || "—"}</td>
+                      <td>{ip.note}</td>
+                      {editable && (
+                        <td className="text-right">
+                          <ActionButton
+                            small
+                            variant="quiet"
+                            action={async () => {
+                              await api("DELETE", `/ips/${ip.id}`);
+                              await refresh();
+                              toast(t(`Đã thu hồi ${ip.address}`, `Released ${ip.address}`));
+                            }}
+                          >
+                            {t("Thu hồi", "Release")}
+                          </ActionButton>
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <Pagination
+              page={staffPaged.page}
+              pages={staffPaged.pages}
+              pageSize={staffPaged.pageSize}
+              total={staffPaged.total}
+              start={staffPaged.start}
+              end={staffPaged.end}
+              onPage={staffPaged.setPage}
+              onPageSize={staffPaged.setPageSize}
+              unit="IP"
+            />
+          </>
+        ) : (
+          <p className="py-2 text-muted">
+            {staffQuery
+              ? t("Không tìm thấy IP nhân viên nào khớp.", "No matching employee IPs.")
+              : t('Chưa có IP văn phòng nào gắn với nhân viên. Bấm "Gán IP nhân viên" hoặc chọn ô trống trong dải mạng bên trên.', 'No office IPs assigned to employees yet. Click "Assign staff IP" or pick an available cell above.')}
+          </p>
+        )}
+      </section>
+
       {loose.length > 0 && (
         <section>
           <h2>{t("IP chưa thuộc dải nào", "IPs outside any prefix")}</h2>
@@ -364,24 +370,33 @@ export function Ip() {
 
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(320px,100%),1fr))] gap-x-10 gap-y-6 border-t border-border pt-5">
           <section>
-            <h2 className="pb-1">{t("Vùng mạng", "Networks")}</h2>
+            <h2 className="pb-1">{t("Vùng mạng văn phòng", "Office networks")}</h2>
             <p className="pb-1 text-muted">
-              {t("Trong một vùng, mỗi IP chỉ dùng một lần. Các vùng tách biệt có thể trùng IP.", "Within a network, each IP is used once. Separate networks may reuse the same IPs.")}
+              {t(
+                "Trong một vùng, mỗi IP chỉ dùng một lần. Các vùng mạng VPC riêng của dự án được quản lý trong mục Mạng & Cloud của từng dự án.",
+                "Within a network, each IP is used once. Project VPC networks are managed inside each project's Cloud & Network tab.",
+              )}
             </p>
-            {networks.data?.map((network) => (
-              <div key={network.id} className="field-row items-center">
-                <span className="!text-text">
-                  {network.name} <span className="text-muted">{network.note}</span>
-                </span>
-                {editable ? (
-                  <Button small onClick={() => setEditing({ kind: "network", record: network })}>
-                    {t("Sửa", "Edit")}
-                  </Button>
-                ) : (
-                  <span />
-                )}
-              </div>
-            ))}
+            {officeNetworks.length > 0 ? (
+              officeNetworks.map((network) => (
+                <div key={network.id} className="field-row items-center">
+                  <span className="!text-text">
+                    {network.name} <span className="text-muted">{network.note}</span>
+                  </span>
+                  {editable ? (
+                    <Button small onClick={() => setEditing({ kind: "network", record: network })}>
+                      {t("Sửa", "Edit")}
+                    </Button>
+                  ) : (
+                    <span />
+                  )}
+                </div>
+              ))
+            ) : (
+              <p className="pt-1 text-muted">
+                {t('Chưa có vùng mạng văn phòng nào. Bấm "Thêm vùng mạng" để tạo, ví dụ: "Văn phòng".', 'No office networks yet. Click "Add network" to create one, e.g. "Office".')}
+              </p>
+            )}
           </section>
           <section>
             <div className="cluster pb-1">
@@ -437,6 +452,7 @@ export function Ip() {
         <PrefixDialog
           record={editing.record}
           defaultNetworkId={current?.network_id}
+          officeOnly
           onClose={() => setEditing(null)}
         />
       )}

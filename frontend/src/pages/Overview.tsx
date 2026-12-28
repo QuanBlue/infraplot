@@ -64,7 +64,7 @@ export function Overview() {
     .filter((project) => !scope || project.id === scope)
     .map((project) => ({ project, servers: shown.filter((server) => server.project_id === project.id) }))
     .filter((group) => group.servers.length || (!filtering && !group.project.archived));
-  const isOpen = (id: string, index: number) => opened[id] ?? (filtering || !!scope || index === 0);
+  const isOpen = (id: string) => opened[id] ?? (!!query || !!scope);
   const setAll = (value: boolean) => setOpened(Object.fromEntries(groups.map((group) => [group.project.id, value])));
   const current = inScope.find((server) => server.id === selected);
   const vulnerabilityIssues = (issues.data ?? []).filter((issue) => issue.entity === "vulnerability" && (!scope || issue.project_id === scope));
@@ -260,8 +260,8 @@ export function Overview() {
                           <th className="w-[9%]">{t("Trạng thái", "Status")}</th>
                         </tr>
                       </thead>
-                      {groups.map(({ project, servers: rows }, index) => {
-                        const open = isOpen(project.id, index);
+                      {groups.map(({ project, servers: rows }) => {
+                        const open = isOpen(project.id);
                         const visible = open ? rows.slice(0, PER_PROJECT) : [];
                         const broken = rows.filter((server) => byServer.has(server.id)).length;
                         return (

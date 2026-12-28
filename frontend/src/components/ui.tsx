@@ -158,7 +158,7 @@ export function Form({ children, submit, onSubmit, actions, danger }: FormProps)
     >
       {!known && <ErrorMessage error={error} />}
       <FormError value={known ? fieldError : null}>{children}</FormError>
-      <div className="cluster">
+      <div className="cluster form-actions">
         <Button type="submit" variant={danger ? "danger" : "primary"} disabled={busy}>
           {busy ? t("Đang xử lý…", "Processing…") : submit}
         </Button>

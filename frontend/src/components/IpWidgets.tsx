@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { api } from "../api/client";
-import { type Saved, useContacts, useNetworks, usePrefixes, useProjects, useRefresh, useServers } from "../api/queries";
-import type { Contact, IpRow, Prefix } from "../api/types";
+import { type Saved, useContacts, useIps, useNetworks, usePrefixes, useProjects, useRefresh, useServers } from "../api/queries";
+import type { Contact, IpRow, Network, Prefix } from "../api/types";
 import { format, parse, range } from "../lib/ip";
 import { useT } from "../lib/i18n";
 import { useProjectScope } from "../lib/store";
@@ -16,6 +16,20 @@ import { ActionButton, Button, CopyButton, Dialog, Dropdown, Field, Form, Pagina
 
 /** Larger ranges are listed instead of drawn cell by cell. */
 const MAX_CELLS = 1022;
+
+/** True when a network row belongs to a project's VPC rather than office/shared IPAM. */
+export function isProjectNetwork(
+  network: Saved<Network>,
+  prefixes: readonly Saved<Prefix>[],
+  projects: readonly { code: string }[] = [],
+): boolean {
+  const linked = prefixes.filter((p) => p.network_id === network.id);
+  if (linked.some((p) => !p.project_id)) return false;
+  if (linked.some((p) => !!p.project_id)) return true;
+  if (network.note.trim() === "VPC") return true;
+  if (projects.some((p) => p.code && network.name.startsWith(`${p.code} · `))) return true;
+  return false;
+}
 
 export const ipUsedByLabel = (ip: IpRow, reserved: string) =>
   ip.server ?? ip.asset ?? (ip.contact ? (ip.contact_code ? `${ip.contact_code} · ${ip.contact}` : ip.contact) : reserved);
@@ -77,7 +91,16 @@ export function IpAddresses({
               {drawn.map((address) => {
                 const taken = byAddress.get(address);
                 const gateway = address === prefix.gateway;
-                const tip = `${address}: ${taken ? ipUsedByLabel(taken, t("Giữ chỗ", "Reserved")) : gateway ? "Gateway" : t("còn trống", "available")}`;
+                const who = taken
+                  ? taken.contact
+                    ? taken.contact_code
+                      ? `${taken.contact_code}: ${taken.contact}`
+                      : taken.contact
+                    : (taken.server ?? taken.asset ?? t("Giữ chỗ", "Reserved"))
+                  : gateway
+                    ? "Gateway"
+                    : t("Còn trống", "Available");
+                const tip = `${address}\n${who}`;
                 const isMine = (taken?.server_id && mine.has(taken.server_id)) || (allowStaffAssign && taken?.used_by === "contact");
                 return (
                   <button
@@ -87,7 +110,7 @@ export function IpAddresses({
                       address === selected ? "is-selected" : ""
                     }`}
                     title={tip}
-                    aria-label={tip}
+                    aria-label={`${address} — ${who}`}
                     onClick={() => setSelected(address)}
                   >
                     {(parse(address) ?? 0) % 256}
@@ -95,14 +118,22 @@ export function IpAddresses({
                 );
               })}
             </div>
-            <p className="pt-2.5 text-muted">
-              {allowStaffAssign
-                ? t("Đậm: IP nhân viên văn phòng. ", "Bold: office staff IP. ")
-                : activeProject
-                  ? t("Đậm: của dự án này. ", "Bold: this project. ")
-                  : ""}
-              {t("Xám: đang dùng. Trắng: còn trống.", "Gray: in use. White: available.")}
-            </p>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-3 text-[12px] text-muted">
+              {(allowStaffAssign || activeProject) && (
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="ip-legend-swatch ip-legend-swatch--mine" aria-hidden="true" />
+                  <span>{allowStaffAssign ? t("IP nhân viên văn phòng", "Office staff IP") : t("Dự án này", "This project")}</span>
+                </span>
+              )}
+              <span className="inline-flex items-center gap-1.5">
+                <span className="ip-legend-swatch ip-legend-swatch--used" aria-hidden="true" />
+                <span>{t("Đang dùng", "In use")}</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="ip-legend-swatch ip-legend-swatch--free" aria-hidden="true" />
+                <span>{t("Còn trống", "Available")}</span>
+              </span>
+            </div>
           </>
         ) : (
           <IpTable ips={ips} editable={editable} />
@@ -233,22 +264,45 @@ export function AssignEmployeeIpDialog({
   const refresh = useRefresh();
   const networks = useNetworks();
   const prefixes = usePrefixes();
+  const projects = useProjects();
+  const ips = useIps();
   const contacts = useContacts();
 
-  const officePrefixes = (prefixes.data ?? []).filter((p) => !p.project_id);
-  const allPrefixes = officePrefixes.length ? officePrefixes : (prefixes.data ?? []);
+  const officeNetworks = (networks.data ?? []).filter((n) => !isProjectNetwork(n, prefixes.data ?? [], projects.data ?? []));
+  const allPrefixes = (prefixes.data ?? []).filter((p) => !p.project_id);
   const [prefixId, setPrefixId] = useState(initialPrefixId || allPrefixes[0]?.id || "");
   const chosenPrefix = allPrefixes.find((p) => p.id === prefixId);
-  const [networkId, setNetworkId] = useState(initialNetworkId || chosenPrefix?.network_id || networks.data?.[0]?.id || "");
+  const [networkId, setNetworkId] = useState(initialNetworkId || chosenPrefix?.network_id || officeNetworks[0]?.id || "");
   const [address, setAddress] = useState(initialAddress);
   const [contactId, setContactId] = useState("");
   const [note, setNote] = useState("");
 
+  const prefixRange = chosenPrefix ? range(chosenPrefix.cidr) : null;
+  const needsRemoteFree = !!prefixId && !initialAddress && (!prefixRange || prefixRange.usable > MAX_CELLS);
   const freeIps = useQuery({
     queryKey: ["prefix-free", prefixId],
     queryFn: () => api<string[]>("GET", `/prefixes/${prefixId}/free`),
-    enabled: !!prefixId && !initialAddress,
+    enabled: needsRemoteFree,
   });
+
+  const availableIps = useMemo(() => {
+    if (!chosenPrefix) return [];
+    if (prefixRange && prefixRange.usable <= MAX_CELLS) {
+      const taken = new Set(
+        (ips.data ?? [])
+          .filter((ip) => ip.network_id === chosenPrefix.network_id)
+          .map((ip) => ip.address),
+      );
+      if (chosenPrefix.gateway) taken.add(chosenPrefix.gateway);
+      const out: string[] = [];
+      for (let i = 0; i < prefixRange.usable; i++) {
+        const addr = format(prefixRange.first + i);
+        if (!taken.has(addr)) out.push(addr);
+      }
+      return out;
+    }
+    return freeIps.data ?? [];
+  }, [chosenPrefix, prefixRange, ips.data, freeIps.data]);
 
   const people = (contacts.data ?? [])
     .filter((item) => item.active && item.kind === "person")
@@ -294,6 +348,7 @@ export function AssignEmployeeIpDialog({
               }))}
               onChange={(next) => {
                 setPrefixId(next);
+                setAddress("");
                 const found = allPrefixes.find((p) => p.id === next);
                 if (found) setNetworkId(found.network_id);
               }}
@@ -304,38 +359,43 @@ export function AssignEmployeeIpDialog({
             <label>{t("Vùng mạng", "Network")}</label>
             <Dropdown
               value={networkId}
-              options={(networks.data ?? []).map((n) => ({ value: n.id, label: n.name }))}
+              options={officeNetworks.map((n) => ({ value: n.id, label: n.name }))}
               onChange={setNetworkId}
             />
           </div>
         ) : null}
 
-        <div className="form-field">
-          <label htmlFor="staff-ip">{t("Địa chỉ IP", "IP address")}</label>
-          <input
-            id="staff-ip"
-            className="input mono"
-            value={address}
-            onChange={(event) => setAddress(event.target.value)}
-            placeholder="192.168.10.25"
+        {!initialAddress && chosenPrefix ? (
+          <Picker
+            label={t(
+              `Địa chỉ IP (còn ${availableIps.length} trống)`,
+              `IP address (${availableIps.length} available)`,
+            )}
+            name="address"
             required
-            readOnly={!!initialAddress}
+            value={address}
+            onChange={setAddress}
+            options={availableIps.map((ip) => ({ id: ip, name: ip }))}
+            placeholder={
+              availableIps.length
+                ? t("Chọn hoặc tìm IP còn trống…", "Select or search an available IP…")
+                : t("Hết IP trống trong dải mạng này", "No available IPs in this prefix")
+            }
           />
-          {!initialAddress && freeIps.data && freeIps.data.length > 0 && (
-            <div className="flex flex-wrap gap-1.5 pt-1">
-              {freeIps.data.slice(0, 6).map((ip) => (
-                <button
-                  key={ip}
-                  type="button"
-                  className={`tag mono cursor-pointer ${address === ip ? "!border-accent !text-accent" : ""}`}
-                  onClick={() => setAddress(ip)}
-                >
-                  {ip}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+        ) : (
+          <div className="form-field">
+            <label htmlFor="staff-ip">{t("Địa chỉ IP", "IP address")}</label>
+            <input
+              id="staff-ip"
+              className="input mono"
+              value={address}
+              onChange={(event) => setAddress(event.target.value)}
+              placeholder="192.168.10.25"
+              required
+              readOnly={!!initialAddress}
+            />
+          </div>
+        )}
 
         <Picker
           label={t("Nhân viên", "Employee")}
@@ -367,16 +427,22 @@ export function PrefixDialog({
   record,
   defaultNetworkId,
   fixedProjectId,
+  officeOnly = false,
   onClose,
 }: {
   record: Saved<Prefix> | null;
   defaultNetworkId?: string;
   fixedProjectId?: string;
+  officeOnly?: boolean;
   onClose: () => void;
 }) {
   const t = useT();
   const networks = useNetworks();
+  const prefixes = usePrefixes();
   const projects = useProjects();
+  const availableNetworks = officeOnly
+    ? (networks.data ?? []).filter((n) => n.id === record?.network_id || !isProjectNetwork(n, prefixes.data ?? [], projects.data ?? []))
+    : (networks.data ?? []);
   return (
     <RecordDialog<Prefix>
       path="prefixes"
@@ -385,21 +451,21 @@ export function PrefixDialog({
       onClose={onClose}
       toInput={({ network_id = "", project_id = "", cidr = "", vlan, gateway, note = "" }) => ({
         network_id,
-        project_id: fixedProjectId ?? (project_id || null),
+        project_id: officeOnly ? null : (fixedProjectId ?? (project_id || null)),
         cidr,
         vlan: vlan ? Number(vlan) : null,
         gateway: gateway?.trim() || null,
         note,
       })}
     >
-      <SelectField label={t("Vùng mạng", "Network")} name="network_id" defaultValue={record?.network_id ?? defaultNetworkId ?? networks.data?.[0]?.id} required>
-        {networks.data?.map((network) => (
+      <SelectField label={t("Vùng mạng", "Network")} name="network_id" defaultValue={record?.network_id ?? defaultNetworkId ?? availableNetworks[0]?.id} required>
+        {availableNetworks.map((network) => (
           <option key={network.id} value={network.id}>
             {network.name}
           </option>
         ))}
       </SelectField>
-      {!fixedProjectId && (
+      {!fixedProjectId && !officeOnly && (
         <SelectField
           label={t("Phạm vi sử dụng", "Scope")}
           name="project_id"
@@ -448,7 +514,7 @@ export function IpTable({ ips, editable = false }: { ips: IpRow[]; editable?: bo
   if (!ips.length) return <p className="text-muted">{t("Chưa có IP nào đang dùng.", "No IPs in use yet.")}</p>;
   return (
     <div className="flex flex-col gap-2">
-      <div className="table-scroll scroll-hover max-h-96">
+      <div className="table-scroll scroll-hover !flex-none max-h-96">
         <table className="table">
           <thead>
             <tr>

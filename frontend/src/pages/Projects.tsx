@@ -254,14 +254,14 @@ export function Projects() {
                 <table className="table min-w-[720px]">
                   <thead>
                     <tr>
-                      <th className="w-[30%]">{t("Dự án", "Project")}</th>
-                      <th className="w-[10%]">{t("Mã", "Code")}</th>
-                      <th className="w-[8%]">{t("Server", "Servers")}</th>
+                      <th className="w-[28%]">{t("Dự án", "Project")}</th>
+                      <th className="w-[18%]">{t("Mã", "Code")}</th>
+                      <th className="w-[7%]">{t("Server", "Servers")}</th>
                       <th>Owner</th>
                       <th>{t("BO hạ tầng", "Infra BO")}</th>
-                      <th className="w-[11%]">{t("Server map", "Server maps")}</th>
-                      <th className="w-[10%]">{t("Cập nhật", "Updated")}</th>
-                      <th className="w-[74px]" aria-label={t("Thao tác", "Actions")} />
+                      <th className="w-[9%]">{t("Server map", "Server maps")}</th>
+                      <th className="w-[8%]">{t("Cập nhật", "Updated")}</th>
+                      <th className="w-[72px]" aria-label={t("Thao tác", "Actions")} />
                     </tr>
                   </thead>
                   {grouped.map((g) => {
@@ -316,14 +316,14 @@ export function Projects() {
                 <table className="table min-w-[740px]">
                   <thead>
                     <tr>
-                      <SortTh col="name" sort={sort} onSort={toggleSort} className="w-[28%]">{t("Dự án", "Project")}</SortTh>
-                      <SortTh col="code" sort={sort} onSort={toggleSort} className="w-[10%]">{t("Mã", "Code")}</SortTh>
-                      <SortTh col="category" sort={sort} onSort={toggleSort} className="w-[14%]">{t("Nhóm", "Group")}</SortTh>
-                      <SortTh col="servers" sort={sort} onSort={toggleSort} className="w-[7%]">{t("Server", "Servers")}</SortTh>
+                      <SortTh col="name" sort={sort} onSort={toggleSort} className="w-[25%]">{t("Dự án", "Project")}</SortTh>
+                      <SortTh col="code" sort={sort} onSort={toggleSort} className="w-[17%]">{t("Mã", "Code")}</SortTh>
+                      <SortTh col="category" sort={sort} onSort={toggleSort} className="w-[12%]">{t("Nhóm", "Group")}</SortTh>
+                      <SortTh col="servers" sort={sort} onSort={toggleSort} className="w-[6%]">{t("Server", "Servers")}</SortTh>
                       <SortTh col="owner" sort={sort} onSort={toggleSort}>Owner</SortTh>
                       <SortTh col="bo" sort={sort} onSort={toggleSort}>{t("BO hạ tầng", "Infra BO")}</SortTh>
-                      <SortTh col="maps" sort={sort} onSort={toggleSort} className="w-[10%]">{t("Server map", "Server maps")}</SortTh>
-                      <SortTh col="updated_at" sort={sort} onSort={toggleSort} className="w-[10%]">{t("Cập nhật", "Updated")}</SortTh>
+                      <SortTh col="maps" sort={sort} onSort={toggleSort} className="w-[8%]">{t("Server map", "Server maps")}</SortTh>
+                      <SortTh col="updated_at" sort={sort} onSort={toggleSort} className="w-[8%]">{t("Cập nhật", "Updated")}</SortTh>
                       <th className="w-[44px]" aria-label={t("Cài đặt", "Settings")} />
                     </tr>
                   </thead>

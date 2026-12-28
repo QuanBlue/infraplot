@@ -13,7 +13,7 @@ import { serverRoleIcon } from "../components/ServerPanel";
 import { isActiveVulnerability, VulnerabilityListView } from "../components/VulnerabilityListView";
 import { formatBandwidthMbps, sumBandwidthMbps } from "../lib/bandwidth";
 import { generateCloudMap, type ProjectDependency } from "../lib/mapGen";
-import { DomainDetailPanel, DomainDialog, ExpiryBadge } from "./Domains";
+import { DomainDetailPanel, DomainDialog, Domains, ExpiryBadge } from "./Domains";
 import { Servers } from "./Servers";
 import { toast } from "../components/toast";
 import {
@@ -42,7 +42,7 @@ import { useMe } from "../me";
 
 const K8S_ROLE = /\b(kubernetes|k8s)\b/i;
 
-type ProjectTab = "overview" | "servers" | "network" | "security" | "settings";
+type ProjectTab = "overview" | "servers" | "network" | "domains" | "security" | "settings";
 
 export function ProjectDetail() {
   const { lang, t } = useI18n();
@@ -72,7 +72,7 @@ export function ProjectDetail() {
   const canMaps = canEditMaps(id);
   const tabParam = params.get("tab");
   const activeTab: ProjectTab =
-    tabParam === "servers" || tabParam === "network" || tabParam === "security" || (editable && tabParam === "settings")
+    tabParam === "servers" || tabParam === "network" || tabParam === "domains" || tabParam === "security" || (editable && tabParam === "settings")
       ? tabParam
       : "overview";
   const securityLabel = t("Bảo mật / Lỗ hổng", "Security / Vulns");
@@ -142,6 +142,7 @@ export function ProjectDetail() {
           { label: project.name, to: activeTab !== "overview" ? `/projects/${id}` : undefined },
           ...(activeTab === "servers" ? [{ label: "Servers" }] : []),
           ...(activeTab === "network" ? [{ label: t("Mạng & Cloud", "Cloud & Network") }] : []),
+          ...(activeTab === "domains" ? [{ label: t("Tên miền & SSL", "Domains & SSL") }] : []),
           ...(activeTab === "security" ? [{ label: securityLabel }] : []),
           ...(activeTab === "settings" ? [{ label: t("Cài đặt", "Settings") }] : []),
         ]}
@@ -198,6 +199,7 @@ export function ProjectDetail() {
               ["overview", t("Tổng quan", "Overview")],
               ["servers", t(`Server (${mine.length})`, `Servers (${mine.length})`)],
               ["network", t("Mạng & Cloud", "Cloud & Network")],
+              ["domains", projectDomains.length ? t(`Tên miền & SSL (${projectDomains.length})`, `Domains & SSL (${projectDomains.length})`) : t("Tên miền & SSL", "Domains & SSL")],
               ["security", <>{securityLabel}{openCount !== undefined && <span className="proj-count-pill ml-1.5">{openCount}</span>}</>],
               ...(editable ? ([["settings", t("Cài đặt", "Settings")]] as ["settings", string][]) : []),
             ]}
@@ -215,6 +217,8 @@ export function ProjectDetail() {
         />
       ) : activeTab === "servers" ? (
         <Servers projectId={id} />
+      ) : activeTab === "domains" ? (
+        <Domains projectId={project.id} />
       ) : activeTab === "security" ? (
         <VulnerabilityListView projectId={project.id} />
       ) : activeTab === "network" ? (
@@ -385,12 +389,20 @@ export function ProjectDetail() {
                     <h2>{t("Tên miền & SSL", "Domains & SSL")}</h2>
                     <span className="proj-count-pill">{projectDomains.length}</span>
                   </div>
-                  {(editable || canServers) && (
-                    <Button small variant="quiet" onClick={() => setDomainEdit("new")}>
-                      <Icon name="plus" size={13} />
-                      {t("Thêm", "Add")}
-                    </Button>
-                  )}
+                  <div className="flex items-center gap-1">
+                    {projectDomains.length > 0 && (
+                      <Button small variant="quiet" onClick={() => setTab("domains")}>
+                        {t("Quản lý", "Manage")}
+                        <Icon name="right" size={12} />
+                      </Button>
+                    )}
+                    {(editable || canServers) && (
+                      <Button small variant="quiet" onClick={() => setDomainEdit("new")}>
+                        <Icon name="plus" size={13} />
+                        {t("Thêm", "Add")}
+                      </Button>
+                    )}
+                  </div>
                 </div>
                 <div className="profile-card__body">
                   {projectDomains.length > 0 ? (

@@ -291,11 +291,46 @@ export function Shell() {
 
 function AlertsBell() {
   const { lang, t } = useI18n();
+  const { user } = useMe();
   const labels = issueLabels(lang);
   const issues = useIssues();
   const [open, setOpen] = useState(false);
   const items = issues.data ?? [];
-  const count = items.length;
+  const storageKey = `infraplot:alerts-read:${user.id}`;
+
+  const [readKeys, setReadKeys] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(storageKey);
+      const parsed: unknown = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === "string") : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const persistRead = (next: string[]) => {
+    setReadKeys(next);
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(next));
+    } catch {
+      // Ignore quota/private-mode storage errors.
+    }
+  };
+
+  const alertKey = (item: (typeof items)[number]) => `${item.entity}:${item.id}:${item.issue}:${item.detail ?? ""}`;
+  const readSet = new Set(readKeys);
+  const unreadCount = items.reduce((sum, item) => sum + (readSet.has(alertKey(item)) ? 0 : 1), 0);
+
+  const markRead = (key: string) => {
+    if (readSet.has(key)) return;
+    const active = new Set(items.map(alertKey));
+    const pruned = readKeys.filter((k) => active.has(k));
+    persistRead([...pruned, key]);
+  };
+
+  const markAllRead = () => {
+    persistRead(items.map(alertKey));
+  };
 
   const linkOf = (entity: string, id: string) => {
     if (entity === "server") return `/servers/${id}`;
@@ -314,42 +349,67 @@ function AlertsBell() {
         onClick={() => setOpen((v) => !v)}
       >
         <Icon name="bell" size={16} />
-        {count > 0 && (
-          <span className="pointer-events-none absolute top-[1px] right-[1px] flex h-[15px] min-w-[15px] items-center justify-center rounded-full bg-accent px-1 text-[9.5px] font-bold leading-none text-white ring-2 ring-surface tabular-nums">
-            {count > 99 ? "99+" : count}
+        {unreadCount > 0 && (
+          <span className="pointer-events-none absolute -top-0.5 -right-1 flex h-[15px] min-w-[15px] items-center justify-center rounded-full bg-accent px-1 text-[9.5px] font-bold leading-none text-white ring-2 ring-surface tabular-nums">
+            {unreadCount > 99 ? "99+" : unreadCount}
           </span>
         )}
       </IconButton>
-      <Popover label={t("Cảnh báo hệ thống", "System alerts")} open={open} onClose={() => setOpen(false)} className="top-[calc(100%+8px)] right-0 w-[340px] max-w-[calc(100vw-24px)]">
-        <div className="popover-head flex items-center justify-between">
-          <span>{t(`Cảnh báo (${count})`, `Alerts (${count})`)}</span>
-          <Link className="link !text-[11px] !font-normal normal-case tracking-normal" to="/overview" onClick={() => setOpen(false)}>
-            {t("Xem tổng quan", "Overview")}
-          </Link>
-        </div>
-        {count > 0 ? (
-          <div className="scroll-hover max-h-[340px] overflow-y-auto">
-            {items.slice(0, 20).map((item, idx) => (
-              <Link
-                key={`${item.entity}-${item.id}-${item.issue}-${idx}`}
-                to={linkOf(item.entity, item.id)}
-                className="list-item !items-start !py-2"
-                onClick={() => setOpen(false)}
+      <Popover label={t("Cảnh báo hệ thống", "System alerts")} open={open} onClose={() => setOpen(false)} className="top-[calc(100%+8px)] right-0 w-[356px] max-w-[calc(100vw-24px)]">
+        <div className="popover-head flex items-center justify-between gap-2">
+          <span>
+            {unreadCount > 0
+              ? t(`Cảnh báo (${unreadCount} mới / ${items.length})`, `Alerts (${unreadCount} unread / ${items.length})`)
+              : t(`Cảnh báo (${items.length})`, `Alerts (${items.length})`)}
+          </span>
+          <div className="flex items-center gap-2.5">
+            {unreadCount > 0 && (
+              <button
+                type="button"
+                className="link !text-[11px] !font-medium normal-case tracking-normal"
+                onClick={markAllRead}
               >
-                <Icon
-                  name={item.issue === "domain_expiring" ? "key" : "warning"}
-                  size={14}
-                  className={`mt-0.5 flex-none ${item.issue === "domain_expiring" ? "text-error" : "text-warn"}`}
-                />
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-[12.5px] font-medium">{item.name}</div>
-                  <div className="truncate text-[11.5px] text-muted">
-                    {labels[item.issue] ?? item.issue}
-                    {item.detail ? ` · ${item.detail}` : ""}
+                {t("Đọc hết", "Mark all read")}
+              </button>
+            )}
+            <Link className="link !text-[11px] !font-normal normal-case tracking-normal" to="/overview" onClick={() => setOpen(false)}>
+              {t("Tổng quan", "Overview")}
+            </Link>
+          </div>
+        </div>
+        {items.length > 0 ? (
+          <div className="scroll-hover max-h-[360px] overflow-y-auto">
+            {items.slice(0, 30).map((item, idx) => {
+              const key = alertKey(item);
+              const isRead = readSet.has(key);
+              return (
+                <Link
+                  key={`${key}-${idx}`}
+                  to={linkOf(item.entity, item.id)}
+                  className={`list-item !items-start !py-2 ${isRead ? "opacity-60" : ""}`}
+                  onClick={() => {
+                    markRead(key);
+                    setOpen(false);
+                  }}
+                >
+                  <Icon
+                    name={item.issue === "domain_expiring" ? "key" : "warning"}
+                    size={14}
+                    className={`mt-0.5 flex-none ${item.issue === "domain_expiring" ? "text-error" : "text-warn"}`}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className={`truncate text-[12.5px] ${isRead ? "font-normal" : "font-semibold"}`}>{item.name}</span>
+                      {!isRead && <span className="h-1.5 w-1.5 flex-none rounded-full bg-accent" aria-hidden="true" />}
+                    </div>
+                    <div className="truncate text-[11.5px] text-muted">
+                      {labels[item.issue] ?? item.issue}
+                      {item.detail ? ` · ${item.detail}` : ""}
+                    </div>
                   </div>
-                </div>
-              </Link>
-            ))}
+                </Link>
+              );
+            })}
           </div>
         ) : (
           <div className="px-3 py-5 text-center text-[12.5px] text-muted">
@@ -393,7 +453,7 @@ function UserMenu() {
       >
         <span className="sidebar-avatar" aria-hidden="true">
           {user.avatar_version > 0 ? (
-            <img src={`/api/users/${user.id}/avatar?v=${user.avatar_version}`} alt="" className="h-full w-full rounded-full object-cover" />
+            <img src={`/api/v1/users/${user.id}/avatar?v=${user.avatar_version}`} alt="" className="h-full w-full rounded-full object-cover" />
           ) : (
             initials(user.name)
           )}
@@ -404,7 +464,7 @@ function UserMenu() {
         <Link className="user-popover__head" to="/profile" onClick={() => setOpen(false)} title={t("Mở hồ sơ cá nhân", "Open profile")}>
           <span className="user-popover__avatar" aria-hidden="true">
             {user.avatar_version > 0 ? (
-              <img src={`/api/users/${user.id}/avatar?v=${user.avatar_version}`} alt="" className="h-full w-full rounded-full object-cover" />
+              <img src={`/api/v1/users/${user.id}/avatar?v=${user.avatar_version}`} alt="" className="h-full w-full rounded-full object-cover" />
             ) : (
               initials(user.name)
             )}

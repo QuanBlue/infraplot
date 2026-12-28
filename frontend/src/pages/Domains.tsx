@@ -73,28 +73,30 @@ const KIND_LABELS: Record<DomainKind, [string, string]> = {
   license: ["Bản quyền", "License"],
 };
 
-export function Domains() {
+export function Domains({ projectId }: { projectId?: string } = {}) {
   const t = useT();
   const { can, canEditServers } = useMe();
   const [scope] = useProjectScope();
+  const effectiveScope = projectId ?? scope;
+  const embedded = !!projectId;
   const domains = useDomains();
   const [tab, setTab] = useState<"all" | DomainKind>("all");
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editing, setEditing] = useState<DomainRow | null | "new">(null);
 
-  const canCreate = can("servers.edit") || can("projects.edit") || (!!scope && canEditServers(scope));
+  const canCreate = can("servers.edit") || can("projects.edit") || (!!effectiveScope && canEditServers(effectiveScope));
 
   const filtered = useMemo(() => {
     return (domains.data ?? []).filter((item) => {
-      if (scope && item.project_id !== scope) return false;
+      if (effectiveScope && item.project_id !== effectiveScope) return false;
       if (tab !== "all" && item.kind !== tab) return false;
       if (query.trim() && !matches(query, item.name, item.project, item.project_name, item.server, item.target, item.provider, item.note)) {
         return false;
       }
       return true;
     });
-  }, [domains.data, scope, tab, query]);
+  }, [domains.data, effectiveScope, tab, query]);
 
   const { sorted, sort, toggle: toggleSort } = useSort(
     filtered,
@@ -120,19 +122,23 @@ export function Domains() {
   const paged = usePagination(sorted, 25);
   const selected = (domains.data ?? []).find((d) => d.id === selectedId) ?? null;
 
-  return (
+  const content = (
     <>
-      <Panel className="panel--fill">
+      <Panel className={embedded ? "min-w-0 flex-1" : "panel--fill"}>
         <div className="cluster">
           <div className="flex-1">
-            <h1>{t("Tên miền, SSL & Bản quyền", "Domains, SSL & Licenses")}</h1>
+            {embedded ? (
+              <h2>{t("Tên miền, SSL & Bản quyền", "Domains, SSL & Licenses")}</h2>
+            ) : (
+              <h1>{t("Tên miền, SSL & Bản quyền", "Domains, SSL & Licenses")}</h1>
+            )}
             <p className="text-muted">
               {t("Theo dõi ngày hết hạn và lưu trữ file chứng chỉ (Cert Vault) mã hóa an toàn.", "Track expiration dates and store encrypted SSL/license files safely.")}
             </p>
           </div>
           <a
             className="btn"
-            href={`/api/v1/domains/export?${new URLSearchParams({ ...(scope ? { project_id: scope } : {}), ...(tab !== "all" ? { kind: tab } : {}) }).toString()}`}
+            href={`/api/v1/domains/export?${new URLSearchParams({ ...(effectiveScope ? { project_id: effectiveScope } : {}), ...(tab !== "all" ? { kind: tab } : {}) }).toString()}`}
             download="domains-ssl-licenses.xlsx"
           >
             <Icon name="download" size={14} />
@@ -165,7 +171,11 @@ export function Domains() {
           <input
             className="input !w-[260px]"
             type="search"
-            placeholder={t("Tìm tên miền, dự án, IP, nhà cung cấp…", "Search domain, project, IP, provider…")}
+            placeholder={
+              embedded
+                ? t("Tìm tên miền, IP, server, nhà cung cấp…", "Search domain, IP, server, provider…")
+                : t("Tìm tên miền, dự án, IP, nhà cung cấp…", "Search domain, project, IP, provider…")
+            }
             value={query}
             onChange={(event) => {
               setQuery(event.target.value);
@@ -185,15 +195,23 @@ export function Domains() {
           {() =>
             filtered.length ? (
               <>
-                <div className="table-scroll scroll-hover">
-                  <table className={`table min-w-[760px] ${selected ? "is-compact" : ""}`}>
+                <div className={embedded ? "overflow-x-auto scroll-hover" : "table-scroll scroll-hover"}>
+                  <table className={`table min-w-[700px] ${selected ? "is-compact" : ""}`}>
                     <thead>
                       <tr>
-                        <SortTh col="name" sort={sort} onSort={toggleSort} className="w-[24%]">{t("Tên miền / Chứng chỉ", "Domain / Name")}</SortTh>
+                        <SortTh col="name" sort={sort} onSort={toggleSort} className={embedded ? "w-[30%]" : "w-[24%]"}>
+                          {t("Tên miền / Chứng chỉ", "Domain / Name")}
+                        </SortTh>
                         <SortTh col="kind" sort={sort} onSort={toggleSort} className="w-[12%]">{t("Loại", "Type")}</SortTh>
-                        <SortTh col="project" sort={sort} onSort={toggleSort} className="w-[12%]">{t("Dự án", "Project")}</SortTh>
-                        <SortTh col="target" sort={sort} onSort={toggleSort} className="w-[18%]">{t("Trỏ tới (IP / Server)", "Target")}</SortTh>
-                        <SortTh col="provider" sort={sort} onSort={toggleSort} className="w-[14%]">{t("Nhà cung cấp", "Provider")}</SortTh>
+                        {!embedded && (
+                          <SortTh col="project" sort={sort} onSort={toggleSort} className="w-[12%]">{t("Dự án", "Project")}</SortTh>
+                        )}
+                        <SortTh col="target" sort={sort} onSort={toggleSort} className={embedded ? "w-[22%]" : "w-[18%]"}>
+                          {t("Trỏ tới (IP / Server)", "Target")}
+                        </SortTh>
+                        <SortTh col="provider" sort={sort} onSort={toggleSort} className={embedded ? "w-[16%]" : "w-[14%]"}>
+                          {t("Nhà cung cấp", "Provider")}
+                        </SortTh>
                         <SortTh col="expires" sort={sort} onSort={toggleSort} className="w-[13%]">{t("Hết hạn", "Expires")}</SortTh>
                         <SortTh col="files" sort={sort} onSort={toggleSort} className="w-[7%]">Cert</SortTh>
                       </tr>
@@ -210,15 +228,17 @@ export function Domains() {
                           <td>
                             <span className="tag">{t(KIND_LABELS[item.kind][0], KIND_LABELS[item.kind][1])}</span>
                           </td>
-                          <td>
-                            {item.project_id ? (
-                              <Link className="link" to={`/projects/${item.project_id}`} onClick={(e) => e.stopPropagation()}>
-                                {item.project}
-                              </Link>
-                            ) : (
-                              <span className="text-muted">—</span>
-                            )}
-                          </td>
+                          {!embedded && (
+                            <td>
+                              {item.project_id ? (
+                                <Link className="link" to={`/projects/${item.project_id}`} onClick={(e) => e.stopPropagation()}>
+                                  {item.project}
+                                </Link>
+                              ) : (
+                                <span className="text-muted">—</span>
+                              )}
+                            </td>
+                          )}
                           <td className="mono text-muted">{item.target || item.server || "—"}</td>
                           <td>{item.provider || "—"}</td>
                           <td>
@@ -271,12 +291,14 @@ export function Domains() {
       {editing && (
         <DomainDialog
           record={editing === "new" ? null : editing}
-          fixedProjectId={scope || undefined}
+          fixedProjectId={effectiveScope || undefined}
           onClose={() => setEditing(null)}
         />
       )}
     </>
   );
+
+  return embedded ? <div className="flex min-w-0 items-start gap-3">{content}</div> : content;
 }
 
 export function DomainDetailPanel({

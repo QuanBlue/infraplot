@@ -17,10 +17,10 @@ import {
 import type { AssignedIp, CatalogItem, CatalogKind, Contact, DiskKind, ProjectSecurityGroup, ProjectServerGroup, ProjectVpc, ServerDetail, ServerDisk, ServerInput } from "../api/types";
 import { Icon, type IconName } from "../components/Icon";
 import { Picker } from "../components/Picker";
-import { useServer } from "../components/ServerPanel";
+import { serverRoleIcon, useServer } from "../components/ServerPanel";
 import { ServiceTagsInput } from "../components/ServiceTagsInput";
 import { toast } from "../components/toast";
-import { Breadcrumb, Button, Dropdown, ErrorMessage, Field, FormError, IconButton, Loaded, Panel, SelectField, TextField, useField } from "../components/ui";
+import { Breadcrumb, Button, Dropdown, ErrorMessage, Field, FormError, IconButton, Loaded, Panel, SelectField, Status, TextField, useField } from "../components/ui";
 import { MAX_BANDWIDTH_MBPS, formatBandwidthMbps, parseBandwidthToMbps } from "../lib/bandwidth";
 import { useI18n, useT } from "../lib/i18n";
 import { contains, range } from "../lib/ip";
@@ -456,8 +456,19 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
     },
   ];
 
+  const currentRoleName = roles.data?.find((item) => item.id === draft.role_id)?.name ?? "";
+  const roleIcon = serverRoleIcon(currentRoleName);
+  const primaryIp =
+    draft.ips.find((ip) => ip.is_primary && ip.address.trim())?.address.trim() ||
+    draft.ips.find((ip) => ip.address.trim())?.address.trim() ||
+    "";
+  const [statusLabel, statusTone] = statuses[draft.status];
+  const cpuVal = toNumber(draft.cpu);
+  const ramVal = toNumber(draft.ram_gb);
+  const specsSummary = [cpuVal ? `${cpuVal} vCPU` : "", ramVal ? `${ramVal} GB RAM` : ""].filter(Boolean).join(" · ");
+
   return (
-    <div className="flex w-full min-w-0 flex-col gap-4 md:grid md:grid-cols-[214px_minmax(0,1fr)] md:items-start">
+    <div className="proj-shell">
       <Breadcrumb
         items={[
           ...(currentProject
@@ -471,7 +482,70 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
           { label: id ? t("Chỉnh sửa", "Edit") : t("Thêm server", "Add server") },
         ]}
       />
-      <nav aria-label={t("Mục chỉnh sửa server", "Server editor sections")} className="subnav md:sticky md:top-4">
+
+      {/* Server context hero header */}
+      <header className="proj-head-card">
+        <div className="proj-head-card__top items-center">
+          <div className="proj-hero-icon flex h-12 w-12 flex-none items-center justify-center rounded-[11px] border">
+            <Icon name={roleIcon} size={22} />
+          </div>
+
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="!text-[20px] !leading-7 !whitespace-normal [overflow-wrap:anywhere]">
+                {draft.name.trim() || (id ? t("Chỉnh sửa server", "Edit server") : t("Thêm server mới", "New server"))}
+              </h1>
+              <Status tone={statusTone}>{statusLabel}</Status>
+              <span className="tag">{ENVIRONMENTS[draft.environment]}</span>
+              {currentRoleName && <span className="tag">{currentRoleName}</span>}
+              {id && <span className="tag">{t("Chỉnh sửa", "Editing")}</span>}
+            </div>
+
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px]">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-muted">IP</span>
+                <span className="mono font-medium text-text">{primaryIp || t("Chưa có IP", "No IP")}</span>
+              </span>
+              {draft.vmid.trim() && (
+                <span className="inline-flex items-center gap-1.5 border-l border-border pl-4 text-muted">
+                  <span className="text-[11px] font-semibold uppercase tracking-wide">VMID</span>
+                  <span className="mono text-text">{draft.vmid.trim()}</span>
+                </span>
+              )}
+              {currentProject && (
+                <span className="inline-flex items-center gap-1.5 border-l border-border pl-4 text-muted">
+                  <span>{t("Dự án", "Project")}:</span>
+                  <Link className="link font-medium" to={`/projects/${currentProject.id}`}>
+                    {currentProject.name}
+                  </Link>
+                </span>
+              )}
+              {specsSummary && (
+                <span className="inline-flex items-center gap-1.5 border-l border-border pl-4 text-muted">
+                  <span className="mono text-text">{specsSummary}</span>
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {id ? (
+              <Link className="btn" to={`/servers/${id}`}>
+                <Icon name="right" size={14} className="rotate-180" />
+                {t("Xem chi tiết", "View server")}
+              </Link>
+            ) : currentProject ? (
+              <Link className="btn" to={`/projects/${currentProject.id}?tab=servers`}>
+                <Icon name="right" size={14} className="rotate-180" />
+                {t("Về dự án", "Back to project")}
+              </Link>
+            ) : null}
+          </div>
+        </div>
+      </header>
+
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-[224px_minmax(0,1fr)] md:items-start">
+      <nav aria-label={t("Mục chỉnh sửa server", "Server editor sections")} className="subnav md:sticky md:top-0">
         <div className="subnav-group">
           <div className="subnav-group__label">{id ? t("Sửa server", "Edit server") : t("Thêm server", "New server")}</div>
           {navItems.map((item) => {
@@ -493,8 +567,9 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
         </div>
       </nav>
       <div className="flex min-w-0 items-start gap-4">
-      <Panel>
-        <form ref={form} noValidate onSubmit={save} className="flex flex-col gap-6">
+      <Panel className="flex min-h-[228px] min-w-0 flex-1 flex-col">
+        <form ref={form} noValidate onSubmit={save} className="flex flex-1 flex-col gap-6">
+          <div className="flex flex-1 flex-col gap-6">
           {!inForm && <ErrorMessage error={error} />}
           <FormError value={inForm ? fieldError : null}>
             {section === "general" && (
@@ -954,7 +1029,8 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
             </Section>
             )}
           </FormError>
-          <div className="cluster sticky bottom-0 -mx-4 -mb-4 border-t border-border bg-surface px-4 py-3">
+          </div>
+          <div className="cluster sticky bottom-0 -mx-4 -mb-4 mt-auto rounded-b-[11px] border-t border-border bg-surface px-4 py-3">
             <Button type="submit" variant="primary" disabled={busy}>
               {busy ? t("Đang lưu…", "Saving…") : t("Lưu", "Save")}
             </Button>
@@ -970,6 +1046,7 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
         </form>
       </Panel>
       {section === "network" && <FreeAddresses prefix={prefix} onPick={fillAddress} />}
+      </div>
       </div>
     </div>
   );

@@ -71,6 +71,7 @@ const SIDE = { min: 192, max: 340, usual: 240 };
 /** The menu. Its right edge can be dragged; far enough to the left folds it into icons. */
 function Sidebar({ open, onOpen }: { open: boolean; onOpen: (open: boolean) => void }) {
   const t = useT();
+  const { pathname } = useLocation();
   const groups = useMenuGroups();
   const [scope] = useProjectScope();
   const servers = useServers();
@@ -93,6 +94,16 @@ function Sidebar({ open, onOpen }: { open: boolean; onOpen: (open: boolean) => v
   const countOf = (path: string) => {
     if (path === "/overview" && issueCount) return issueCount;
     return null;
+  };
+  const isLinkActive = (path: string, isActive: boolean) => {
+    if (isActive) return true;
+    if (path === "/projects") {
+      return pathname.startsWith("/servers") || pathname.startsWith("/firewall") || pathname === "/import/servers";
+    }
+    if (path === "/assets") {
+      return pathname === "/import/assets";
+    }
+    return false;
   };
 
   return (
@@ -144,7 +155,12 @@ function Sidebar({ open, onOpen }: { open: boolean; onOpen: (open: boolean) => v
             {group.items.map(([path, name, short, icon]) => {
               const count = countOf(path);
               return (
-                <NavLink key={path} to={path} title={name} className={({ isActive }) => `nav-link ${isActive ? "is-active" : ""}`}>
+                <NavLink
+                  key={path}
+                  to={path}
+                  title={name}
+                  className={({ isActive }) => `nav-link ${isLinkActive(path, isActive) ? "is-active" : ""}`}
+                >
                   <Icon name={icon} size={16} />
                   <span className="nav-link__full">{name}</span>
                   <span className="nav-link__short">{short}</span>

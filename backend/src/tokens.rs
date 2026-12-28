@@ -54,8 +54,8 @@ pub async fn authenticate(
     }
     let token_hash = Sha256::digest(token.as_bytes()).to_vec();
     let mut row: Row = sqlx::query_as(
-        "SELECT t.id AS token_id, t.allowed_ips::text[] AS allowed_ips, u.id, u.email, u.name,
-                u.role, u.must_change_password, u.totp_secret IS NOT NULL AS two_factor,
+        "SELECT t.id AS token_id, t.allowed_ips::text[] AS allowed_ips, u.id, u.username,
+                u.email, u.name, u.role, u.must_change_password, u.totp_secret IS NOT NULL AS two_factor,
                 u.avatar_version,
                 ARRAY(SELECT DISTINCT unnest(g.permissions) FROM permission_groups g
                       JOIN permission_group_members m ON m.group_id = g.id

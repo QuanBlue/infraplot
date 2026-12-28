@@ -2,6 +2,7 @@ import { useContext, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { Icon, type IconName, Logo } from "../components/Icon";
 import { LangSwitch, Status } from "../components/ui";
+import { copyText } from "../lib/clipboard";
 import { matches } from "../lib/format";
 import { type Lang, useI18n, useT } from "../lib/i18n";
 import { switchTheme } from "../lib/store";
@@ -597,11 +598,10 @@ function Install({ signedIn, staticSite }: { signedIn: boolean; staticSite: bool
   const [ref, seen] = useSeen<HTMLElement>();
   const [copied, setCopied] = useState(false);
 
-  const copy = () => {
-    void navigator.clipboard?.writeText(COMMANDS).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    });
+  const copy = async () => {
+    if (!(await copyText(COMMANDS))) return;
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
   };
 
   return (

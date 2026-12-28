@@ -95,6 +95,9 @@ enum Command {
         key_file: PathBuf,
         #[arg(long, env = "DATABASE_URL", hide_env_values = true)]
         database_url: String,
+        /// What the administrator signs in with.
+        #[arg(long)]
+        username: String,
         #[arg(long)]
         email: String,
         #[arg(long)]
@@ -205,13 +208,13 @@ async fn main() -> Result<()> {
                 .with_graceful_shutdown(shutdown())
                 .await?;
         }
-        Command::CreateAdmin { database_url, email, name, key_file } => {
+        Command::CreateAdmin { database_url, username, email, name, key_file } => {
             let cipher = Cipher::from_hex(&read(&key_file)?)?;
             let db = connect(&database_url, &cipher).await?;
-            let password = users::create_first_admin(&cipher, &db, &email, &name)
+            let password = users::create_first_admin(&cipher, &db, &username, &email, &name)
                 .await
                 .map_err(|error| error.to_string())?;
-            println!("Email:              {}", email.trim().to_lowercase());
+            println!("Username:           {}", username.trim().to_lowercase());
             println!("One-time password:  {password}");
         }
         Command::Backup { database_url, backup } => {
@@ -262,9 +265,10 @@ async fn main() -> Result<()> {
         Command::Recover { database_url, email, key_file } => {
             let cipher = Cipher::from_hex(&read(&key_file)?)?;
             let db = connect(&database_url, &cipher).await?;
-            let password =
+            let recovered =
                 users::recover(&cipher, &db, &email).await.map_err(|error| error.to_string())?;
-            println!("One-time password:  {password}");
+            println!("Username:           {}", recovered.account.username);
+            println!("One-time password:  {}", recovered.one_time_password);
         }
         Command::Healthcheck { address } => {
             tokio::time::timeout(Duration::from_secs(3), healthcheck(address)).await??;

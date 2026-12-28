@@ -605,6 +605,7 @@ async fn set_members(
 #[derive(Deserialize, TS)]
 #[ts(export, export_to = "types.ts")]
 pub struct NewProjectMemberUser {
+    username: String,
     email: String,
     name: String,
 }
@@ -627,7 +628,12 @@ async fn create_member_user(
         &state.cipher,
         &mut tx,
         Some(&user),
-        &NewAccount { email: input.email, name: input.name, role: Role::User },
+        &NewAccount {
+            username: input.username,
+            email: input.email,
+            name: input.name,
+            role: Role::User,
+        },
     )
     .await?;
     sqlx::query(

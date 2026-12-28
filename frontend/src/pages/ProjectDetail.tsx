@@ -26,9 +26,11 @@ import {
   Loaded,
   Loading,
   Panel,
+  Row,
   Secret,
   Status,
   Tabs,
+  UsernameField,
 } from "../components/ui";
 import { ago, matches } from "../lib/format";
 import { useI18n, useT } from "../lib/i18n";
@@ -719,6 +721,7 @@ function Members({ id, selected, onClose }: { id: string; selected: ProjectMembe
             </>,
           )}
         </p>
+        <Row label={t("Tên đăng nhập", "Username")}>{created.account.username}</Row>
         <Secret value={created.one_time_password} />
         <Button variant="primary" className="self-start" onClick={onClose}>
           {t("Đã gửi", "Done")}
@@ -836,6 +839,7 @@ function Members({ id, selected, onClose }: { id: string; selected: ProjectMembe
             )}
           </p>
           <Field label={t("Họ tên", "Full name")} name="name" required autoFocus maxLength={100} />
+          <UsernameField />
           <Field label="Email" name="email" type="email" required />
         </Form>
       )}

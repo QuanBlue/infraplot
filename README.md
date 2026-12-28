@@ -120,10 +120,10 @@ done
 chmod +x setup.sh restore.sh
 ./setup.sh infraplot.example.internal
 docker compose up -d
-docker compose exec app infraplot create-admin --email you@example.com --name "Your Name"
+docker compose exec app infraplot create-admin --username admin --email you@example.com --name "Your Name"
 ```
 
-Open `https://infraplot.example.internal:18443` and sign in with the printed one-time password. Caddy provisions HTTPS automatically.
+Open `https://infraplot.example.internal:18443` and sign in with that username and the printed one-time password. Caddy provisions HTTPS automatically.
 
 To run without Caddy over plain HTTP (not encrypted, trusted networks only), also download `docker-compose.http.yml`, then:
 
@@ -154,7 +154,7 @@ To build from source instead, clone the repository and run in `deploy/`:
 docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 ```
 
-Locked out of an account? Reset password and 2FA via CLI:
+Locked out of an account? Reset password and 2FA via CLI (it also prints the username):
 
 ```bash
 docker compose exec app infraplot recover --email you@example.com

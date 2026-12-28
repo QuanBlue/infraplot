@@ -23,7 +23,7 @@ use crate::{
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/users", get(list).post(create))
-        .route("/users/{id}", patch(update))
+        .route("/users/{id}", patch(update).delete(remove))
         .route("/users/{id}/projects", put(set_projects))
         .route("/users/{id}/reset-password", post(reset_password))
         .route("/users/{id}/reset-2fa", post(reset_two_factor))
@@ -34,6 +34,7 @@ pub fn routes() -> Router<AppState> {
 #[ts(export, export_to = "types.ts")]
 pub struct Account {
     pub id: Uuid,
+    pub username: String,
     pub email: String,
     pub name: String,
     pub role: Role,
@@ -57,7 +58,7 @@ pub struct AccountRow {
 async fn list(user: User, State(state): State<AppState>) -> ApiResult<Json<Vec<AccountRow>>> {
     user.require_admin()?;
     let mut accounts: Vec<AccountRow> = sqlx::query_as(
-        "SELECT id, email, name, role, active, must_change_password,
+        "SELECT id, username, email, name, role, active, must_change_password,
                 totp_secret IS NOT NULL AS two_factor, version, created_at, last_login_at,
                 ARRAY(SELECT project_id FROM project_members WHERE user_id = id) AS project_ids
          FROM users",
@@ -143,6 +144,7 @@ async fn directory(user: User, State(state): State<AppState>) -> ApiResult<Json<
 #[derive(Deserialize, TS)]
 #[ts(export, export_to = "types.ts")]
 pub struct NewAccount {
+    pub username: String,
     pub email: String,
     pub name: String,
     pub role: Role,
@@ -154,6 +156,23 @@ pub struct AccountWithPassword {
     pub account: Account,
     /// Shown once; only its hash is stored.
     pub one_time_password: String,
+}
+
+const USERNAME_TAKEN: &str = "Tên đăng nhập này đã có người dùng.";
+
+/// Must accept exactly what the `users_username_check` constraint accepts.
+fn clean_username(value: &str) -> ApiResult<String> {
+    let username = text("username", value, 1, 64)?.to_lowercase();
+    let valid = username.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && username.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    if valid {
+        Ok(username)
+    } else {
+        Err(ApiError::invalid(
+            "username",
+            "Chỉ dùng chữ không dấu, số, dấu chấm, gạch dưới, gạch ngang; bắt đầu bằng chữ hoặc số.",
+        ))
+    }
 }
 
 fn clean_email(value: &str) -> ApiResult<String> {
@@ -175,14 +194,16 @@ pub(crate) async fn insert(
     actor: Actor<'_>,
     input: &NewAccount,
 ) -> ApiResult<AccountWithPassword> {
+    let username = clean_username(&input.username)?;
     let email = clean_email(&input.email)?;
     let name = text("name", &input.name, 1, 100)?;
     let password = one_time_password();
     let hash = hash_password(password.clone()).await?;
     let id = Uuid::now_v7();
     let mut account: Account = sqlx::query_as(
-        "INSERT INTO users (id, email, name, role, password_hash) VALUES ($1, $2, $3, $4, $5)
-         RETURNING id, email, name, role, active, must_change_password,
+        "INSERT INTO users (id, email, name, role, password_hash, username)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         RETURNING id, username, email, name, role, active, must_change_password,
                    totp_secret IS NOT NULL AS two_factor, version, created_at, last_login_at",
     )
     .bind(id)
@@ -190,11 +211,22 @@ pub(crate) async fn insert(
     .bind(cipher.encrypt_text(&format!("users.name:{id}"), &name)?)
     .bind(input.role)
     .bind(hash)
+    .bind(username)
     .fetch_one(&mut *db)
     .await
-    .map_err(on_duplicate("email", "Email này đã có tài khoản."))?;
+    .map_err(|error| {
+        let constraint = error.as_database_error().and_then(|db| db.constraint());
+        if constraint == Some("users_username_key") {
+            ApiError::invalid("username", USERNAME_TAKEN)
+        } else {
+            on_duplicate("email", "Email này đã có tài khoản.")(error)
+        }
+    })?;
     account.name = cipher.decrypt_text(&format!("users.name:{id}"), &account.name)?;
-    let detail = json!({ "email": account.email, "name": account.name, "role": account.role });
+    let detail = json!({
+        "username": account.username, "email": account.email,
+        "name": account.name, "role": account.role,
+    });
     audit::record(cipher, db, actor, "create", "user", account.id, detail).await?;
     Ok(AccountWithPassword { account, one_time_password: password })
 }
@@ -215,10 +247,16 @@ async fn create(
 pub async fn create_first_admin(
     cipher: &crate::crypto::Cipher,
     db: &PgPool,
+    username: &str,
     email: &str,
     name: &str,
 ) -> ApiResult<String> {
-    let input = NewAccount { email: email.into(), name: name.into(), role: Role::Admin };
+    let input = NewAccount {
+        username: username.into(),
+        email: email.into(),
+        name: name.into(),
+        role: Role::Admin,
+    };
     let mut tx = db.begin().await?;
     let created = insert(cipher, &mut tx, None, &input).await?;
     tx.commit().await?;
@@ -228,6 +266,7 @@ pub async fn create_first_admin(
 #[derive(Deserialize, TS)]
 #[ts(export, export_to = "types.ts")]
 pub struct AccountUpdate {
+    username: String,
     name: String,
     role: Role,
     active: bool,
@@ -241,6 +280,7 @@ async fn update(
     Body(input): Body<AccountUpdate>,
 ) -> ApiResult<Json<Account>> {
     user.require_admin()?;
+    let username = clean_username(&input.username)?;
     let name = text("name", &input.name, 1, 100)?;
     let mut tx = state.db.begin().await?;
     // Serialise account changes so two admins cannot remove each other at the same moment.
@@ -248,7 +288,7 @@ async fn update(
         .execute(&mut *tx)
         .await?;
     let mut before: Account = sqlx::query_as(
-        "SELECT id, email, name, role, active, must_change_password,
+        "SELECT id, username, email, name, role, active, must_change_password,
                 totp_secret IS NOT NULL AS two_factor, version, created_at, last_login_at
          FROM users WHERE id = $1 FOR UPDATE",
     )
@@ -261,18 +301,20 @@ async fn update(
     }
 
     let mut account: Account = sqlx::query_as(
-        "UPDATE users SET name = $2, role = $3, active = $4, version = version + 1,
-                updated_at = now()
+        "UPDATE users SET name = $2, role = $3, active = $4, username = $5,
+                version = version + 1, updated_at = now()
          WHERE id = $1
-         RETURNING id, email, name, role, active, must_change_password,
+         RETURNING id, username, email, name, role, active, must_change_password,
                    totp_secret IS NOT NULL AS two_factor, version, created_at, last_login_at",
     )
     .bind(id)
     .bind(state.cipher.encrypt_text(&format!("users.name:{id}"), &name)?)
     .bind(input.role)
     .bind(input.active)
+    .bind(username)
     .fetch_one(&mut *tx)
-    .await?;
+    .await
+    .map_err(on_duplicate("username", USERNAME_TAKEN))?;
     account.name = state.cipher.decrypt_text(&format!("users.name:{id}"), &account.name)?;
     let admins: i64 =
         sqlx::query_scalar("SELECT count(*) FROM users WHERE role = 'admin' AND active")
@@ -285,12 +327,52 @@ async fn update(
         sqlx::query("DELETE FROM sessions WHERE user_id = $1").bind(id).execute(&mut *tx).await?;
     }
     let detail = json!({
-        "before": { "name": before.name, "role": before.role, "active": before.active },
-        "after": { "name": account.name, "role": account.role, "active": account.active },
+        "before": {
+            "username": before.username, "name": before.name,
+            "role": before.role, "active": before.active,
+        },
+        "after": {
+            "username": account.username, "name": account.name,
+            "role": account.role, "active": account.active,
+        },
     });
     audit::record(&state.cipher, &mut tx, Some(&user), "update", "user", id, detail).await?;
     tx.commit().await?;
     Ok(Json(account))
+}
+
+/// Deletes an account with its sessions, tokens and memberships. History keeps the email.
+async fn remove(
+    user: User,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<StatusCode> {
+    user.require_admin()?;
+    if id == user.id {
+        return Err(ApiError::invalid("id", "Bạn không thể tự xóa tài khoản của mình."));
+    }
+    let mut tx = state.db.begin().await?;
+    // The same lock as `update`, so two admins cannot delete each other at the same moment.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('infraplot.accounts'))")
+        .execute(&mut *tx)
+        .await?;
+    let (username, email, name): (String, String, String) =
+        sqlx::query_as("DELETE FROM users WHERE id = $1 RETURNING username, email, name")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+    let admins: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM users WHERE role = 'admin' AND active")
+            .fetch_one(&mut *tx)
+            .await?;
+    if admins == 0 {
+        return Err(ApiError::invalid("id", "Hệ thống phải còn ít nhất một quản trị viên."));
+    }
+    let name = state.cipher.decrypt_text(&format!("users.name:{id}"), &name)?;
+    let detail = json!({ "username": username, "email": email, "name": name });
+    audit::record(&state.cipher, &mut tx, Some(&user), "delete", "user", id, detail).await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Gives an account a new one-time password and signs it out everywhere.
@@ -305,7 +387,7 @@ async fn issue_password(
     let mut account: Account = sqlx::query_as(
         "UPDATE users SET password_hash = $2, must_change_password = true, updated_at = now()
          WHERE id = $1
-         RETURNING id, email, name, role, active, must_change_password,
+         RETURNING id, username, email, name, role, active, must_change_password,
                    totp_secret IS NOT NULL AS two_factor, version, created_at, last_login_at",
     )
     .bind(id)
@@ -357,7 +439,7 @@ pub async fn recover(
     cipher: &crate::crypto::Cipher,
     db: &PgPool,
     email: &str,
-) -> ApiResult<String> {
+) -> ApiResult<AccountWithPassword> {
     let mut tx = db.begin().await?;
     let id: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = $1 FOR UPDATE")
         .bind(email.trim().to_lowercase())
@@ -366,5 +448,5 @@ pub async fn recover(
     two_factor::remove(&mut tx, id).await?;
     let account = issue_password(cipher, &mut tx, None, id).await?;
     tx.commit().await?;
-    Ok(account.one_time_password)
+    Ok(account)
 }

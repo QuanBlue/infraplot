@@ -38,12 +38,12 @@ export function Login() {
   const t = useT();
   const client = useQueryClient();
   return (
-    <Card title={t("Đăng nhập", "Sign in")} note={t("Dùng email công ty và mật khẩu được cấp.", "Use your company email and assigned password.")}>
+    <Card title={t("Đăng nhập", "Sign in")} note={t("Dùng tên đăng nhập và mật khẩu được cấp.", "Use your assigned username and password.")}>
       <Form
         submit={t("Tiếp tục", "Continue")}
         onSubmit={async (values) => client.setQueryData(["me"], await api<Me>("POST", "/auth/login", values))}
       >
-        <Field label="Email" name="email" type="email" autoComplete="username" required autoFocus />
+        <Field label={t("Tên đăng nhập", "Username")} name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} maxLength={64} required autoFocus />
         <Field label={t("Mật khẩu", "Password")} name="password" type="password" autoComplete="current-password" required />
       </Form>
       <p className="text-muted">

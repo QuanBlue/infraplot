@@ -219,6 +219,7 @@ pub async fn load(cipher: &Cipher, db: &PgPool) -> ApiResult<()> {
     }
     let actor = User {
         id: Uuid::nil(),
+        username: "demo".into(),
         email: "demo@example.com".into(),
         name: "Demo".into(),
         role: Role::Admin,

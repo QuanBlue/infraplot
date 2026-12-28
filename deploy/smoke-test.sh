@@ -34,7 +34,7 @@ done
 echo "== Install and fill the first stack"
 stack first docker compose up -d --wait
 stack first docker compose exec -T app infraplot demo-data
-stack first docker compose exec -T app infraplot create-admin --email admin@example.com --name Admin > /dev/null
+stack first docker compose exec -T app infraplot create-admin --username admin --email admin@example.com --name Admin > /dev/null
 for _ in 1 2 3 4 5 6 7 8 9 10; do
     page=$(curl -sk --resolve infraplot.localhost:18600:127.0.0.1 https://infraplot.localhost:18600/) && break
     sleep 1

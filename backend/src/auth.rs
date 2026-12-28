@@ -140,6 +140,8 @@ impl Permission {
 #[ts(export, export_to = "types.ts")]
 pub struct User {
     pub id: Uuid,
+    /// What the user signs in with.
+    pub username: String,
     pub email: String,
     pub name: String,
     pub role: Role,
@@ -290,7 +292,7 @@ impl FromRequestParts<AppState> for PendingUser {
             verified: bool,
         }
         let Row { mut user, verified } = sqlx::query_as(
-            "SELECT u.id, u.email, u.name, u.role, u.must_change_password,
+            "SELECT u.id, u.username, u.email, u.name, u.role, u.must_change_password,
                     u.totp_secret IS NOT NULL AS two_factor, u.avatar_version, s.verified,
                     ARRAY(SELECT DISTINCT unnest(g.permissions) FROM permission_groups g
                           JOIN permission_group_members m ON m.group_id = g.id
@@ -497,7 +499,7 @@ pub struct Me {
 
 #[derive(Deserialize)]
 struct Login {
-    email: String,
+    username: String,
     password: String,
 }
 
@@ -507,15 +509,15 @@ async fn login(
     headers: HeaderMap,
     Body(input): Body<Login>,
 ) -> ApiResult<impl IntoResponse> {
-    let email = input.email.trim().to_lowercase();
-    if email.len() > 254 || input.password.len() > 1024 || email.contains('\0') {
+    let username = input.username.trim().to_lowercase();
+    if username.len() > 254 || input.password.len() > 1024 || username.contains('\0') {
         return Err(ApiError::BadCredentials);
     }
 
-    let throttle = Throttle::start(&state.cipher, &state.db, &email, &ip).await?;
+    let throttle = Throttle::start(&state.cipher, &state.db, &username, &ip).await?;
     let account: Option<(Uuid, String)> =
-        sqlx::query_as("SELECT id, password_hash FROM users WHERE email = $1 AND active")
-            .bind(&email)
+        sqlx::query_as("SELECT id, password_hash FROM users WHERE username = $1 AND active")
+            .bind(&username)
             .fetch_optional(&state.db)
             .await?;
     let (id, hash) = account.unzip();
@@ -527,8 +529,8 @@ async fn login(
     let mut tx = state.db.begin().await?;
     // Re-check under a lock: the account may have been locked or reset while hashing.
     let mut user: User = sqlx::query_as(
-        "SELECT id, email, name, role, must_change_password, totp_secret IS NOT NULL AS two_factor,
-                avatar_version,
+        "SELECT id, username, email, name, role, must_change_password,
+                totp_secret IS NOT NULL AS two_factor, avatar_version,
                 ARRAY(SELECT DISTINCT unnest(g.permissions) FROM permission_groups g
                           JOIN permission_group_members m ON m.group_id = g.id
                           WHERE m.user_id = users.id) AS granted,
@@ -682,7 +684,7 @@ async fn change_password(
     VerifiedUser(PendingUser { user, token_hash, .. }): VerifiedUser,
     Body(input): Body<ChangePassword>,
 ) -> ApiResult<StatusCode> {
-    check_new_password(&input.new_password, &user.email)?;
+    check_new_password(&input.new_password, &user.username, &user.email)?;
     if input.new_password == input.current_password {
         return Err(ApiError::invalid("new_password", "Mật khẩu mới phải khác mật khẩu cũ."));
     }

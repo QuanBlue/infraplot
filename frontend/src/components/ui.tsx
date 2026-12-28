@@ -18,6 +18,7 @@ import {
 } from "react";
 import { Link, useBlocker } from "react-router";
 import { ApiError } from "../api/client";
+import { copyText } from "../lib/clipboard";
 import { number } from "../lib/format";
 import { useI18n, useLang, useT } from "../lib/i18n";
 import type { Tone } from "../lib/labels";
@@ -224,6 +225,23 @@ export function Field({ label, name, hint, className = "", ...props }: FieldProp
       {props.type === "password" ? <PasswordInput {...input} /> : <input {...input} />}
       {field.note}
     </div>
+  );
+}
+
+/** The sign-in name of a new account. The server checks the same rules. */
+export function UsernameField() {
+  const t = useT();
+  return (
+    <Field
+      label={t("Tên đăng nhập", "Username")}
+      name="username"
+      hint={t("Chữ không dấu, số, dấu chấm, gạch dưới hoặc gạch ngang.", "Letters, numbers, dots, underscores, or hyphens.")}
+      autoComplete="off"
+      autoCapitalize="none"
+      spellCheck={false}
+      maxLength={64}
+      required
+    />
   );
 }
 
@@ -459,18 +477,12 @@ export function CopyButton({ value, small }: { value: string; small?: boolean })
       className="!px-1.5"
       aria-label={label}
       title={label}
-      onClick={() =>
-        navigator.clipboard
-          ? navigator.clipboard.writeText(value).then(
-              () => {
-                setCopied(true);
-                setTimeout(() => setCopied(false), 1500);
-                toast(value.length > 40 ? t("Đã chép", "Copied") : t(`Đã chép ${value}`, `Copied ${value}`));
-              },
-              () => toast(denied),
-            )
-          : toast(denied)
-      }
+      onClick={async () => {
+        if (!(await copyText(value))) return toast(denied);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1500);
+        toast(value.length > 40 ? t("Đã chép", "Copied") : t(`Đã chép ${value}`, `Copied ${value}`));
+      }}
     >
       <Icon name={copied ? "check" : "copy"} size={14} className={copied ? "text-ok" : "text-muted"} />
     </Button>
@@ -481,18 +493,18 @@ export function CopyButton({ value, small }: { value: string; small?: boolean })
 export function Secret({ value }: { value: string }) {
   const t = useT();
   const [copied, setCopied] = useState(false);
+  const denied = t("Trình duyệt không cho chép. Hãy chọn và chép bằng tay.", "Clipboard access denied. Please select and copy manually.");
   return (
     <div className="flex items-start gap-2">
       <code className="mono flex-1 rounded-[3px] border border-border bg-subtle px-3 py-1.5 break-all whitespace-pre-wrap select-all">
         {value}
       </code>
       <Button
-        onClick={() =>
-          navigator.clipboard?.writeText(value).then(
-            () => setCopied(true),
-            () => setCopied(false),
-          )
-        }
+        onClick={async () => {
+          const done = await copyText(value);
+          setCopied(done);
+          if (!done) toast(denied);
+        }}
       >
         {copied ? t("Đã chép", "Copied") : t("Chép", "Copy")}
       </Button>

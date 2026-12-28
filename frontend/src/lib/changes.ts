@@ -32,6 +32,7 @@ const FIELDS_BY_LANG: Record<Lang, Record<string, string>> = {
     permissions: "quyền",
     holder_id: "người giữ",
     email: "email",
+    username: "tên đăng nhập",
   },
   en: {
     name: "name",
@@ -62,6 +63,7 @@ const FIELDS_BY_LANG: Record<Lang, Record<string, string>> = {
     permissions: "permissions",
     holder_id: "holder",
     email: "email",
+    username: "username",
   },
 };
 

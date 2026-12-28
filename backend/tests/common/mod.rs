@@ -81,13 +81,14 @@ impl App {
         self.call(cookie, "GET", path, Value::Null).await
     }
 
-    pub async fn login(&self, email: &str, password: &str) -> Reply {
-        self.call("", "POST", "/auth/login", json!({ "email": email, "password": password })).await
+    pub async fn login(&self, username: &str, password: &str) -> Reply {
+        let input = json!({ "username": username, "password": password });
+        self.call("", "POST", "/auth/login", input).await
     }
 
     /// Signs in with a one-time password and replaces it. Returns the session cookie.
-    pub async fn activate(&self, email: &str, one_time: &str) -> String {
-        let reply = self.login(email, one_time).await;
+    pub async fn activate(&self, username: &str, one_time: &str) -> String {
+        let reply = self.login(username, one_time).await;
         assert_eq!(reply.body["next_step"], "change_password", "{}", reply.body);
         let change = json!({ "current_password": one_time, "new_password": PASSWORD });
         self.call(&reply.cookie, "POST", "/auth/password", change)
@@ -99,11 +100,12 @@ impl App {
     pub async fn admin(&self) -> String {
         infraplot::crypto_migrate::encrypt_existing_rows(&self.db, &self.cipher).await.unwrap();
         let password =
-            users::create_first_admin(&self.cipher, &self.db, "Boss@Example.com", "Boss").await;
-        self.activate("boss@example.com", &password.unwrap()).await
+            users::create_first_admin(&self.cipher, &self.db, "Boss", "Boss@Example.com", "Boss")
+                .await;
+        self.activate("boss", &password.unwrap()).await
     }
 
-    /// Creates an account and returns its id and session cookie.
+    /// Creates an account whose username is the email before the "@". Returns its id and session cookie.
     pub async fn account(&self, admin: &str, email: &str, role: &str) -> (String, String) {
         // Since migration 0003 these test profiles are permission groups on user accounts.
         let (account_role, permissions): (&str, &[&str]) = match role {
@@ -123,7 +125,9 @@ impl App {
             "employee" | "project" | "user" => ("user", &[]),
             _ => panic!("Unknown test profile {role}"),
         };
-        let input = json!({ "email": email, "name": role, "role": account_role });
+        let username = email.split('@').next().unwrap();
+        let input =
+            json!({ "username": username, "email": email, "name": role, "role": account_role });
         let created = self.call(admin, "POST", "/users", input).await.expect(StatusCode::CREATED);
         if !permissions.is_empty() {
             let group = self
@@ -140,7 +144,7 @@ impl App {
             .expect(StatusCode::NO_CONTENT);
         }
         let one_time = created["one_time_password"].as_str().unwrap();
-        let cookie = self.activate(email, one_time).await;
+        let cookie = self.activate(username, one_time).await;
         (created["account"]["id"].as_str().unwrap().to_owned(), cookie)
     }
 

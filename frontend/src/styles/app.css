@@ -919,8 +919,8 @@
     .app .user-table .col-mail,
     .app .user-table .col-last,
     .app .user-table .col-scope,
-    .app .user-table th:nth-child(5),
-    .app .user-table td:nth-child(5) {
+    .app .user-table th:nth-child(6),
+    .app .user-table td:nth-child(6) {
       display: none !important;
     }
     .app .user-table thead th {

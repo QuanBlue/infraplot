@@ -13,7 +13,7 @@ pub type ApiResult<T> = Result<T, ApiError>;
 pub enum ApiError {
     #[error("Bạn cần đăng nhập.")]
     Unauthenticated,
-    #[error("Email hoặc mật khẩu không đúng.")]
+    #[error("Tên đăng nhập hoặc mật khẩu không đúng.")]
     BadCredentials,
     #[error("Bạn cần nhập mã xác thực hai lớp.")]
     TwoFactorRequired,

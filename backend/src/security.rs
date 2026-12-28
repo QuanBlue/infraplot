@@ -146,7 +146,7 @@ pub async fn verify_password(password: String, hash: Option<String>) -> ApiResul
 
 /// Same rules as NetBox (12 characters with upper case, lower case and a digit), and
 /// the password must not contain the account name.
-pub fn check_new_password(password: &str, email: &str) -> ApiResult<()> {
+pub fn check_new_password(password: &str, username: &str, email: &str) -> ApiResult<()> {
     let reject = |message| Err(ApiError::invalid("new_password", message));
     match password.chars().count() {
         0..12 => return reject("Mật khẩu cần ít nhất 12 ký tự."),
@@ -157,9 +157,10 @@ pub fn check_new_password(password: &str, email: &str) -> ApiResult<()> {
     if !(has(char::is_uppercase) && has(char::is_lowercase) && has(|c| c.is_ascii_digit())) {
         return reject("Mật khẩu cần có chữ hoa, chữ thường và chữ số.");
     }
-    let account = email.split('@').next().unwrap_or_default();
-    if account.len() >= 4 && password.to_lowercase().contains(account) {
-        return reject("Mật khẩu không được chứa tên email.");
+    let lower = password.to_lowercase();
+    let mailbox = email.split('@').next().unwrap_or_default();
+    if [username, mailbox].iter().any(|name| name.len() >= 4 && lower.contains(name)) {
+        return reject("Mật khẩu không được chứa tên đăng nhập hoặc tên email.");
     }
     Ok(())
 }
@@ -224,7 +225,7 @@ mod tests {
 
     #[test]
     fn password_rules() {
-        let check = |password| check_new_password(password, "minh.tran@example.com");
+        let check = |password| check_new_password(password, "tranminh", "minh.tran@example.com");
         assert!(check("Du-dai-va-manh-2026").is_ok());
         assert!(check("Ngan1").is_err());
         assert!(check("khong-co-chu-hoa-1").is_err());

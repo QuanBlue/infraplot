@@ -2,7 +2,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, test, vi } from "vitest";
 import { setLang } from "../lib/i18n";
-import { Field, LangSwitch } from "./ui";
+import { Field, LangSwitch, Secret } from "./ui";
 
 afterEach(() => setLang("en"));
 
@@ -53,5 +53,28 @@ test("LangSwitch toggles UI labels between VI and EN reactively", () => {
   expect(box.querySelector("label")?.textContent).toContain("(bắt buộc)");
 
   act(() => root.unmount());
+  vi.unstubAllGlobals();
+});
+
+test("a secret can be copied from a dialog over plain HTTP", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const dialog = document.body.appendChild(document.createElement("dialog"));
+  dialog.setAttribute("open", "");
+  const root = createRoot(dialog);
+  let copied = "";
+  document.execCommand = vi.fn(() => {
+    const area = document.activeElement as HTMLTextAreaElement;
+    copied = dialog.contains(area) ? area.value : "";
+    return true;
+  });
+  act(() => root.render(<Secret value="abcd-efgh" />));
+  const button = dialog.querySelector("button")!;
+  expect(navigator.clipboard).toBeUndefined();
+  await act(async () => button.click());
+  expect(copied).toBe("abcd-efgh");
+  expect(button.textContent).toBe("Copied");
+  expect(dialog.querySelector("textarea")).toBeNull();
+  act(() => root.unmount());
+  dialog.remove();
   vi.unstubAllGlobals();
 });

@@ -4,7 +4,7 @@ import { type Saved, useAccounts, useGroups, useProjects, useRefresh } from "../
 import type { AccountRow, AccountWithPassword, Group, Permission, Role } from "../api/types";
 import { Icon } from "../components/Icon";
 import { toast } from "../components/toast";
-import { ActionButton, Button, Dialog, Empty, ErrorMessage, Field, Form, Loaded, Pagination, Panel, QuickPanel, Row, Secret, SelectField, SortTh, Status, Tabs, usePagination, useSort, useUnsavedGuard } from "../components/ui";
+import { ActionButton, Button, Dialog, Empty, ErrorMessage, Field, Form, Loaded, Pagination, Panel, QuickPanel, Row, Secret, SelectField, SortTh, Status, Tabs, UsernameField, usePagination, useSort, useUnsavedGuard } from "../components/ui";
 import { ago, date, dateTime, matches } from "../lib/format";
 import { useI18n, useT } from "../lib/i18n";
 import { ROLE_PERMISSIONS, permissionGroups, roleLabels } from "../lib/labels";
@@ -54,7 +54,7 @@ function Accounts({ tabs, guardRef }: { tabs: React.ReactNode; guardRef: React.M
   const [adding, setAdding] = useState(false);
   const [password, setPassword] = useState<AccountWithPassword | null>(null);
   const all = accounts.data ?? [];
-  const found = all.filter((account) => (!role || account.role === role) && (!noTwoFactor || !account.two_factor) && matches(query, account.name, account.email));
+  const found = all.filter((account) => (!role || account.role === role) && (!noTwoFactor || !account.two_factor) && matches(query, account.name, account.username, account.email));
   const current = all.find((account) => account.id === selected);
   if (!current) guardRef.current = (fn) => fn();
   const scope = (account: AccountRow) => {
@@ -64,10 +64,12 @@ function Accounts({ tabs, guardRef }: { tabs: React.ReactNode; guardRef: React.M
   };
   const { sorted, sort, toggle: toggleSort } = useSort(
     found,
-    (account, key: "name" | "email" | "role" | "projects" | "two_factor" | "status" | "last_login_at") => {
+    (account, key: "name" | "username" | "email" | "role" | "projects" | "two_factor" | "status" | "last_login_at") => {
       switch (key) {
         case "name":
           return account.name;
+        case "username":
+          return account.username;
         case "email":
           return account.email;
         case "role":
@@ -107,7 +109,7 @@ function Accounts({ tabs, guardRef }: { tabs: React.ReactNode; guardRef: React.M
             className="input !w-[240px]"
             type="search"
             aria-label={t("Tìm người dùng", "Search users")}
-            placeholder={t("Tên hoặc email", "Name or email")}
+            placeholder={t("Tên, tên đăng nhập hoặc email", "Name, username or email")}
             value={query}
             onChange={(event) => {
               setQuery(event.target.value);
@@ -138,16 +140,17 @@ function Accounts({ tabs, guardRef }: { tabs: React.ReactNode; guardRef: React.M
             found.length ? (
               <>
                 <div className="table-scroll scroll-hover">
-                  <table className={`table user-table min-w-[760px] ${current ? "is-compact" : ""}`}>
+                  <table className={`table user-table min-w-[880px] ${current ? "is-compact" : ""}`}>
                     <thead>
                       <tr>
-                        <SortTh col="name" sort={sort} onSort={toggleSort} className="w-[18%]">{t("Họ tên", "Name")}</SortTh>
-                        <SortTh col="email" sort={sort} onSort={toggleSort} className="w-[22%]">Email</SortTh>
-                        <SortTh col="role" sort={sort} onSort={toggleSort} className="w-[14%]">{t("Vai trò", "Role")}</SortTh>
+                        <SortTh col="name" sort={sort} onSort={toggleSort} className="w-[15%]">{t("Họ tên", "Name")}</SortTh>
+                        <SortTh col="username" sort={sort} onSort={toggleSort} className="w-[11%]">{t("Tên đăng nhập", "Username")}</SortTh>
+                        <SortTh col="email" sort={sort} onSort={toggleSort} className="w-[19%]">Email</SortTh>
+                        <SortTh col="role" sort={sort} onSort={toggleSort} className="w-[11%]">{t("Vai trò", "Role")}</SortTh>
                         <SortTh col="projects" sort={sort} onSort={toggleSort}>{t("Dự án", "Projects")}</SortTh>
-                        <SortTh col="two_factor" sort={sort} onSort={toggleSort} className="w-[10%]">{t("Hai lớp", "2FA")}</SortTh>
+                        <SortTh col="two_factor" sort={sort} onSort={toggleSort} className="w-[9%]">{t("Hai lớp", "2FA")}</SortTh>
                         <SortTh col="status" sort={sort} onSort={toggleSort} className="w-[13%]">{t("Trạng thái", "Status")}</SortTh>
-                        <SortTh col="last_login_at" sort={sort} onSort={toggleSort} className="w-[12%]">{t("Đăng nhập cuối", "Last sign-in")}</SortTh>
+                        <SortTh col="last_login_at" sort={sort} onSort={toggleSort} className="w-[10%]">{t("Đăng nhập cuối", "Last sign-in")}</SortTh>
                       </tr>
                     </thead>
                     <tbody>
@@ -163,6 +166,7 @@ function Accounts({ tabs, guardRef }: { tabs: React.ReactNode; guardRef: React.M
                               {account.name}
                             </button>
                           </th>
+                          <td title={account.username}>{account.username}</td>
                           <td title={account.email}>{account.email}</td>
                           <td>{roleMap[account.role][0]}</td>
                           <td title={scope(account)}>{scope(account) || <span className="text-muted">{t("Chưa gán", "Unassigned")}</span>}</td>
@@ -217,6 +221,7 @@ function Accounts({ tabs, guardRef }: { tabs: React.ReactNode; guardRef: React.M
             }}
           >
             <Field label={t("Họ tên", "Full name")} name="name" required autoFocus maxLength={200} />
+            <UsernameField />
             <Field label="Email" name="email" type="email" required />
             <RoleField value="user" />
           </Form>
@@ -234,6 +239,7 @@ function Accounts({ tabs, guardRef }: { tabs: React.ReactNode; guardRef: React.M
               </>,
             )}
           </p>
+          <Row label={t("Tên đăng nhập", "Username")}>{password.account.username}</Row>
           <Secret value={password.one_time_password} />
           <Button variant="primary" className="self-start" onClick={() => setPassword(null)}>
             {t("Đã gửi", "Done")}
@@ -289,6 +295,7 @@ function AccountPanel({
 
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(account.name);
+  const [username, setUsername] = useState(account.username);
   const [role, setRole] = useState(account.role);
   const [chosen, setChosen] = useState(account.project_ids);
   const [saving, setSaving] = useState(false);
@@ -297,13 +304,14 @@ function AccountPanel({
   const me = account.id === user.id;
   const own = groups.data?.filter((group) => group.user_ids.includes(account.id)) ?? [];
   const projectsChanged = [...chosen].sort().join() !== [...account.project_ids].sort().join();
-  const dirty = editing && (name !== account.name || role !== account.role || (!seesAll(role) && projectsChanged));
+  const dirty = editing && (name !== account.name || username !== account.username || role !== account.role || (!seesAll(role) && projectsChanged));
 
-  const update = (change: Partial<Pick<AccountRow, "name" | "role" | "active">>) =>
-    api("PATCH", `/users/${account.id}`, { name: account.name, role: account.role, active: account.active, version: account.version, ...change });
+  const update = (change: Partial<Pick<AccountRow, "username" | "name" | "role" | "active">>) =>
+    api("PATCH", `/users/${account.id}`, { username: account.username, name: account.name, role: account.role, active: account.active, version: account.version, ...change });
 
   const resetDraft = () => {
     setName(account.name);
+    setUsername(account.username);
     setRole(account.role);
     setChosen(account.project_ids);
     setError(null);
@@ -318,7 +326,7 @@ function AccountPanel({
     }
     setSaving(true);
     try {
-      await update({ name: name.trim(), role });
+      await update({ username: username.trim(), name: name.trim(), role });
       if (!seesAll(role) && projectsChanged) {
         await api("PUT", `/users/${account.id}/projects`, { project_ids: chosen });
       }
@@ -376,6 +384,22 @@ function AccountPanel({
                 autoFocus
               />
             </div>
+            <div className="form-field">
+              <label htmlFor="acc-username">
+                {t("Tên đăng nhập", "Username")} <span className="font-normal text-muted">{t("(bắt buộc)", "(required)")}</span>
+              </label>
+              <input
+                id="acc-username"
+                className="input"
+                value={username}
+                onChange={(event) => setUsername(event.target.value)}
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                required
+                maxLength={64}
+              />
+            </div>
             <RoleField value={role} disabled={me} onChange={setRole} />
             {seesAll(role) ? (
               <p className="text-muted">{t("Vai trò này xem được mọi dự án.", "This role can view all projects.")}</p>
@@ -416,6 +440,7 @@ function AccountPanel({
               </Button>
             </div>
             <div>
+              <Row label={t("Tên đăng nhập", "Username")}>{account.username}</Row>
               <Row label="Email">{account.email}</Row>
               <Row label={t("Vai trò", "Role")}>{roleMap[account.role][0]}</Row>
               <Row label={t("Dự án", "Projects")}>{projectNames}</Row>
@@ -458,6 +483,21 @@ function AccountPanel({
                   }}
                 >
                   {account.active ? t("Khóa tài khoản", "Lock account") : t("Mở khóa tài khoản", "Unlock account")}
+                </ActionButton>
+                <ActionButton
+                  variant="danger"
+                  ask={t(
+                    `Xóa vĩnh viễn tài khoản ${account.username}? Không hoàn tác được. Lịch sử thao tác vẫn được giữ.`,
+                    `Permanently delete ${account.username}? This cannot be undone. Their activity history is kept.`,
+                  )}
+                  action={async () => {
+                    await api("DELETE", `/users/${account.id}`);
+                    onClose();
+                    await refresh();
+                    toast(t(`Đã xóa ${account.name}`, `Deleted ${account.name}`));
+                  }}
+                >
+                  {t("Xóa tài khoản", "Delete account")}
                 </ActionButton>
               </div>
             )}

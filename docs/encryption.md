@@ -71,7 +71,7 @@ Existing credential, certificate and TOTP ciphertext retains its original contex
 
 ## What remains visible
 
-Pass 1 leaves `users.email`, `ip_addresses.address`, `prefixes.cidr` and `prefixes.gateway`
+Pass 1 leaves `users.username`, `users.email`, `ip_addresses.address`, `prefixes.cidr` and `prefixes.gateway`
 readable. Other visible metadata includes IDs, relationships, timestamps, status codes,
 attachment sizes, public application branding, roles and permissions. Passwords and
 authentication tokens retain their existing hashes.

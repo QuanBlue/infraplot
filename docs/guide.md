@@ -54,4 +54,4 @@ cấp qua nhóm quyền ở **Người dùng > Phân quyền**.
 
 Trạng thái sao lưu ở **Hệ thống > Sao lưu**. Khôi phục và chuyển máy: xem [backup.md](backup.md).
 Quên mật khẩu hoặc mất điện thoại xác thực: quản trị đặt lại ở **Người dùng**. Nếu chính quản trị bị khóa,
-chạy `docker compose exec app infraplot recover --email ...` trên máy chủ.
+chạy `docker compose exec app infraplot recover --email ...` trên máy chủ; lệnh in ra cả tên đăng nhập.

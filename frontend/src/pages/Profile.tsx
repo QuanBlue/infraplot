@@ -156,6 +156,13 @@ export function Profile() {
               </span>
             </div>
             <div className="form-field">
+              <label htmlFor="profile-username">{t("Tên đăng nhập", "Username")}</label>
+              <input id="profile-username" className="input" value={user.username} readOnly />
+              <span className="text-[12px] text-muted">
+                {t("Dùng để đăng nhập, do quản trị viên quản lý.", "Used to sign in; managed by your administrator.")}
+              </span>
+            </div>
+            <div className="form-field">
               <label htmlFor="profile-email">Email</label>
               <input id="profile-email" className="input" value={user.email} readOnly />
               <span className="text-[12px] text-muted">

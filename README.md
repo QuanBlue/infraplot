@@ -123,7 +123,7 @@ docker compose up -d
 docker compose exec app infraplot create-admin --email you@example.com --name "Your Name"
 ```
 
-Open `https://infraplot.example.internal` and sign in with the printed one-time password. Caddy provisions HTTPS automatically.
+Open `https://infraplot.example.internal:18443` and sign in with the printed one-time password. Caddy provisions HTTPS automatically.
 
 To explore with realistic sample data first:
 
@@ -163,7 +163,7 @@ Set these in `.env` (see [`deploy/.example.env`](deploy/.example.env)), then run
 | `INFRAPLOT_REQUIRE_2FA` | `staff` | 2FA policy: `optional`, `staff` (admins & IT), or `everyone` |
 | `INFRAPLOT_BACKUP_HOUR` | `19` | Nightly encrypted backup schedule (UTC hour) |
 | `INFRAPLOT_VERSION` | `latest` | Image tag to run |
-| `HTTP_PORT`, `HTTPS_PORT` | `80`, `443` | Published Caddy proxy ports |
+| `HTTPS_PORT` | `18443` | The one published port (HTTPS) |
 
 ---
 

@@ -27,8 +27,8 @@ for name in first second; do
     mkdir -p "$work/$name/deploy"
     for item in setup.sh restore.sh docker-compose.yml Caddyfile; do cp "$root/deploy/$item" "$work/$name/deploy/"; done
     stack "$name" ./setup.sh infraplot.localhost
-    printf 'HTTP_PORT=127.0.0.1:%s\nHTTPS_PORT=127.0.0.1:%s\n' "$port" "$((port + 1))" >> "$work/$name/deploy/.env"
-    port=$((port + 2))
+    printf 'HTTPS_PORT=127.0.0.1:%s\n' "$port" >> "$work/$name/deploy/.env"
+    port=$((port + 1))
 done
 
 echo "== Install and fill the first stack"
@@ -36,7 +36,7 @@ stack first docker compose up -d --wait
 stack first docker compose exec -T app infraplot demo-data
 stack first docker compose exec -T app infraplot create-admin --email admin@example.com --name Admin > /dev/null
 for _ in 1 2 3 4 5 6 7 8 9 10; do
-    page=$(curl -sk --resolve infraplot.localhost:18601:127.0.0.1 https://infraplot.localhost:18601/) && break
+    page=$(curl -sk --resolve infraplot.localhost:18600:127.0.0.1 https://infraplot.localhost:18600/) && break
     sleep 1
 done
 echo "$page" | grep -q '<div id="root">' || fail "the web page is not served over HTTPS"

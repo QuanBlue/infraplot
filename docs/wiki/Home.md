@@ -32,4 +32,4 @@ chmod +x setup.sh restore.sh
 docker compose up -d
 ```
 
-Then open `https://infraplot.example.internal` to complete initial Super Admin onboarding and TOTP 2FA setup.
+Then open `https://infraplot.example.internal:18443` to complete initial Super Admin onboarding and TOTP 2FA setup.

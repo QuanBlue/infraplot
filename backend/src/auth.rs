@@ -98,6 +98,10 @@ pub enum Permission {
     AssetsView,
     #[serde(rename = "assets.edit")]
     AssetsEdit,
+    #[serde(rename = "vulnerabilities.view")]
+    VulnerabilitiesView,
+    #[serde(rename = "vulnerabilities.edit")]
+    VulnerabilitiesEdit,
     #[serde(rename = "reports.edit")]
     ReportsEdit,
     /// Reveal server credentials.
@@ -108,7 +112,7 @@ pub enum Permission {
 }
 
 impl Permission {
-    pub const ALL: [(Self, &str); 11] = [
+    pub const ALL: [(Self, &str); 13] = [
         (Self::ProjectsView, "projects.view"),
         (Self::ProjectsEdit, "projects.edit"),
         (Self::ServersEdit, "servers.edit"),
@@ -117,6 +121,8 @@ impl Permission {
         (Self::NetworksEdit, "networks.edit"),
         (Self::AssetsView, "assets.view"),
         (Self::AssetsEdit, "assets.edit"),
+        (Self::VulnerabilitiesView, "vulnerabilities.view"),
+        (Self::VulnerabilitiesEdit, "vulnerabilities.edit"),
         (Self::ReportsEdit, "reports.edit"),
         (Self::SecretsView, "secrets.view"),
         (Self::SecretsEdit, "secrets.edit"),
@@ -129,6 +135,7 @@ impl Permission {
     /// Editing something always includes seeing it.
     fn included_in(self) -> &'static [Self] {
         match self {
+            Self::VulnerabilitiesView => &[Self::VulnerabilitiesEdit],
             Self::NetworksView => &[Self::NetworksEdit],
             Self::AssetsView => &[Self::AssetsEdit],
             Self::ProjectsView => &[Self::ProjectsEdit],
@@ -214,6 +221,14 @@ impl User {
 
     pub fn can_manage_project(&self, project_id: Uuid) -> bool {
         self.can(Permission::ProjectsEdit) || self.is_project_admin(project_id)
+    }
+
+    pub fn can_view_all_vulnerabilities(&self) -> bool {
+        self.can(Permission::VulnerabilitiesView) || self.can(Permission::ProjectsView)
+    }
+
+    pub fn can_manage_project_vulnerabilities(&self, project_id: Uuid) -> bool {
+        self.can(Permission::VulnerabilitiesEdit) || self.is_project_admin(project_id)
     }
 
     pub fn can_edit_project_servers(&self, project_id: Uuid) -> bool {
@@ -517,6 +532,7 @@ pub struct Me {
 
 #[derive(Deserialize)]
 struct Login {
+    /// A username or an email. Usernames cannot contain "@", so the two never clash.
     username: String,
     password: String,
 }
@@ -527,18 +543,22 @@ async fn login(
     headers: HeaderMap,
     Body(input): Body<Login>,
 ) -> ApiResult<impl IntoResponse> {
-    let username = input.username.trim().to_lowercase();
-    if username.len() > 254 || input.password.len() > 1024 || username.contains('\0') {
+    let login = input.username.trim().to_lowercase();
+    if login.len() > 254 || input.password.len() > 1024 || login.contains('\0') {
         return Err(ApiError::BadCredentials);
     }
 
-    let throttle = Throttle::start(&state.cipher, &state.db, &username, &ip).await?;
-    let account: Option<(Uuid, String)> =
-        sqlx::query_as("SELECT id, password_hash FROM users WHERE username = $1 AND active")
-            .bind(&username)
-            .fetch_optional(&state.db)
-            .await?;
-    let (id, hash) = account.unzip();
+    let account: Option<(Uuid, String, String)> = sqlx::query_as(
+        "SELECT id, password_hash, username FROM users
+         WHERE (username = $1 OR email = $1) AND active",
+    )
+    .bind(&login)
+    .fetch_optional(&state.db)
+    .await?;
+    // Both names of an account share one limit, or switching would double the guesses.
+    let limited = account.as_ref().map_or(&login, |(_, _, username)| username);
+    let throttle = Throttle::start(&state.cipher, &state.db, limited, &ip).await?;
+    let (id, hash) = account.map(|(id, hash, _)| (id, hash)).unzip();
     if !verify_password(input.password, hash.clone()).await? {
         return Err(ApiError::BadCredentials);
     }

@@ -503,7 +503,8 @@ export function generateCloudMap(input: GenerateMapInput): GenerateMapStats {
         ? activeServers.find(
             (s) =>
               s.primary_ip === d.target.trim() ||
-              (s.vip_ip && s.vip_ip.split(",").some((v) => v.trim() === d.target.trim())),
+              (s.vip_ip && s.vip_ip.split(",").some((v) => v.trim() === d.target.trim())) ||
+              s.elastic_ip?.split(", ").includes(d.target.trim()),
           )
         : undefined);
     const targetNodeId = targetSrv ? visualTargetOfServer(targetSrv.id) : undefined;
@@ -550,6 +551,7 @@ export function generateCloudMap(input: GenerateMapInput): GenerateMapStats {
         s.primary_ip === bareIp ||
         trimmed.includes(`(${s.primary_ip})`) ||
         (s.vip_ip && s.vip_ip.split(",").some((v) => v.trim() === bareIp || trimmed.includes(v.trim()))) ||
+        s.elastic_ip?.split(", ").includes(bareIp) ||
         norm(trimmed) === norm(s.name),
     );
     if (srvMatch) {

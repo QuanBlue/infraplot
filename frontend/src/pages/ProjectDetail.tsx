@@ -2,13 +2,15 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { api } from "../api/client";
-import { useDomains, useFirewall, useIssues, usePrefixes, useProjects, useRefresh, useServers } from "../api/queries";
+import { useDomains, useFirewall, useIssues, usePrefixes, useProjects, useRefresh, useServers, useVulnerabilities } from "../api/queries";
 import type { AccountWithPassword, DomainRow, Environment, MapSummary, MapView, Person, ProjectMember, ProjectPeering, ProjectRole, ProjectSecurityGroup, ProjectVpc, ServerRow } from "../api/types";
 import { Icon, type IconName } from "../components/Icon";
 import { MapPreview } from "../components/MapPreview";
 import { ProjectCloudNetwork } from "../components/ProjectCloudNetwork";
 import { ProjectIcon } from "../components/ProjectIcon";
 import { ProjectLinksBar, ProjectSettings } from "../components/ProjectSettings";
+import { isActiveVulnerability, VulnerabilityListView } from "../components/VulnerabilityListView";
+import { formatBandwidthMbps, sumBandwidthMbps } from "../lib/bandwidth";
 import { generateCloudMap, type ProjectDependency } from "../lib/mapGen";
 import { DomainDetailPanel, DomainDialog, ExpiryBadge } from "./Domains";
 import { Servers } from "./Servers";
@@ -50,6 +52,8 @@ function roleIcon(role: string): IconName {
   return "server";
 }
 
+type ProjectTab = "overview" | "servers" | "network" | "security" | "settings";
+
 export function ProjectDetail() {
   const { lang, t } = useI18n();
   const projectRoles = projectRoleLabels(lang);
@@ -62,6 +66,8 @@ export function ProjectDetail() {
   const servers = useServers();
   const domains = useDomains();
   const issues = useIssues();
+  const vulnerabilities = useVulnerabilities({ project_id: id });
+  const openCount = vulnerabilities.data?.filter(isActiveVulnerability).length;
   const maps = useQuery({ queryKey: ["maps", id], queryFn: () => api<MapSummary[]>("GET", `/projects/${id}/maps`) });
   const members = useQuery({ queryKey: ["members", id], queryFn: () => api<ProjectMember[]>("GET", `/projects/${id}/members`) });
   const [dialog, setDialog] = useState<"members" | "map" | null>(null);
@@ -70,33 +76,17 @@ export function ProjectDetail() {
   const close = () => setDialog(null);
   const project = projects.data?.find((item) => item.id === id);
 
-  if (!project) {
-    return (
-      <Panel>
-        {projects.isPending ? (
-          <Loading />
-        ) : (
-          <Empty title={t("Không tìm thấy dự án", "Project not found")}>
-            {t("Dự án này không tồn tại, hoặc bạn không có quyền xem.", "This project doesn't exist, or you don't have access to it.")}
-          </Empty>
-        )}
-      </Panel>
-    );
-  }
   const editable = canManageProject(id);
   const canArchive = can("projects.edit");
   const canServers = canEditServers(id);
   const canMaps = canEditMaps(id);
   const tabParam = params.get("tab");
-  const activeTab: "overview" | "servers" | "network" | "settings" =
-    editable && tabParam === "settings"
-      ? "settings"
-      : tabParam === "network"
-        ? "network"
-        : tabParam === "servers"
-          ? "servers"
-          : "overview";
-  const setTab = (next: "overview" | "servers" | "network" | "settings") => {
+  const activeTab: ProjectTab =
+    tabParam === "servers" || tabParam === "network" || tabParam === "security" || (editable && tabParam === "settings")
+      ? tabParam
+      : "overview";
+  const securityLabel = t("Bảo mật / Lỗ hổng", "Security / Vulns");
+  const setTab = (next: ProjectTab) => {
     if (next === "overview") setParams({}, { replace: true });
     else setParams({ tab: next }, { replace: true });
   };
@@ -104,6 +94,7 @@ export function ProjectDetail() {
   const runningCount = mine.filter((server) => server.status === "active").length;
   const totalCpu = useMemo(() => mine.reduce((sum, s) => sum + (s.cpu ?? 0), 0), [mine]);
   const totalRam = useMemo(() => mine.reduce((sum, s) => sum + (s.ram_gb ?? 0), 0), [mine]);
+  const totalBandwidthMbps = sumBandwidthMbps(mine);
   const totalDisk = useMemo(() => mine.reduce((sum, s) => sum + (s.disk_gb ?? 0), 0), [mine]);
   const envCounts = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -126,6 +117,19 @@ export function ProjectDetail() {
     }
     return [...map.entries()].sort((a, b) => a[0].localeCompare(b[0], "vi"));
   }, [mine, t]);
+  if (!project) {
+    return (
+      <Panel>
+        {projects.isPending ? (
+          <Loading />
+        ) : (
+          <Empty title={t("Không tìm thấy dự án", "Project not found")}>
+            {t("Dự án này không tồn tại, hoặc bạn không có quyền xem.", "This project doesn't exist, or you don't have access to it.")}
+          </Empty>
+        )}
+      </Panel>
+    );
+  }
   const broken = new Set((issues.data ?? []).filter((issue) => issue.project_id === id).map((issue) => issue.id));
   const projectDomains = (domains.data ?? []).filter((d) => d.project_id === id);
   const selectedDomain = projectDomains.find((d) => d.id === selectedDomainId) ?? null;
@@ -148,6 +152,7 @@ export function ProjectDetail() {
           { label: project.name, to: activeTab !== "overview" ? `/projects/${id}` : undefined },
           ...(activeTab === "servers" ? [{ label: "Servers" }] : []),
           ...(activeTab === "network" ? [{ label: t("Mạng & Cloud", "Cloud & Network") }] : []),
+          ...(activeTab === "security" ? [{ label: securityLabel }] : []),
           ...(activeTab === "settings" ? [{ label: t("Cài đặt", "Settings") }] : []),
         ]}
       />
@@ -195,7 +200,7 @@ export function ProjectDetail() {
         </div>
 
         <div className="proj-head-card__tabs">
-          <Tabs<"overview" | "servers" | "network" | "settings">
+          <Tabs<ProjectTab>
             label={t("Mục dự án", "Project sections")}
             value={activeTab}
             onChange={setTab}
@@ -203,6 +208,7 @@ export function ProjectDetail() {
               ["overview", t("Tổng quan", "Overview")],
               ["servers", t(`Server (${mine.length})`, `Servers (${mine.length})`)],
               ["network", t("Mạng & Cloud", "Cloud & Network")],
+              ["security", <>{securityLabel}{openCount !== undefined && <span className="proj-count-pill ml-1.5">{openCount}</span>}</>],
               ...(editable ? ([["settings", t("Cài đặt", "Settings")]] as ["settings", string][]) : []),
             ]}
           />
@@ -219,6 +225,8 @@ export function ProjectDetail() {
         />
       ) : activeTab === "servers" ? (
         <Servers projectId={id} />
+      ) : activeTab === "security" ? (
+        <VulnerabilityListView projectId={project.id} />
       ) : activeTab === "network" ? (
         <ProjectCloudNetwork project={project} editable={editable || canServers} />
       ) : (
@@ -253,7 +261,8 @@ export function ProjectDetail() {
               </div>
               <div className="proj-stat__sub">
                 {totalRam.toLocaleString("en-US")} GB RAM ·{" "}
-                {totalDisk >= 1024 ? `${(totalDisk / 1024).toFixed(1)} TB` : `${totalDisk.toLocaleString("en-US")} GB`}
+                {totalDisk >= 1024 ? `${(totalDisk / 1024).toFixed(1)} TB` : `${totalDisk.toLocaleString("en-US")} GB`} ·{" "}
+                <span className="whitespace-nowrap" title={t("Tổng băng thông", "Total bandwidth")}>{formatBandwidthMbps(totalBandwidthMbps)}</span>
               </div>
             </div>
 

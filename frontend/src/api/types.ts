@@ -45,7 +45,7 @@ external_id: string, };
 
 export type Assignment = { id: string, contact: string, note: string, assigned_by: string, assigned_at: string, confirmed_at: string | null, returned_by: string | null, returned_at: string | null, return_note: string, };
 
-export type Attachment = { id: string, name: string, size: number, uploaded_by: string, created_at: string, };
+export type Attachment = { id: string, name: string, size: number, category: string, uploaded_by: string, created_at: string, };
 
 export type AuditEntry = { id: number, at: string, actor_id: string | null, actor_email: string, action: string, entity: string, entity_id: string, detail: Record<string, unknown>, };
 
@@ -94,7 +94,7 @@ export type CreatedToken = {
  */
 token: string, };
 
-export type Dataset = "servers" | "ips" | "assets" | "issues";
+export type Dataset = "servers" | "ips" | "assets" | "issues" | "vulnerabilities";
 
 export type Dependency = { server_id: string, note: string, };
 
@@ -141,6 +141,8 @@ export type ImportError = {
  * Line in the file, counting the header as line 1.
  */
 line: number, message: string, };
+
+export type ImportFormat = "auto" | "excel" | "csv" | "sarif" | "nuclei" | "nessus" | "burp" | "openvas";
 
 export type ImportRequest = { csv: string, 
 /**
@@ -252,7 +254,7 @@ export type PeeringInput = { name: string, kind: string, local_vpc: string, remo
 /**
  * What someone may do. Roles grant a fixed set; permission groups add to it.
  */
-export type Permission = "projects.view" | "projects.edit" | "servers.edit" | "maps.edit" | "networks.view" | "networks.edit" | "assets.view" | "assets.edit" | "reports.edit" | "secrets.view" | "secrets.edit";
+export type Permission = "projects.view" | "projects.edit" | "servers.edit" | "maps.edit" | "networks.view" | "networks.edit" | "assets.view" | "assets.edit" | "vulnerabilities.view" | "vulnerabilities.edit" | "reports.edit" | "secrets.view" | "secrets.edit";
 
 /**
  * Minimal list used to pick project members.
@@ -366,12 +368,20 @@ export type ServerDisk = { disk_id: string, partition: string, size_gb: number |
 
 export type ServerGroupInput = { name: string, icon: string, note: string, sort_order: number, };
 
-export type ServerInput = { name: string, vmid: string, source_id: string, project_id: string, owner_id: string, bo_id: string, role_id: string, location_id: string | null, environment: Environment, status: ServerStatus, os: string, cpu: number | null, ram_gb: number | null, disk_gb: number | null, bandwidth: string, zone: string, gpu: number | null, gpu_ram_gb: number | null, vip_ip: string, vpc_id: string | null, security_group_ids: Array<string>, server_group_id: string | null, access: string, note: string, review_months: number, ips: Array<AssignedIp>, ports: Array<Port>, disks?: Array<ServerDisk>, depends_on: Array<Dependency>, };
+export type ServerInput = { name: string, vmid: string, source_id: string, project_id: string, owner_id: string, bo_id: string, role_id: string, location_id: string | null, environment: Environment, status: ServerStatus, os: string, cpu: number | null, ram_gb: number | null, disk_gb: number | null, bandwidth: string, bandwidth_mbps?: number | null, zone: string, gpu: number | null, gpu_ram_gb: number | null, vip_ip: string, 
+/**
+ * Public addresses, separated by commas. They belong to no VPC or network.
+ */
+elastic_ip: string, 
+/**
+ * The provider's IDs of those addresses.
+ */
+elastic_ip_id: string, vpc_id: string | null, security_group_ids: Array<string>, server_group_id: string | null, access: string, note: string, review_months: number, ips: Array<AssignedIp>, ports: Array<Port>, disks?: Array<ServerDisk>, depends_on: Array<Dependency>, };
 
 /**
  * A server with every name resolved, as in the `server_rows` view.
  */
-export type ServerRow = { id: string, name: string, vmid: string, source_id: string, source: string, project_id: string, project: string, project_name: string, owner_id: string, owner: string, bo_id: string, bo: string, role_id: string, role: string, location_id: string | null, location: string | null, environment: Environment, status: ServerStatus, primary_ip: string | null, ips: string, ports: string, os: string, cpu: number | null, ram_gb: number | null, disk_gb: number | null, bandwidth: string, zone: string, gpu: number | null, gpu_ram_gb: number | null, vip_ip: string, vpc_id: string | null, vpc_name: string | null, security_group_ids: Array<string>, server_group_id: string | null, server_group_name: string | null, server_group_icon: string | null, access: string, note: string, reviewed_at: string, review_months: number, review_due: string, created_at: string, version: number, updated_at: string, };
+export type ServerRow = { id: string, name: string, vmid: string, source_id: string, source: string, project_id: string, project: string, project_name: string, owner_id: string, owner: string, bo_id: string, bo: string, role_id: string, role: string, location_id: string | null, location: string | null, environment: Environment, status: ServerStatus, primary_ip: string | null, ips: string, ports: string, os: string, cpu: number | null, ram_gb: number | null, disk_gb: number | null, bandwidth: string, bandwidth_mbps?: number | null, zone: string, gpu: number | null, gpu_ram_gb: number | null, vip_ip: string, elastic_ip: string, elastic_ip_id: string, vpc_id: string | null, vpc_name: string | null, security_group_ids: Array<string>, server_group_id: string | null, server_group_name: string | null, server_group_icon: string | null, access: string, note: string, reviewed_at: string, review_months: number, review_due: string, created_at: string, version: number, updated_at: string, };
 
 export type ServerStatus = "planned" | "active" | "maintenance" | "retired";
 
@@ -425,3 +435,59 @@ two_factor: boolean,
 avatar_version: number, };
 
 export type VpcInput = { name: string, provider: string, region: string, vpc_id: string, cidr: string, subnets: string, note: string, };
+
+export type VulnImportAction = "create" | "skip" | "update" | "reopen";
+
+export type VulnImportClassification = "new" | "duplicate_open" | "reopen_candidate";
+
+export type VulnImportCommit = { project_id: string, assessment?: string | null, default_assignee_user_id?: string | null, default_assignee_contact_id?: string | null, items: Array<VulnImportItem>, };
+
+export type VulnImportItem = { action: VulnImportAction, existing_id?: string | null, existing_version?: number | null, note?: string | null, title?: string, severity?: string, cvss_score?: number | null, cvss_vector?: string, cve?: string, cwe?: string, owasp?: string, rule_id?: string, source?: string, assessment?: string, affected_target?: string, description?: string, poc?: string, impact?: string, remediation?: string, assignee_user_id?: string | null, assignee_contact_id?: string | null, due_date?: string | null, };
+
+export type VulnImportPreview = { detected_format: ImportFormat, warnings: Array<string>, items: Array<VulnImportPreviewItem>, };
+
+export type VulnImportPreviewItem = { row_number: number, assignee_hint: string, assignee_name: string | null, classification: VulnImportClassification, existing_id: string | null, existing_code: string | null, existing_status: VulnerabilityStatus | null, existing_version: number | null, title: string, severity: string, cvss_score: number | null, cvss_vector: string, cve: string, cwe: string, owasp: string, rule_id: string, source: string, assessment: string, affected_target: string, description: string, poc: string, impact: string, remediation: string, assignee_user_id: string | null, assignee_contact_id: string | null, due_date: string | null, };
+
+export type VulnImportQuery = { project_id: string, filename?: string, format?: ImportFormat, assessment?: string, };
+
+export type VulnImportSummary = { created: number, skipped: number, updated: number, reopened: number, };
+
+export type VulnerabilityActivity = { id: string, vulnerability_id: string, kind: string, actor_id: string | null, actor_name: string, body: string, meta: Record<string, unknown>, created_at: string, };
+
+export type VulnerabilityAssetInput = { server_id?: string | null, domain_id?: string | null, cloud_service_id?: string | null, ip_address_id?: string | null, };
+
+export type VulnerabilityAssetLink = { id: string, name: string, server_id?: string | null, domain_id?: string | null, cloud_service_id?: string | null, ip_address_id?: string | null, };
+
+export type VulnerabilityBulk = { ids: Array<string>, action: VulnerabilityBulkAction, assignee_user_id?: string | null, assignee_contact_id?: string | null, status?: VulnerabilityStatus | null, note?: string | null, accepted_until?: string | null, due_date?: string | null, };
+
+export type VulnerabilityBulkAction = "assign" | "status" | "due_date";
+
+export type VulnerabilityBulkResult = { updated: number, };
+
+export type VulnerabilityChanges = { title?: string, severity?: string, cvss_score?: number | null, cvss_vector?: string, cve?: string, cwe?: string, owasp?: string, rule_id?: string, source?: string, assessment?: string, affected_target?: string, description?: string, poc?: string, impact?: string, remediation?: string, assignee_user_id?: string | null, assignee_contact_id?: string | null, due_date?: string | null, };
+
+export type VulnerabilityComment = { body: string, };
+
+export type VulnerabilityDetail = { assets: Array<VulnerabilityAssetLink>, watchers: Array<VulnerabilityWatcher>, activities: Array<VulnerabilityActivity>, id: string, seq: number, code: string, project_id: string, project: string, project_name: string, status: VulnerabilityStatus, assignee_user_name: string | null, assignee_contact_name: string | null, reporter_user_id: string | null, reporter_name: string | null, accepted_until: string | null, fixed_at: string | null, verified_at: string | null, verified_by: string | null, verified_by_name: string | null, version: number, created_at: string, updated_at: string, asset_count: number, comment_count: number, attachment_count: number, is_assigned_to_me: boolean, can_edit: boolean, can_verify: boolean, can_transition_fix: boolean, title: string, severity: string, cvss_score: number | null, cvss_vector: string, cve: string, cwe: string, owasp: string, rule_id: string, source: string, assessment: string, affected_target: string, description: string, poc: string, impact: string, remediation: string, assignee_user_id: string | null, assignee_contact_id: string | null, due_date: string | null, };
+
+export type VulnerabilityFields = { title: string, severity: string, cvss_score: number | null, cvss_vector: string, cve: string, cwe: string, owasp: string, rule_id: string, source: string, assessment: string, affected_target: string, description: string, poc: string, impact: string, remediation: string, assignee_user_id: string | null, assignee_contact_id: string | null, due_date: string | null, };
+
+export type VulnerabilityInput = { project_id: string, assets?: Array<VulnerabilityAssetInput>, watchers?: Array<VulnerabilityWatcherInput>, title: string, severity: string, cvss_score: number | null, cvss_vector: string, cve: string, cwe: string, owasp: string, rule_id: string, source: string, assessment: string, affected_target: string, description: string, poc: string, impact: string, remediation: string, assignee_user_id: string | null, assignee_contact_id: string | null, due_date: string | null, };
+
+export type VulnerabilityPatch = { version: number, assets?: Array<VulnerabilityAssetInput>, watchers?: Array<VulnerabilityWatcherInput>, title?: string, severity?: string, cvss_score?: number | null, cvss_vector?: string, cve?: string, cwe?: string, owasp?: string, rule_id?: string, source?: string, assessment?: string, affected_target?: string, description?: string, poc?: string, impact?: string, remediation?: string, assignee_user_id?: string | null, assignee_contact_id?: string | null, due_date?: string | null, };
+
+export type VulnerabilityQuery = { project_id?: string, severity?: string, status?: VulnerabilityStatus, mine?: boolean, overdue?: boolean, assessment?: string, source?: string, q?: string, format?: FileFormat, };
+
+export type VulnerabilityRow = { id: string, seq: number, code: string, project_id: string, project: string, project_name: string, status: VulnerabilityStatus, assignee_user_name: string | null, assignee_contact_name: string | null, reporter_user_id: string | null, reporter_name: string | null, accepted_until: string | null, fixed_at: string | null, verified_at: string | null, verified_by: string | null, verified_by_name: string | null, version: number, created_at: string, updated_at: string, asset_count: number, comment_count: number, attachment_count: number, is_assigned_to_me: boolean, can_edit: boolean, can_verify: boolean, can_transition_fix: boolean, title: string, severity: string, cvss_score: number | null, cvss_vector: string, cve: string, cwe: string, owasp: string, rule_id: string, source: string, assessment: string, affected_target: string, description: string, poc: string, impact: string, remediation: string, assignee_user_id: string | null, assignee_contact_id: string | null, due_date: string | null, };
+
+export type VulnerabilitySlaSettings = { critical_days: number, high_days: number, medium_days: number, low_days: number, info_days: number, warn_days: number, };
+
+export type VulnerabilityStatus = "open" | "in_progress" | "fixed" | "verified" | "accepted_risk" | "false_positive" | "reopened";
+
+export type VulnerabilityTransition = { status: VulnerabilityStatus, note?: string | null, accepted_until?: string | null, version?: number | null, };
+
+export type VulnerabilityVersion = { version?: number, };
+
+export type VulnerabilityWatcher = { id: string, name: string, user_id?: string | null, contact_id?: string | null, };
+
+export type VulnerabilityWatcherInput = { user_id?: string | null, contact_id?: string | null, };

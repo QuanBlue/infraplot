@@ -9,6 +9,7 @@ import { Picker } from "../components/Picker";
 import { ServerPanel, ServerStatusLabel, formatStorage, serverRoleIcon } from "../components/ServerPanel";
 import { toast } from "../components/toast";
 import { ActionButton, Button, Dialog, Dropdown, Empty, ExportMenu, Form, IconButton, Loaded, Pagination, Popover, SelectField, SortTh, usePagination, useSort } from "../components/ui";
+import { formatBandwidthMbps, serverBandwidthLabel, serverBandwidthMbps, sumBandwidthMbps } from "../lib/bandwidth";
 import { matches, number } from "../lib/format";
 import { useI18n } from "../lib/i18n";
 import { ENVIRONMENTS, serverStatuses } from "../lib/labels";
@@ -126,17 +127,19 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
       (filters.status ? server.status === filters.status : server.status !== "retired" || !!filters.q) &&
       (!filters.owner || server.owner_id === filters.owner) &&
       (!filters.issue || troubled.has(server.id)) &&
-      matches(filters.q, server.name, server.ips, server.vmid, server.owner, server.bo, server.role, server.note),
+      matches(filters.q, server.name, server.ips, server.elastic_ip, server.vmid, server.owner, server.bo, server.role, server.note),
   );
   const group = grouped === "1" && !scope;
   const { sorted, sort, toggle: toggleSort } = useSort(
     found,
-    (server, key: "name" | "ip" | "vmid" | "project" | "role" | "env" | "owner" | "bo" | "status") => {
+    (server, key: "name" | "ip" | "vmid" | "project" | "role" | "env" | "owner" | "bo" | "status" | "bandwidth") => {
       switch (key) {
         case "name":
           return server.name;
         case "ip":
           return server.primary_ip;
+        case "bandwidth":
+          return serverBandwidthMbps(server);
         case "vmid":
           return server.vmid;
         case "project":
@@ -214,6 +217,7 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
   const issueCount = liveInScope.filter((s) => troubled.has(s.id)).length;
   const totalCpu = found.reduce((sum, s) => sum + (s.cpu ?? 0), 0);
   const totalRam = found.reduce((sum, s) => sum + (s.ram_gb ?? 0), 0);
+  const totalBandwidthMbps = sumBandwidthMbps(found);
   const totalDisk = found.reduce((sum, s) => sum + (s.disk_gb ?? 0), 0);
 
   const toggle = (id: string) => {
@@ -319,6 +323,8 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
               <span className="mono tabular-nums">{number(totalRam)} GB RAM</span>
               <span>·</span>
               <span className="mono tabular-nums">{formatStorage(totalDisk)}</span>
+              <span>·</span>
+              <span className="mono tabular-nums" title={t("Tổng băng thông", "Total bandwidth")}>{formatBandwidthMbps(totalBandwidthMbps)}</span>
             </div>
           </div>
         )}
@@ -447,7 +453,7 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
                                   <th className={showGroupCol ? "w-[22%]" : "w-[26%]"}>{t("Tên", "Name")}</th>
                                   <th className={showGroupCol ? "w-[17%]" : "w-[20%]"}>IP / VIP</th>
                                   <th className="hide-mobile w-[14%]">{t("Cấu hình", "Specs")}</th>
-                                  <th className="hide-mobile w-[11%]">{t("Băng thông", "Bandwidth")}</th>
+                                  <SortTh col="bandwidth" sort={sort} onSort={toggleSort} className="hide-mobile w-[11%]">{t("Băng thông", "Bandwidth")}</SortTh>
                                   <th className="hide-mobile w-[10%]">{t("Môi trường", "Environment")}</th>
                                   {showGroupCol && <th className="hide-mobile w-[15%]">{t("Nhóm", "Group")}</th>}
                                   <th className="w-[11%]">{t("Trạng thái", "Status")}</th>
@@ -489,12 +495,17 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
                                               VIP
                                             </span>
                                           )}
+                                          {server.elastic_ip && (
+                                            <span className="tag !px-1.5 !text-[10px]" title={`Elastic IP: ${server.elastic_ip}`}>
+                                              EIP
+                                            </span>
+                                          )}
                                         </div>
                                       </td>
                                       <td className="hide-mobile mono text-[12px] text-muted">
                                         {specParts.length ? specParts.join(" · ") : "—"}
                                       </td>
-                                      <td className="hide-mobile text-muted">{server.bandwidth || "—"}</td>
+                                      <td className="hide-mobile text-muted" title={serverBandwidthLabel(server)}>{serverBandwidthLabel(server) || "—"}</td>
                                       <td className="hide-mobile">
                                         <span className="tag">{ENVIRONMENTS[server.environment]}</span>
                                       </td>
@@ -552,15 +563,16 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
                           />
                         )}
                       </th>
-                      <SortTh col="name" sort={sort} onSort={toggleSort}>{t("Tên", "Name")}</SortTh>
-                      <SortTh col="ip" sort={sort} onSort={toggleSort} className="w-[15%]">IP / VIP</SortTh>
+                      <SortTh col="name" sort={sort} onSort={toggleSort} className="w-[16%]">{t("Tên", "Name")}</SortTh>
+                      <SortTh col="ip" sort={sort} onSort={toggleSort} className="w-[13%]">IP / VIP</SortTh>
                       <th className="col-specs w-[12%]">{t("Cấu hình", "Specs")}</th>
+                      <SortTh col="bandwidth" sort={sort} onSort={toggleSort} className="col-specs w-[11%]">{t("Băng thông", "Bandwidth")}</SortTh>
                       <SortTh col="vmid" sort={sort} onSort={toggleSort} className="col-vmid w-[7%]">VMID</SortTh>
-                      <SortTh col="project" sort={sort} onSort={toggleSort} className="col-proj w-[13%]">{t("Dự án", "Project")}</SortTh>
-                      <SortTh col="role" sort={sort} onSort={toggleSort} className="col-func w-[10%]">{t("Chức năng", "Role")}</SortTh>
+                      <SortTh col="project" sort={sort} onSort={toggleSort} className="col-proj w-[10%]">{t("Dự án", "Project")}</SortTh>
+                      <SortTh col="role" sort={sort} onSort={toggleSort} className="col-func w-[8%]">{t("Chức năng", "Role")}</SortTh>
                       <SortTh col="env" sort={sort} onSort={toggleSort} className="col-env w-[8%]">{t("Môi trường", "Env")}</SortTh>
-                      <SortTh col="owner" sort={sort} onSort={toggleSort} className="col-own w-[11%]">Owner</SortTh>
-                      <SortTh col="bo" sort={sort} onSort={toggleSort} className="col-bo w-[10%]">BO</SortTh>
+                      <SortTh col="owner" sort={sort} onSort={toggleSort} className="col-own w-[9%]">Owner</SortTh>
+                      <SortTh col="bo" sort={sort} onSort={toggleSort} className="col-bo w-[9%]">BO</SortTh>
                       <SortTh col="status" sort={sort} onSort={toggleSort} className="w-[10%]">{t("Trạng thái", "Status")}</SortTh>
                     </tr>
                   </thead>
@@ -578,7 +590,7 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
                         groupCount > 0 && (
                           <tr key={`${server.project_id}g`} className="group-row">
                             <td />
-                            <th colSpan={10}>
+                            <th colSpan={11}>
                               <span className="group-name">
                                 <b>{server.project_name}</b>{" "}
                                 <span className="text-muted">
@@ -623,11 +635,17 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
                                   VIP
                                 </span>
                               )}
+                              {server.elastic_ip && (
+                                <span className="tag !px-1.5 !text-[10px]" title={`Elastic IP: ${server.elastic_ip}`}>
+                                  EIP
+                                </span>
+                              )}
                             </div>
                           </td>
                           <td className="col-specs mono text-[12px] text-muted" title={server.os}>
                             {specParts.length ? specParts.join(" · ") : "—"}
                           </td>
+                          <td className="col-specs mono text-[12px] text-muted" title={serverBandwidthLabel(server)}>{serverBandwidthLabel(server) || "—"}</td>
                           <td className="mono col-vmid">{server.vmid}</td>
                           <td className="col-proj" title={server.project_name}>
                             {server.project_name}

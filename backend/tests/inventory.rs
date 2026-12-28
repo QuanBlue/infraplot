@@ -612,6 +612,53 @@ async fn servers_keep_their_review_cycle_and_port_sources(db: PgPool) {
 }
 
 #[sqlx::test]
+async fn elastic_ips_need_no_network(db: PgPool) {
+    let s = Setup::new(db).await;
+    let mut input = s.server("web", "10.0.0.5");
+    input["elastic_ip"] = json!("203.0.113.10,203.0.113.11 ");
+    input["elastic_ip_id"] = json!("eip-1, eip-2");
+    let saved = s.post("/servers", input.clone()).await.expect(StatusCode::CREATED);
+    let server = id(&saved["server"]).to_owned();
+    assert_eq!(saved["server"]["elastic_ip"], "203.0.113.10, 203.0.113.11");
+    assert_eq!(saved["server"]["elastic_ip_id"], "eip-1, eip-2");
+    assert_eq!(saved["ips"].as_array().unwrap().len(), 1);
+    let found = s.app.get(&s.admin, "/search?q=203.0.113.11").await.expect(StatusCode::OK);
+    assert_eq!(found[0]["id"], server);
+
+    // Servers from before the upgrade have a plain empty value until the app starts.
+    sqlx::query("UPDATE servers SET elastic_ip = '', elastic_ip_id = ''")
+        .execute(&s.app.db)
+        .await
+        .unwrap();
+    infraplot::crypto_migrate::encrypt_existing_rows(&s.app.db, &s.app.cipher).await.unwrap();
+    let old = s.app.get(&s.admin, &format!("/servers/{server}")).await.expect(StatusCode::OK);
+    assert_eq!(old["server"]["elastic_ip"], "");
+
+    input["elastic_ip"] = json!("203.0.113.999");
+    assert_eq!(field(s.post("/servers", input.clone()).await), "elastic_ip");
+
+    // Releasing the addresses of a retired server frees the elastic ones too.
+    input["elastic_ip"] = saved["server"]["elastic_ip"].clone();
+    input["status"] = json!("retired");
+    input["version"] = saved["server"]["version"].clone();
+    let path = format!("/servers/{server}");
+    s.app.call(&s.admin, "PATCH", &path, input).await.expect(StatusCode::OK);
+    s.post(&format!("{path}/release-ips"), json!({})).await.expect(StatusCode::NO_CONTENT);
+    let after = s.app.get(&s.admin, &path).await.expect(StatusCode::OK);
+    assert_eq!(after["server"]["elastic_ip"], "");
+    assert_eq!(after["server"]["elastic_ip_id"], "");
+
+    let csv = "name,vmid,source,project,owner,bo,role,network,ips,vip_ip,elastic_ip,elastic_ip_id,bandwidth,zone,gpu,gpu_ram_gb\n\
+               db,db1,Cloud,p1,An,An,Web,LAN,10.0.0.6,10.0.0.100,203.0.113.10,eip-1,1 Gbps,zone-a,1,24";
+    let body = json!({ "csv": csv, "commit": true, "create_missing": false });
+    let result = s.post("/import/servers", body).await.expect(StatusCode::OK);
+    assert_eq!((&result["errors"], &result["saved"]), (&json!([]), &json!(true)));
+    let listed = s.app.get(&s.admin, "/servers").await.expect(StatusCode::OK);
+    let db = listed.as_array().unwrap().iter().find(|r| r["name"] == "db").unwrap();
+    assert_eq!((&db["elastic_ip"], &db["zone"]), (&json!("203.0.113.10"), &json!("zone-a")));
+}
+
+#[sqlx::test]
 async fn csv_import_checks_everything_before_saving(db: PgPool) {
     let s = Setup::new(db).await;
     let count = async || -> i64 {
@@ -1038,6 +1085,8 @@ async fn encrypted_storage_round_trips_through_http(db: PgPool) {
     input["disks"] =
         json!([{"disk_id":"disk-main","partition":"root","note":"disk note","size_gb":32}]);
     input["access"] = json!("access via vpn");
+    input["elastic_ip"] = json!("203.0.113.10");
+    input["elastic_ip_id"] = json!("eip-1");
     let saved = create("/servers", input).await;
     let server = id(&saved["server"]);
     let domain=create("/domains",json!({"kind":"domain","name":"private.example.org","project_id":s.project,"server_id":server,"provider":"registrar"})).await;
@@ -1053,7 +1102,7 @@ async fn encrypted_storage_round_trips_through_http(db: PgPool) {
     s.app.send(upload).await.expect(StatusCode::CREATED);
     let raw:Vec<String>=sqlx::query_scalar(
         "SELECT unnest(ARRAY[p.code,p.name,p.description,p.category,p.summary,s.name,s.vmid,s.os,
-         s.access,s.note,s.vip_ip,s.zone,s.bandwidth,d.name,d.target,d.provider,d.note,f.source,
+         s.access,s.note,s.vip_ip,s.elastic_ip,s.elastic_ip_id,s.zone,s.bandwidth,d.name,d.target,d.provider,d.note,f.source,
          f.destination,f.port,f.ticket,f.nat_private,f.nat_public,f.requester,f.note,v.name,v.cidr,
          v.provider,v.note,g.name,g.sg_id,g.vpc_name,g.description,a.name,a.mime,a.uploaded_by,
          m.name,mv.saved_by,sd.disk_id,sd.partition,sd.note,sp.service,sp.allowed_from])

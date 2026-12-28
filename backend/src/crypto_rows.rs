@@ -18,7 +18,18 @@ pub(crate) const TABLES: &[Layout] = &[
     Layout {
         table: "servers",
         keys: &["id"],
-        text: &["name", "vmid", "os", "access", "note", "bandwidth", "vip_ip", "zone"],
+        text: &[
+            "name",
+            "vmid",
+            "os",
+            "access",
+            "note",
+            "bandwidth",
+            "vip_ip",
+            "elastic_ip",
+            "elastic_ip_id",
+            "zone",
+        ],
         json: &[],
         indexes: &["vmid"],
     },
@@ -113,6 +124,33 @@ pub(crate) const TABLES: &[Layout] = &[
         keys: &["id"],
         text: &["name", "uploaded_by"],
         json: &[],
+        indexes: &[],
+    },
+    Layout {
+        table: "vulnerabilities",
+        keys: &["id"],
+        text: &[
+            "title",
+            "cvss_vector",
+            "cve",
+            "cwe",
+            "owasp",
+            "rule_id",
+            "assessment",
+            "affected_target",
+            "description",
+            "poc",
+            "impact",
+            "remediation",
+        ],
+        json: &[],
+        indexes: &["fingerprint"],
+    },
+    Layout {
+        table: "vulnerability_activities",
+        keys: &["id"],
+        text: &["actor_name", "body"],
+        json: &["meta"],
         indexes: &[],
     },
     Layout {
@@ -283,7 +321,13 @@ impl Layout {
     pub fn index_values(&self, cipher: &Cipher, row: &Value) -> ApiResult<Value> {
         let mut values = serde_json::json!({});
         for &field in self.indexes {
-            let value = if field == "name_email" {
+            let value = if field == "fingerprint" {
+                crate::vulnerabilities::fingerprint(
+                    string(&row["rule_id"])?,
+                    string(&row["title"])?,
+                    string(&row["affected_target"])?,
+                )
+            } else if field == "name_email" {
                 format!(
                     "{}\0{}",
                     string(&row["name"])?.to_lowercase(),
@@ -366,6 +410,14 @@ impl Cipher {
                 ("bo", "contacts.name", "bo_id"),
                 ("pm", "contacts.name", "pm_id"),
                 ("app_bo", "contacts.name", "app_bo_id"),
+            ],
+            "vulnerabilities" => &[
+                ("project", "projects.code", "project_id"),
+                ("project_name", "projects.name", "project_id"),
+                ("assignee_user_name", "users.name", "assignee_user_id"),
+                ("assignee_contact_name", "contacts.name", "assignee_contact_id"),
+                ("reporter_name", "users.name", "reporter_user_id"),
+                ("verified_by_name", "users.name", "verified_by"),
             ],
             "servers" => &[
                 ("project", "projects.code", "project_id"),

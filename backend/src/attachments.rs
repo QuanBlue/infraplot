@@ -1,4 +1,4 @@
-//! Files kept with a server or asset. They live in the database so a backup has everything.
+//! Files kept with a server, asset or vulnerability. They live in the database so a backup has everything.
 
 use axum::{
     Json, Router,
@@ -18,8 +18,9 @@ use uuid::Uuid;
 use crate::{
     AppState, audit,
     auth::{Permission, User},
+    crypto::Cipher,
     error::{ApiError, ApiResult, text},
-    servers,
+    servers, vulnerabilities,
 };
 
 const MAX_BYTES: usize = 10 * 1024 * 1024;
@@ -35,13 +36,20 @@ pub fn routes() -> Router<AppState> {
 struct Parent {
     server_id: Option<Uuid>,
     asset_id: Option<Uuid>,
+    vulnerability_id: Option<Uuid>,
 }
 
 impl Parent {
     /// A file is as visible, and as editable, as the record it belongs to.
-    async fn check(self, db: &mut PgConnection, user: &User, edit: bool) -> ApiResult<()> {
-        match (self.server_id, self.asset_id) {
-            (Some(server), None) => {
+    async fn check(
+        self,
+        db: &mut PgConnection,
+        cipher: &Cipher,
+        user: &User,
+        edit: bool,
+    ) -> ApiResult<()> {
+        match (self.server_id, self.asset_id, self.vulnerability_id) {
+            (Some(server), None, None) => {
                 let project_id = servers::require_visible(db, user, server).await?;
                 if edit && !user.can_edit_project_servers(project_id) {
                     Err(ApiError::Forbidden)
@@ -49,21 +57,30 @@ impl Parent {
                     Ok(())
                 }
             }
-            (None, Some(asset)) => {
+            (None, Some(asset), None) => {
                 user.require(if edit { Permission::AssetsEdit } else { Permission::AssetsView })?;
                 sqlx::query("SELECT 1 FROM assets WHERE id = $1").bind(asset).fetch_one(db).await?;
                 Ok(())
+            }
+            (None, None, Some(id)) => {
+                vulnerabilities::check_attachment_access(db, cipher, user, id, edit).await
             }
             _ => Err(ApiError::BadRequest(StatusCode::BAD_REQUEST)),
         }
     }
 
     fn entity(self) -> &'static str {
-        if self.server_id.is_some() { "server" } else { "asset" }
+        if self.server_id.is_some() {
+            "server"
+        } else if self.asset_id.is_some() {
+            "asset"
+        } else {
+            "vulnerability"
+        }
     }
 
     fn id(self) -> Uuid {
-        self.server_id.or(self.asset_id).unwrap_or_default()
+        self.server_id.or(self.asset_id).or(self.vulnerability_id).unwrap_or_default()
     }
 }
 
@@ -73,6 +90,7 @@ pub struct Attachment {
     id: Uuid,
     name: String,
     size: i32,
+    category: String,
     uploaded_by: String,
     created_at: DateTime<Utc>,
 }
@@ -83,13 +101,14 @@ async fn list(
     Query(parent): Query<Parent>,
 ) -> ApiResult<Json<Vec<Attachment>>> {
     let mut db = state.db.acquire().await?;
-    parent.check(&mut db, &user, false).await?;
+    parent.check(&mut db, &state.cipher, &user, false).await?;
     let files = sqlx::query_scalar(
-        "SELECT to_jsonb(rec) FROM (SELECT id, name, size, uploaded_by, created_at FROM attachments
-         WHERE server_id = $1 OR asset_id = $2 ORDER BY created_at DESC) rec",
+        "SELECT to_jsonb(rec) FROM (SELECT id, name, size, category, uploaded_by, created_at FROM attachments
+         WHERE server_id = $1 OR asset_id = $2 OR vulnerability_id = $3 ORDER BY created_at DESC) rec",
     )
     .bind(parent.server_id)
     .bind(parent.asset_id)
+    .bind(parent.vulnerability_id)
     .fetch_all(&mut *db)
     .await?;
     let files: Vec<Attachment> = state.cipher.decode_all("attachments", files)?;
@@ -117,25 +136,30 @@ fn detect(name: &str, data: &[u8]) -> Option<&'static str> {
 #[derive(Deserialize)]
 struct Name {
     name: String,
+    category: Option<String>,
 }
 
 async fn upload(
     user: User,
     State(state): State<AppState>,
     Query(parent): Query<Parent>,
-    Query(Name { name }): Query<Name>,
+    Query(Name { name, category }): Query<Name>,
     data: Bytes,
 ) -> ApiResult<StatusCode> {
     let mut tx = state.db.begin().await?;
-    parent.check(&mut tx, &user, true).await?;
+    parent.check(&mut tx, &state.cipher, &user, true).await?;
+    let category = category.as_deref().unwrap_or("general");
+    if !matches!(category, "general" | "poc" | "fix_evidence" | "retest") {
+        return Err(ApiError::invalid("category", "Loại tệp không hợp lệ."));
+    }
     let name = text("file", &name, 1, 200)?;
     let mime = detect(&name, &data).ok_or_else(|| {
         ApiError::invalid("file", "Chỉ nhận PDF, PNG, JPG, WEBP, DOCX, XLSX, TXT, CSV và MD.")
     })?;
     let id = Uuid::now_v7();
     sqlx::query(
-        "INSERT INTO attachments (id, server_id, asset_id, name, mime, data, uploaded_by,size)
-         VALUES ($1, $2, $3, $4, $5, $6, $7,$8)",
+        "INSERT INTO attachments (id, server_id, asset_id, name, mime, data, uploaded_by, size, vulnerability_id, category)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
     )
     .bind(id)
     .bind(parent.server_id)
@@ -145,6 +169,8 @@ async fn upload(
     .bind(state.cipher.encrypt(&format!("attachments.data:{id}"), &data)?)
     .bind(state.cipher.encrypt_text(&format!("attachments.uploaded_by:{id}"), &user.email)?)
     .bind(data.len() as i32)
+    .bind(parent.vulnerability_id)
+    .bind(category)
     .execute(&mut *tx)
     .await?;
     let detail = json!({ "file": name, "size": data.len() });
@@ -163,10 +189,12 @@ async fn upload(
 }
 
 async fn parent_of(db: &mut PgConnection, id: Uuid) -> ApiResult<Parent> {
-    Ok(sqlx::query_as("SELECT server_id, asset_id FROM attachments WHERE id = $1")
-        .bind(id)
-        .fetch_one(db)
-        .await?)
+    Ok(sqlx::query_as(
+        "SELECT server_id, asset_id, vulnerability_id FROM attachments WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_one(db)
+    .await?)
 }
 
 async fn download(
@@ -175,7 +203,7 @@ async fn download(
     Path(id): Path<Uuid>,
 ) -> ApiResult<impl IntoResponse> {
     let mut db = state.db.acquire().await?;
-    parent_of(&mut db, id).await?.check(&mut db, &user, false).await?;
+    parent_of(&mut db, id).await?.check(&mut db, &state.cipher, &user, false).await?;
     let (name, mime, data): (String, String, Vec<u8>) =
         sqlx::query_as("SELECT name, mime, data FROM attachments WHERE id = $1")
             .bind(id)
@@ -201,7 +229,7 @@ async fn remove(
 ) -> ApiResult<StatusCode> {
     let mut tx = state.db.begin().await?;
     let parent = parent_of(&mut tx, id).await?;
-    parent.check(&mut tx, &user, true).await?;
+    parent.check(&mut tx, &state.cipher, &user, true).await?;
     let name: String = sqlx::query_scalar("DELETE FROM attachments WHERE id = $1 RETURNING name")
         .bind(id)
         .fetch_one(&mut *tx)

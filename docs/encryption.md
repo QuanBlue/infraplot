@@ -32,7 +32,7 @@ Existing credential, certificate and TOTP ciphertext retains its original contex
 
 | Table | Text | JSONB | Binary | Blind indexes |
 |---|---|---|---|---|
-| `servers` | `name`, `vmid`, `os`, `access`, `note`, `bandwidth`, `vip_ip`, `zone` | — | — | `vmid_bidx` |
+| `servers` | `name`, `vmid`, `os`, `access`, `note`, `bandwidth`, `vip_ip`, `elastic_ip`, `elastic_ip_id`, `zone` | — | — | `vmid_bidx` |
 | `server_disks` | `disk_id`, `partition`, `note` | — | — | — |
 | `server_ports` | `service`, `allowed_from` | — | — | — |
 | `server_dependencies` | `note` | — | — | — |
@@ -45,6 +45,8 @@ Existing credential, certificate and TOTP ciphertext retains its original contex
 | `firewall_rules` | `source`, `destination`, `port`, `nat_public`, `nat_private`, `ticket`, `requester`, `note` | — | — | — |
 | `domains` | `name`, `target`, `provider`, `note` | — | — | — |
 | `domain_files` | `name`, `uploaded_by` | — | `data` | — |
+| `vulnerabilities` | `title`, `cvss_vector`, `cve`, `cwe`, `owasp`, `rule_id`, `assessment`, `affected_target`, `description`, `poc`, `impact`, `remediation` | — | — | `fingerprint_bidx` |
+| `vulnerability_activities` | `actor_name`, `body` | `meta` | — | — |
 | `attachments` | `name`, `mime`, `uploaded_by` | — | `data` | — |
 | `maps` | `name` | — | — | `name_bidx` |
 | `map_versions` | `saved_by` | `data` | — | — |

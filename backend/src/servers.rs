@@ -86,10 +86,15 @@ pub struct ServerRow {
     ram_gb: Option<i32>,
     disk_gb: Option<i32>,
     bandwidth: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub bandwidth_mbps: Option<i32>,
     zone: String,
     gpu: Option<i32>,
     gpu_ram_gb: Option<i32>,
     vip_ip: String,
+    elastic_ip: String,
+    elastic_ip_id: String,
     vpc_id: Option<Uuid>,
     vpc_name: Option<String>,
     security_group_ids: Vec<Uuid>,
@@ -208,6 +213,9 @@ pub struct ServerInput {
     #[serde(default)]
     pub bandwidth: String,
     #[serde(default)]
+    #[ts(optional = nullable)]
+    pub bandwidth_mbps: Option<i32>,
+    #[serde(default)]
     pub zone: String,
     #[serde(default)]
     pub gpu: Option<i32>,
@@ -215,6 +223,12 @@ pub struct ServerInput {
     pub gpu_ram_gb: Option<i32>,
     #[serde(default)]
     pub vip_ip: String,
+    /// Public addresses, separated by commas. They belong to no VPC or network.
+    #[serde(default)]
+    pub elastic_ip: String,
+    /// The provider's IDs of those addresses.
+    #[serde(default)]
+    pub elastic_ip_id: String,
     #[serde(default)]
     pub vpc_id: Option<Uuid>,
     #[serde(default)]
@@ -243,10 +257,51 @@ const TABLE: Table = table!(
     "server",
     "servers",
     "name, vmid, vmid_bidx, source_id, project_id, owner_id, bo_id, role_id, location_id, environment,
-     status, os, cpu, ram_gb, disk_gb, bandwidth, vip_ip, vpc_id, security_group_ids, server_group_id, access, note, review_months, zone, gpu, gpu_ram_gb",
+     status, os, cpu, ram_gb, disk_gb, bandwidth, bandwidth_mbps, vip_ip, elastic_ip, elastic_ip_id, vpc_id, security_group_ids, server_group_id, access, note, review_months, zone, gpu, gpu_ram_gb",
     "",
     ("vmid", "VMID này đã có trong cùng nguồn.")
 );
+
+/// Checks addresses separated by commas and writes them the same way every time.
+fn ip_list(field: &'static str, value: &str) -> ApiResult<String> {
+    let mut ips = Vec::new();
+    for part in text(field, value, 0, 200)?.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        ips.push(ipam::parse_ip(field, part)?.to_string());
+    }
+    Ok(ips.join(", "))
+}
+
+const MAX_BANDWIDTH_MBPS: i32 = 10_000_000;
+
+/// Accept a single rate (including legacy M/G suffixes) only when it represents
+/// whole Mbps. Other labels remain free text and don't contribute to totals.
+pub fn parse_bandwidth_mbps(text: &str) -> Option<i32> {
+    let text = text.trim();
+    let (amount, unit) = text.split_at(text.find(|c: char| c.is_ascii_alphabetic())?);
+    let scale = match unit.to_ascii_lowercase().as_str() {
+        "m" | "mbps" => 0,
+        "g" | "gbps" => 3,
+        _ => return None,
+    };
+    let amount = amount.trim_end();
+    let (whole, fraction) = match amount.split_once(['.', ',']) {
+        Some((_, "")) => return None,
+        Some((whole, fraction)) => (whole, fraction.trim_end_matches('0')),
+        None => (amount, ""),
+    };
+    if whole.is_empty()
+        || fraction.len() > scale
+        || !whole.bytes().chain(fraction.bytes()).all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let mbps = format!("{whole}{fraction:0<scale$}").parse::<i32>().ok()?;
+    (mbps <= MAX_BANDWIDTH_MBPS).then_some(mbps)
+}
+
+pub fn format_bandwidth_mbps(mbps: i32) -> String {
+    if mbps >= 1000 { format!("{} Gbps", f64::from(mbps) / 1000.0) } else { format!("{mbps} Mbps") }
+}
 
 impl ServerInput {
     fn clean(&mut self) -> ApiResult<()> {
@@ -264,15 +319,23 @@ impl ServerInput {
         self.vmid = text("vmid", &self.vmid, 0, 200)?;
         self.os = text("os", &self.os, 0, 200)?;
         self.bandwidth = text("bandwidth", &self.bandwidth, 0, 100)?;
-        self.zone = text("zone", &self.zone, 0, 100)?;
-        self.vip_ip = text("vip_ip", &self.vip_ip, 0, 200)?;
-        if !self.vip_ip.is_empty() {
-            let mut normalized = Vec::new();
-            for part in self.vip_ip.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-                normalized.push(ipam::parse_ip("vip_ip", part)?.to_string());
+        if let Some(mbps) = self.bandwidth_mbps {
+            if !(0..=MAX_BANDWIDTH_MBPS).contains(&mbps) {
+                return Err(ApiError::invalid(
+                    "bandwidth_mbps",
+                    "Băng thông phải từ 0 đến 10.000.000 Mbps.",
+                ));
             }
-            self.vip_ip = normalized.join(", ");
+            if self.bandwidth.is_empty() {
+                self.bandwidth = format_bandwidth_mbps(mbps);
+            }
+        } else {
+            self.bandwidth_mbps = parse_bandwidth_mbps(&self.bandwidth);
         }
+        self.zone = text("zone", &self.zone, 0, 100)?;
+        self.vip_ip = ip_list("vip_ip", &self.vip_ip)?;
+        self.elastic_ip = ip_list("elastic_ip", &self.elastic_ip)?;
+        self.elastic_ip_id = text("elastic_ip_id", &self.elastic_ip_id, 0, 300)?;
         self.access = text("access", &self.access, 0, 5000)?;
         self.note = text("note", &self.note, 0, 5000)?;
         for (field, value) in [
@@ -705,19 +768,32 @@ async fn release_ips(
     if !user.can_edit_project_servers(project_id) {
         return Err(ApiError::Forbidden);
     }
-    let status: ServerStatus =
-        sqlx::query_scalar("SELECT status FROM servers WHERE id = $1 FOR UPDATE")
+    let (status, elastic_ip): (ServerStatus, String) =
+        sqlx::query_as("SELECT status, elastic_ip FROM servers WHERE id = $1 FOR UPDATE")
             .bind(id)
             .fetch_one(&mut *tx)
             .await?;
     if status != ServerStatus::Retired {
         return Err(ApiError::invalid("status", "Chỉ thu hồi IP của server đã ngừng dùng."));
     }
-    let released: Vec<String> =
+    let mut released: Vec<String> =
         sqlx::query_scalar("DELETE FROM ip_addresses WHERE server_id = $1 RETURNING host(address)")
             .bind(id)
             .fetch_all(&mut *tx)
             .await?;
+    let elastic_ip = state.cipher.decrypt_text(&format!("servers.elastic_ip:{id}"), &elastic_ip)?;
+    if !elastic_ip.is_empty() {
+        released.extend(elastic_ip.split(", ").map(str::to_owned));
+        sqlx::query(
+            "UPDATE servers SET elastic_ip = $2, elastic_ip_id = $3, version = version + 1,
+                    updated_at = now() WHERE id = $1",
+        )
+        .bind(id)
+        .bind(state.cipher.encrypt_text(&format!("servers.elastic_ip:{id}"), "")?)
+        .bind(state.cipher.encrypt_text(&format!("servers.elastic_ip_id:{id}"), "")?)
+        .execute(&mut *tx)
+        .await?;
+    }
     let detail = json!({ "released": released });
     audit::record(&state.cipher, &mut tx, Some(&user), "release_ips", "server", id, detail).await?;
     tx.commit().await?;
@@ -1019,4 +1095,57 @@ async fn assign_group(
     .await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod bandwidth_tests {
+    use super::*;
+
+    #[test]
+    fn parses_legacy_bandwidth_and_exact_decimal_rates() {
+        for (text, mbps) in [
+            ("1 Gbps", 1000),
+            (" 500 mbps ", 500),
+            ("2.5 Gbps", 2500),
+            ("100M", 100),
+            ("10g", 10_000),
+            ("0,0010 GBPS", 1),
+            ("0 Mbps", 0),
+            ("10000 Gbps", MAX_BANDWIDTH_MBPS),
+        ] {
+            assert_eq!(parse_bandwidth_mbps(text), Some(mbps), "{text}");
+        }
+    }
+
+    #[test]
+    fn ignores_custom_labels_and_unrepresentable_rates() {
+        for text in [
+            "",
+            "Shared",
+            "1 Gbps / 2 Gbps",
+            "1 TB",
+            "-1 Mbps",
+            "0.1M",
+            "0.0001G",
+            "1..5G",
+            "10001G",
+            "999999999999G",
+        ] {
+            assert_eq!(parse_bandwidth_mbps(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn formats_bandwidth_without_losing_whole_mbps() {
+        for (mbps, text) in [
+            (0, "0 Mbps"),
+            (300, "300 Mbps"),
+            (1000, "1 Gbps"),
+            (1500, "1.5 Gbps"),
+            (1001, "1.001 Gbps"),
+        ] {
+            assert_eq!(format_bandwidth_mbps(mbps), text);
+            assert_eq!(parse_bandwidth_mbps(text), Some(mbps));
+        }
+    }
 }

@@ -15,10 +15,15 @@ import type {
   InternetLink,
   IpRow,
   Network,
+  Person,
   Prefix,
   ProjectRow,
   ReportTemplate,
   ServerRow,
+  VulnerabilityDetail,
+  VulnerabilityQuery,
+  VulnerabilityRow,
+  VulnerabilitySlaSettings,
 } from "./types";
 
 /** A record from a simple list, with what is needed to change it. */
@@ -42,6 +47,7 @@ export const useServers = () => useList<ServerRow>("servers");
 export const useProjects = () => useList<ProjectRow>("projects");
 export const useIssues = () => useList<Issue>("issues");
 export const useContacts = () => useList<Saved<Contact>>("contacts");
+export const useDirectory = () => useList<Person>("directory");
 export const useAccounts = () => useList<AccountRow>("users");
 export const useGroups = () => useList<Saved<Group> & { user_ids: string[] }>("groups");
 export const useTokens = () => useList<ApiToken>("tokens");
@@ -53,6 +59,40 @@ export const useIps = () => useList<IpRow>("ips", useMe().can("networks.view"));
 export const useInternetLinks = () => useList<Saved<InternetLink>>("internet-links", useMe().can("networks.view"));
 export const useDomains = () => useList<DomainRow>("domains");
 export const useFirewall = () => useList<FirewallRow>("firewall");
+
+export function vulnerabilityListOptions(params?: VulnerabilityQuery) {
+  return {
+    queryKey: ["vulnerabilities", params ?? {}],
+    queryFn: () => {
+      const search = new URLSearchParams();
+      for (const key of ["project_id", "severity", "status", "mine", "overdue", "assessment", "source", "q"] as const) {
+        const value = params?.[key];
+        if (value != null && value !== "") search.set(key, String(value));
+      }
+      return api<VulnerabilityRow[]>("GET", search.size ? `/vulnerabilities?${search}` : "/vulnerabilities");
+    },
+    staleTime: 15_000,
+  };
+}
+
+export function useVulnerabilities(params?: VulnerabilityQuery) {
+  return useQuery(vulnerabilityListOptions(params));
+}
+
+export function useVulnerability(id: string | undefined) {
+  return useQuery({
+    queryKey: ["vulnerability", id],
+    queryFn: () => api<VulnerabilityDetail>("GET", `/vulnerabilities/${id}`),
+    enabled: !!id,
+  });
+}
+
+export const useVulnerabilitySla = () =>
+  useQuery({
+    queryKey: ["vulnerability-sla"],
+    queryFn: () => api<VulnerabilitySlaSettings>("GET", "/settings/vulnerability-sla"),
+    staleTime: 60_000,
+  });
 
 export function useCatalog(kind: CatalogKind) {
   const list = useList<Saved<CatalogItem>>("catalog");

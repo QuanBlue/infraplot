@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { api } from "../api/client";
 import { type Issue, useProjects, useRefresh } from "../api/queries";
 import type { ServerDetail, ServerRow } from "../api/types";
+import { serverBandwidthLabel } from "../lib/bandwidth";
 import { date, number } from "../lib/format";
 import { useI18n, useT } from "../lib/i18n";
 import { ENVIRONMENTS, issueLabels, serverStatuses } from "../lib/labels";
@@ -92,6 +93,15 @@ export function ServerPanel({ server, issues, onClose }: { server: ServerRow; is
             <CopyButton small value={server.vip_ip} />
           </div>
         )}
+        {server.elastic_ip && (
+          <div className="flex items-center justify-between gap-2 border-t border-border pt-2">
+            <div className="min-w-0">
+              <span className="block text-[10.5px] font-semibold uppercase tracking-wide text-muted">Elastic IP</span>
+              <span className="mono text-[13px] font-medium text-text">{server.elastic_ip}</span>
+            </div>
+            <CopyButton small value={server.elastic_ip} />
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
           <span className="tag">{ENVIRONMENTS[server.environment]}</span>
           <span className="tag inline-flex items-center gap-1">
@@ -126,7 +136,7 @@ export function ServerPanel({ server, issues, onClose }: { server: ServerRow; is
         </div>
         <div className="rounded-md border border-border bg-surface px-2.5 py-2">
           <div className="text-[10.5px] font-medium uppercase tracking-wide text-muted">{t("Băng thông", "Bandwidth")}</div>
-          <div className="mono mt-0.5 truncate text-[13.5px] font-semibold">{server.bandwidth || "—"}</div>
+          <div className="mono mt-0.5 truncate text-[13.5px] font-semibold">{serverBandwidthLabel(server) || "—"}</div>
         </div>
       </div>
 

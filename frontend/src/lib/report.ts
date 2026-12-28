@@ -1,7 +1,7 @@
 /** The same names and rules the server uses when it builds a report file. */
 import type { Dataset, Filter, ReportDefinition } from "../api/types";
 import { type Lang, getLang } from "./i18n";
-import { ENVIRONMENTS, assetStatuses, issueLabels, serverStatuses } from "./labels";
+import { ENVIRONMENTS, assetStatuses, issueLabels, serverStatuses, vulnSeverities, vulnSources, vulnStatuses } from "./labels";
 
 const DATASETS_BY_LANG: Record<Lang, Record<Dataset, string>> = {
   vi: {
@@ -9,12 +9,14 @@ const DATASETS_BY_LANG: Record<Lang, Record<Dataset, string>> = {
     ips: "IP",
     assets: "PC và thiết bị",
     issues: "Việc cần xử lý",
+    vulnerabilities: "Lỗ hổng ATTT",
   },
   en: {
     servers: "Servers",
     ips: "IPs",
     assets: "PCs & devices",
     issues: "Issues",
+    vulnerabilities: "Vulnerabilities",
   },
 };
 
@@ -22,8 +24,8 @@ export const datasetLabels = (lang: Lang = getLang()) => DATASETS_BY_LANG[lang];
 export const DATASETS = DATASETS_BY_LANG.vi;
 
 const USED_BY_LANG: Record<Lang, Record<string, string>> = {
-  vi: { server: "Server", asset: "Thiết bị", reserved: "Giữ chỗ" },
-  en: { server: "Server", asset: "Device", reserved: "Reserved" },
+  vi: { server: "Server", asset: "Thiết bị", domain: "Tên miền / SSL", vulnerability: "Lỗ hổng ATTT", reserved: "Giữ chỗ" },
+  en: { server: "Server", asset: "Device", domain: "Domain / SSL", vulnerability: "Vulnerability", reserved: "Reserved" },
 };
 
 const names = (values: Record<string, [string, unknown]>) => Object.entries(values).map(([key, [name]]) => [key, name] as [string, string]);
@@ -32,7 +34,9 @@ function labelsFor(lang: Lang): Record<string, Record<string, string>> {
   const usedBy = USED_BY_LANG[lang];
   return {
     environment: ENVIRONMENTS,
-    status: Object.fromEntries([...names(serverStatuses(lang)), ...names(assetStatuses(lang))]),
+    status: Object.fromEntries([...names(serverStatuses(lang)), ...names(assetStatuses(lang)), ...names(vulnStatuses(lang))]),
+    severity: Object.fromEntries(names(vulnSeverities(lang))),
+    source: vulnSources(lang),
     issue: issueLabels(lang),
     entity: usedBy,
     used_by: usedBy,
@@ -47,6 +51,9 @@ export function reportChoices(lang: Lang = getLang()): Record<string, [string, s
     "assets.status": names(assetStatuses(lang)),
     "ips.used_by": Object.entries(USED_BY_LANG[lang]),
     "issues.issue": Object.entries(issueLabels(lang)),
+    "vulnerabilities.severity": names(vulnSeverities(lang)),
+    "vulnerabilities.status": names(vulnStatuses(lang)),
+    "vulnerabilities.source": Object.entries(vulnSources(lang)),
   };
 }
 
@@ -146,6 +153,19 @@ export function reportPresets(lang: Lang = getLang()): { name: string; definitio
         ["model", "Model"],
         ["serial", "Serial"],
         ["warranty_until", t("Bảo hành đến", "Warranty until")],
+      ]),
+    },
+    {
+      name: t("Lỗ hổng ATTT theo dự án", "Vulnerabilities by project"),
+      definition: report("vulnerabilities", [
+        ["code", t("Mã", "Code")],
+        ["project", t("Dự án", "Project")],
+        ["title", t("Tiêu đề", "Title")],
+        ["severity", t("Mức độ", "Severity")],
+        ["status", t("Trạng thái", "Status")],
+        ["assignee_user_name", t("Người xử lý (User)", "Assignee (User)")],
+        ["assignee_contact_name", t("Người xử lý (Danh bạ)", "Assignee (Contact)")],
+        ["due_date", t("Hạn xử lý", "Due date")],
       ]),
     },
   ];

@@ -28,6 +28,8 @@ pub mod servers;
 pub mod tokens;
 pub mod two_factor;
 pub mod users;
+pub mod vuln_parsers;
+pub mod vulnerabilities;
 pub mod web;
 
 use axum::{Json, Router, extract::State, middleware, routing::get};
@@ -77,6 +79,7 @@ pub fn router(state: AppState) -> Router {
         .merge(maps::routes())
         .merge(assets::routes())
         .merge(reports::routes())
+        .merge(vulnerabilities::routes())
         .merge(secrets::routes())
         .merge(domains::routes())
         .merge(firewall::routes())
@@ -90,6 +93,7 @@ pub fn router(state: AppState) -> Router {
         .layer(RequestBodyLimitLayer::new(2 * 1024 * 1024))
         // Files have their own, larger limit.
         .merge(attachments::routes())
+        .merge(vulnerabilities::import_upload_routes())
         .merge(domains::file_upload_routes())
         .merge(auth::avatar_upload_routes())
         .layer(middleware::from_fn(security::same_origin_only));
@@ -107,3 +111,7 @@ async fn health(State(state): State<AppState>) -> ApiResult<Json<serde_json::Val
     sqlx::query("SELECT 1").execute(&state.db).await?;
     Ok(Json(serde_json::json!({ "status": "ok" })))
 }
+
+// Allow module tests to use the same HTTP client as the integration suite.
+#[cfg(test)]
+extern crate self as infraplot;

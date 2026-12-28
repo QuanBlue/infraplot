@@ -26,6 +26,7 @@ const ServerForm = page(() => import("./pages/ServerForm"), "ServerForm");
 const Import = page(() => import("./pages/Import"), "Import");
 const Ip = page(() => import("./pages/Ip"), "Ip");
 const Domains = page(() => import("./pages/Domains"), "Domains");
+const Vulnerabilities = page(() => import("./pages/Vulnerabilities"), "Vulnerabilities");
 const Firewall = page(() => import("./pages/Firewall"), "Firewall");
 const Projects = page(() => import("./pages/Projects"), "Projects");
 const ProjectDetail = page(() => import("./pages/ProjectDetail"), "ProjectDetail");
@@ -111,6 +112,8 @@ export function App() {
           <Route path="import/:kind" element={<Screen of={Import} />} />
           <Route path="ip" element={<Screen of={Ip} need="ipam" />} />
           <Route path="domains" element={<Screen of={Domains} />} />
+          <Route path="vulnerabilities" element={<Screen of={Vulnerabilities} />} />
+          <Route path="vulnerabilities/:id" element={<Screen of={Vulnerabilities} />} />
           <Route path="firewall" element={<Screen of={Firewall} />} />
           <Route path="projects" element={<Screen of={Projects} />} />
           <Route path="projects/:id" element={<Screen of={ProjectDetail} />} />

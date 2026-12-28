@@ -393,13 +393,15 @@ async fn people_can_end_their_own_sessions(db: PgPool) {
 }
 
 #[sqlx::test]
-async fn people_sign_in_with_their_username(db: PgPool) {
+async fn people_sign_in_with_their_username_or_email(db: PgPool) {
     let app = App::new(db, TwoFactorPolicy::Optional);
     let admin = app.admin().await;
-    app.login("boss@example.com", PASSWORD)
+    for login in [" BOSS ", " Boss@Example.com "] {
+        assert_eq!(app.login(login, PASSWORD).await.body["user"]["username"], "boss");
+    }
+    app.login("boss@other.com", PASSWORD)
         .await
         .expect_error(StatusCode::UNAUTHORIZED, "bad_credentials");
-    assert_eq!(app.login(" BOSS ", PASSWORD).await.body["user"]["username"], "boss");
 
     let (id, _) = app.account(&admin, "dev@example.com", "user").await;
     let create = async |username: &str, email: &str| {
@@ -429,6 +431,21 @@ async fn people_sign_in_with_their_username(db: PgPool) {
     app.call(&admin, "PATCH", &path, rename("Dev.Two")).await.expect(StatusCode::OK);
     app.login("dev", PASSWORD).await.expect(StatusCode::UNAUTHORIZED);
     app.login("dev.two", PASSWORD).await.expect(StatusCode::OK);
+    app.login("dev@example.com", PASSWORD).await.expect(StatusCode::OK);
+}
+
+#[sqlx::test]
+async fn username_and_email_share_one_guess_limit(db: PgPool) {
+    let app = App::new(db, TwoFactorPolicy::Optional);
+    app.admin().await;
+    let mut attempts = 0;
+    while app.login("boss", "wrong").await.status != StatusCode::TOO_MANY_REQUESTS {
+        attempts += 1;
+        assert!(attempts < 50, "guessing is never blocked");
+    }
+    app.login("boss@example.com", PASSWORD)
+        .await
+        .expect_error(StatusCode::TOO_MANY_REQUESTS, "too_many_attempts");
 }
 
 #[sqlx::test(migrations = false)]

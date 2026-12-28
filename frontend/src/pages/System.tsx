@@ -1,26 +1,27 @@
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api } from "../api/client";
-import { useBackups } from "../api/queries";
-import type { AlertSettings, AlertTestResult, AppAppearance, AuditEntry, AuditPage } from "../api/types";
+import { useBackups, useVulnerabilitySla } from "../api/queries";
+import type { AlertSettings, AlertTestResult, AppAppearance, AuditEntry, AuditPage, VulnerabilitySlaSettings } from "../api/types";
 import { Icon, Logo } from "../components/Icon";
 import { toast } from "../components/toast";
-import { ActionButton, Button, Empty, ErrorMessage, Loaded, Pagination, Panel, SortTh, Status, Tabs, usePagination, useSort } from "../components/ui";
+import { ActionButton, Button, Empty, ErrorMessage, Field, Form, Loaded, Pagination, Panel, SortTh, Status, Tabs, usePagination, useSort } from "../components/ui";
 import { THEME_PRESETS, applyAppearance, getAppearance, subscribeAppearance } from "../lib/appearance";
 import { describe } from "../lib/changes";
 import { dateTime, dateTimeFull, fileSize, matches, number } from "../lib/format";
 import { useI18n, useT } from "../lib/i18n";
-import { entityLabels } from "../lib/labels";
+import { entityLabels, vulnSeverities } from "../lib/labels";
 import { Select } from "./Servers";
 
 export function System() {
   const t = useT();
-  const [tab, setTab] = useState<"audit" | "backups" | "appearance" | "alerts">("audit");
+  const [tab, setTab] = useState<"audit" | "backups" | "appearance" | "alerts" | "sla">("audit");
   const subtitle = {
     audit: t("Theo dõi mọi thao tác thay đổi trên toàn hệ thống theo thời gian thực.", "Track every administrative and infrastructure change across the platform."),
     backups: t("Quản lý lịch sao lưu mã hóa tự động, sao lưu thủ công và trạng thái bản sao dự phòng.", "Manage encrypted automated backups, manual snapshots, and offsite redundancy."),
     appearance: t("Tùy chỉnh màu chủ đề và biểu tượng thương hiệu đồng bộ trên toàn ứng dụng.", "Customize the theme accent color and brand icon consistently across the workspace."),
     alerts: t("Cấu hình ngưỡng cảnh báo hết hạn và kênh gửi thông báo nội bộ qua LAN.", "Configure expiry thresholds and internal LAN notification channels."),
+    sla: t("Đặt thời hạn khắc phục theo mức độ lỗ hổng và thời điểm cảnh báo.", "Set remediation deadlines by severity and choose when to warn about upcoming deadlines."),
   }[tab];
 
   return (
@@ -40,12 +41,86 @@ export function System() {
           ["backups", t("Sao lưu", "Backups")],
           ["appearance", t("Giao diện", "Appearance")],
           ["alerts", t("Cảnh báo", "Alerts")],
+          ["sla", t("SLA Lỗ hổng ATTT", "Vulnerability SLA")],
         ]}
       />
-      <div key={tab} className={`swap flex min-h-0 flex-1 flex-col gap-4 ${tab === "appearance" || tab === "alerts" ? "scroll-hover overflow-y-auto pr-1" : ""}`}>
-        {tab === "audit" ? <Audit /> : tab === "backups" ? <Backups /> : tab === "appearance" ? <AppearanceSettings /> : <AlertSettingsTab />}
+      <div key={tab} className={`swap flex min-h-0 flex-1 flex-col gap-4 ${tab === "audit" || tab === "backups" ? "" : "scroll-hover overflow-y-auto pr-1"}`}>
+        {tab === "audit" && <Audit />}
+        {tab === "backups" && <Backups />}
+        {tab === "appearance" && <AppearanceSettings />}
+        {tab === "alerts" && <AlertSettingsTab />}
+        {tab === "sla" && <VulnerabilitySlaTab />}
       </div>
     </Panel>
+  );
+}
+
+function VulnerabilitySlaTab() {
+  const { lang, t } = useI18n();
+  const query = useVulnerabilitySla();
+  const client = useQueryClient();
+  const severities = vulnSeverities(lang);
+  const save = async (values: Record<string, string>) => {
+    const settings: VulnerabilitySlaSettings = {
+      critical_days: Number(values.critical_days),
+      high_days: Number(values.high_days),
+      medium_days: Number(values.medium_days),
+      low_days: Number(values.low_days),
+      info_days: Number(values.info_days),
+      warn_days: Number(values.warn_days),
+    };
+    const updated = await api<VulnerabilitySlaSettings>("PUT", "/settings/vulnerability-sla", settings);
+    client.setQueryData(["vulnerability-sla"], updated);
+    void client.invalidateQueries({ queryKey: ["issues"] });
+    toast(t("Đã lưu SLA lỗ hổng ATTT", "Vulnerability SLA saved"));
+  };
+
+  return (
+    <Loaded query={query}>
+      {(settings) => (
+        <section className="profile-card flex-none">
+          <div className="profile-card__head">
+            <div>
+              <h2>{t("Thời hạn khắc phục (ngày)", "Remediation deadlines (days)")}</h2>
+              <p>{t(
+                "Nhập từ 1 đến 365 ngày cho mỗi mức độ. Áp dụng cho lỗ hổng mới khi chưa chỉ định hạn xử lý.",
+                "Enter 1–365 days per severity. These defaults apply to new vulnerabilities without an explicit due date.",
+              )}</p>
+            </div>
+          </div>
+          <div className="profile-card__body">
+            <Form submit={t("Lưu SLA", "Save SLA")} onSubmit={save}>
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {(["critical", "high", "medium", "low", "info"] as const).map((severity) => (
+                  <Field
+                    key={severity}
+                    name={`${severity}_days`}
+                    label={severities[severity]?.[0] ?? severity}
+                    type="number"
+                    min={1}
+                    max={365}
+                    step={1}
+                    required
+                    defaultValue={settings[`${severity}_days`]}
+                  />
+                ))}
+                <Field
+                  name="warn_days"
+                  label={t("Báo trước (ngày)", "Warning window (days)")}
+                  hint={t("Báo trước hạn xử lý hoặc hạn chấp nhận rủi ro từ 1 đến 60 ngày.", "Warn 1–60 days before the due date or the end of a risk acceptance period.")}
+                  type="number"
+                  min={1}
+                  max={60}
+                  step={1}
+                  required
+                  defaultValue={settings.warn_days}
+                />
+              </div>
+            </Form>
+          </div>
+        </section>
+      )}
+    </Loaded>
   );
 }
 

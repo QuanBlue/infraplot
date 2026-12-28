@@ -1,5 +1,5 @@
 /** Localized names for the fixed values the API uses. */
-import type { AssetStatus, Environment, NodeKind, Permission, ProjectRole, Role, SecretKind, ServerStatus } from "../api/types";
+import type { AssetStatus, Environment, NodeKind, Permission, ProjectRole, Role, SecretKind, ServerStatus, VulnerabilityStatus } from "../api/types";
 import { type Lang, getLang } from "./i18n";
 
 export type Tone = "ok" | "warn" | "error" | "off";
@@ -50,6 +50,42 @@ const ASSET_STATUS_BY_LANG: Record<Lang, Record<AssetStatus, [string, Tone]>> = 
 export const assetStatuses = (lang: Lang = getLang()) => ASSET_STATUS_BY_LANG[lang];
 export const ASSET_STATUS = ASSET_STATUS_BY_LANG.vi;
 
+export const vulnSeverities = (lang: Lang = getLang()): Record<string, [string, Tone]> => ({
+  critical: [lang === "vi" ? "Nghiêm trọng" : "Critical", "error"],
+  high: [lang === "vi" ? "Cao" : "High", "error"],
+  medium: [lang === "vi" ? "Trung bình" : "Medium", "warn"],
+  low: [lang === "vi" ? "Thấp" : "Low", "ok"],
+  info: [lang === "vi" ? "Thông tin" : "Info", "off"],
+});
+
+export const vulnStatuses = (lang: Lang = getLang()): Record<VulnerabilityStatus, [string, Tone]> => ({
+  open: [lang === "vi" ? "Đang mở" : "Open", "error"],
+  in_progress: [lang === "vi" ? "Đang xử lý" : "In progress", "warn"],
+  fixed: [lang === "vi" ? "Đã khắc phục" : "Fixed", "ok"],
+  verified: [lang === "vi" ? "Đã xác minh" : "Verified", "ok"],
+  accepted_risk: [lang === "vi" ? "Chấp nhận rủi ro" : "Accepted risk", "warn"],
+  false_positive: [lang === "vi" ? "Cảnh báo nhầm" : "False positive", "off"],
+  reopened: [lang === "vi" ? "Mở lại" : "Reopened", "error"],
+});
+
+export const vulnSources = (lang: Lang = getLang()): Record<string, string> => ({
+  manual: lang === "vi" ? "Thủ công" : "Manual",
+  excel: "Excel",
+  csv: "CSV",
+  sarif: "SARIF",
+  nuclei: "Nuclei",
+  nessus: "Nessus",
+  burp: "Burp Suite",
+  openvas: "OpenVAS",
+});
+
+export const attachmentCategories = (lang: Lang = getLang()): Record<string, string> => ({
+  general: lang === "vi" ? "Chung" : "General",
+  poc: "PoC",
+  fix_evidence: lang === "vi" ? "Bằng chứng fix" : "Fix evidence",
+  retest: lang === "vi" ? "Kiểm tra lại" : "Retest",
+});
+
 const ROLES_BY_LANG: Record<Lang, Record<Role, [string, string]>> = {
   vi: {
     superadmin: ["Super Admin", "Toàn quyền quản lý ứng dụng, người dùng, sao lưu và tất cả dự án."],
@@ -92,6 +128,13 @@ const PERMISSIONS_BY_LANG: Record<Lang, [string, [Permission, string][]][]> = {
       ],
     ],
     [
+      "Lỗ hổng ATTT",
+      [
+        ["vulnerabilities.view", "Xem tất cả lỗ hổng ATTT"],
+        ["vulnerabilities.edit", "Tạo, gán, kiểm duyệt & đóng lỗ hổng ATTT"],
+      ],
+    ],
+    [
       "Mạng",
       [
         ["networks.view", "Xem dải mạng và IP"],
@@ -122,6 +165,13 @@ const PERMISSIONS_BY_LANG: Record<Lang, [string, [Permission, string][]][]> = {
         ["projects.edit", "Create/edit projects and members"],
         ["servers.edit", "Create/edit servers"],
         ["maps.edit", "Edit server maps"],
+      ],
+    ],
+    [
+      "Security vulnerabilities",
+      [
+        ["vulnerabilities.view", "View all security vulnerabilities"],
+        ["vulnerabilities.edit", "Create, assign, verify & close security vulnerabilities"],
       ],
     ],
     [
@@ -227,6 +277,10 @@ const ISSUES_BY_LANG: Record<Lang, Record<string, string>> = {
     inactive_contact: "Người phụ trách đã nghỉ",
     warranty_ending: "Sắp hết bảo hành",
     domain_expiring: "Domain / SSL sắp hết hạn",
+    vuln_overdue: "Lỗ hổng quá hạn SLA",
+    vuln_due_soon: "Lỗ hổng sắp đến hạn SLA",
+    vuln_pending_retest: "Lỗ hổng chờ kiểm tra lại (Retest)",
+    vuln_risk_expiring: "Chấp nhận rủi ro sắp hết hạn",
   },
   en: {
     not_reviewed: "Review overdue",
@@ -235,6 +289,10 @@ const ISSUES_BY_LANG: Record<Lang, Record<string, string>> = {
     inactive_contact: "Inactive contact",
     warranty_ending: "Warranty ending soon",
     domain_expiring: "Domain / SSL expiring",
+    vuln_overdue: "Overdue vulnerability",
+    vuln_due_soon: "Vulnerability due soon",
+    vuln_pending_retest: "Vulnerability pending retest",
+    vuln_risk_expiring: "Accepted risk expiring",
   },
 };
 
@@ -309,6 +367,8 @@ const ENTITIES_BY_LANG: Record<Lang, Record<string, string>> = {
   vi: {
     server: "server",
     project: "dự án",
+    vulnerability: "lỗ hổng ATTT",
+    vulnerability_sla_settings: "SLA lỗ hổng ATTT",
     asset: "thiết bị",
     user: "tài khoản",
     contact: "người phụ trách",
@@ -331,6 +391,8 @@ const ENTITIES_BY_LANG: Record<Lang, Record<string, string>> = {
   en: {
     server: "server",
     project: "project",
+    vulnerability: "vulnerability",
+    vulnerability_sla_settings: "vulnerability SLA",
     asset: "device",
     user: "user",
     contact: "contact",

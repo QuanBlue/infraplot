@@ -19,13 +19,14 @@ import { Icon, type IconName } from "../components/Icon";
 import { Picker } from "../components/Picker";
 import { useServer } from "../components/ServerPanel";
 import { toast } from "../components/toast";
-import { Breadcrumb, Button, Dropdown, ErrorMessage, Field, FormError, IconButton, Loaded, Panel, SelectField, TextField } from "../components/ui";
+import { Breadcrumb, Button, Dropdown, ErrorMessage, Field, FormError, IconButton, Loaded, Panel, SelectField, TextField, useField } from "../components/ui";
+import { MAX_BANDWIDTH_MBPS, formatBandwidthMbps, parseBandwidthToMbps } from "../lib/bandwidth";
 import { useI18n, useT } from "../lib/i18n";
 import { contains, range } from "../lib/ip";
 import { ENVIRONMENTS, serverStatuses } from "../lib/labels";
 import { useProjectScope } from "../lib/store";
 
-type Draft = Omit<ServerInput, "zone" | "gpu" | "gpu_ram_gb" | "cpu" | "ram_gb" | "disk_gb" | "disks" | "bandwidth" | "vip_ip" | "vpc_id" | "security_group_ids" | "server_group_id"> & {
+type Draft = Omit<ServerInput, "zone" | "gpu" | "gpu_ram_gb" | "cpu" | "ram_gb" | "disk_gb" | "disks" | "bandwidth" | "vip_ip" | "elastic_ip" | "elastic_ip_id" | "vpc_id" | "security_group_ids" | "server_group_id"> & {
   zone: string;
   gpu: string;
   gpu_ram_gb: string;
@@ -34,6 +35,8 @@ type Draft = Omit<ServerInput, "zone" | "gpu" | "gpu_ram_gb" | "cpu" | "ram_gb" 
   disk_gb: string;
   bandwidth: string;
   vip_ip: string;
+  elastic_ip: string;
+  elastic_ip_id: string;
   vpc_id: string | null;
   security_group_ids: string[];
   server_group_id: string | null;
@@ -70,7 +73,10 @@ const EMPTY: Draft = {
   ram_gb: "",
   disk_gb: "",
   bandwidth: "",
+  bandwidth_mbps: null,
   vip_ip: "",
+  elastic_ip: "",
+  elastic_ip_id: "",
   vpc_id: null,
   security_group_ids: [],
   server_group_id: null,
@@ -92,7 +98,10 @@ const toDraft = ({ server, ips, ports, disks, depends_on }: ServerDetail): Draft
   ram_gb: String(server.ram_gb ?? ""),
   disk_gb: String(server.disk_gb ?? ""),
   bandwidth: server.bandwidth ?? "",
+  bandwidth_mbps: server.bandwidth_mbps ?? parseBandwidthToMbps(server.bandwidth),
   vip_ip: server.vip_ip ?? "",
+  elastic_ip: server.elastic_ip ?? "",
+  elastic_ip_id: server.elastic_ip_id ?? "",
   vpc_id: server.vpc_id ?? null,
   security_group_ids: server.security_group_ids ?? [],
   server_group_id: server.server_group_id ?? null,
@@ -118,7 +127,7 @@ export function ServerForm() {
           return id ? (
             <Editor key={id} id={id} version={detail.server.version} initial={draft} />
           ) : (
-            <Editor initial={{ ...draft, name: "", vmid: "", ips: [blankIp(draft.ips[0]?.network_id)] }} />
+            <Editor initial={{ ...draft, name: "", vmid: "", elastic_ip: "", elastic_ip_id: "", ips: [blankIp(draft.ips[0]?.network_id)] }} />
           );
         }}
       </Loaded>
@@ -144,6 +153,66 @@ const blankDisk = (): ServerDisk => ({ disk_id: "", partition: "", size_gb: null
 
 const toNumber = (value: string) => (value.trim() ? Number(value) : null);
 
+type BandwidthDraft = { unit: "Mbps" | "Gbps" | "text"; amount: string; custom: string; invalid?: boolean };
+
+function initialBandwidth({ bandwidth, bandwidth_mbps: mbps }: Draft): BandwidthDraft {
+  if (mbps == null) return { unit: bandwidth ? "text" : "Mbps", amount: "", custom: bandwidth };
+  return mbps >= 1000
+    ? { unit: "Gbps", amount: String(mbps / 1000), custom: "" }
+    : { unit: "Mbps", amount: String(mbps), custom: "" };
+}
+
+function BandwidthField({ value, onChange, error, allowText }: {
+  value: BandwidthDraft;
+  onChange: (value: BandwidthDraft) => void;
+  error: string;
+  allowText: boolean;
+}) {
+  const t = useT();
+  const custom = value.unit === "text";
+  const field = useField(custom ? "bandwidth" : "bandwidth_mbps");
+  const gbps = value.unit === "Gbps";
+  return (
+    <div className="form-field">
+      <label htmlFor={field.id}>{t("Băng thông", "Bandwidth")}</label>
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-1.5">
+        {custom ? (
+          <input
+            {...field.props}
+            className="input"
+            maxLength={100}
+            value={value.custom}
+            onChange={(event) => onChange({ ...value, custom: event.target.value })}
+          />
+        ) : (
+          <input
+            {...field.props}
+            className="input mono"
+            type="number"
+            min={0}
+            max={MAX_BANDWIDTH_MBPS / (gbps ? 1000 : 1)}
+            step={gbps ? 0.001 : 1}
+            value={value.amount}
+            aria-invalid={!!error || field.props["aria-invalid"]}
+            onChange={(event) => onChange({ ...value, amount: event.target.value, invalid: event.target.validity.badInput })}
+          />
+        )}
+        <Dropdown
+          aria-label={t("Đơn vị băng thông", "Bandwidth unit")}
+          value={value.unit}
+          options={[
+            { value: "Mbps", label: "Mbps" },
+            { value: "Gbps", label: "Gbps" },
+            ...(allowText ? [{ value: "text", label: t("Văn bản", "Text") }] : []),
+          ]}
+          onChange={(unit) => onChange({ ...value, unit: unit as BandwidthDraft["unit"] })}
+        />
+      </div>
+      {error ? <span role="alert" className="field-error">{error}</span> : field.note}
+    </div>
+  );
+}
+
 function Editor({ id, version, initial }: { id?: string; version?: number; initial: Draft }) {
   const { lang, t } = useI18n();
   const statuses = serverStatuses(lang);
@@ -151,6 +220,7 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
   const refresh = useRefresh();
   const form = useRef<HTMLFormElement>(null);
   const [draft, setDraft] = useState(initial);
+  const [bandwidth, setBandwidth] = useState(() => initialBandwidth(initial));
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -185,7 +255,26 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
     setDraft((now) => ({ ...now, ...part }));
     setDirty(true);
   };
-  const text = (key: "name" | "vmid" | "os" | "bandwidth" | "vip_ip" | "access" | "note" | "cpu" | "ram_gb" | "disk_gb" | "zone" | "gpu" | "gpu_ram_gb") => ({
+  const changeBandwidth = (next: BandwidthDraft) => {
+    setBandwidth(next);
+    if (next.unit === "text") {
+      change({ bandwidth: next.custom, bandwidth_mbps: parseBandwidthToMbps(next.custom) });
+      return;
+    }
+    const mbps = parseBandwidthToMbps(`${next.amount} ${next.unit}`);
+    // Keep the saved label exact even when the summary rounds to two decimals.
+    const label = mbps == null ? "" : mbps >= 1000 && mbps % 10 ? `${mbps / 1000} Gbps` : formatBandwidthMbps(mbps);
+    change({ bandwidth: label, bandwidth_mbps: mbps });
+  };
+  let bandwidthError = "";
+  if (bandwidth.unit !== "text" && draft.bandwidth_mbps == null) {
+    if (bandwidth.amount || bandwidth.invalid) {
+      bandwidthError = t("Nhập băng thông tương đương số nguyên từ 0 đến 10.000.000 Mbps.", "Enter a rate equivalent to 0–10,000,000 whole Mbps.");
+    } else if (bandwidth.custom) {
+      bandwidthError = t("Nhập băng thông hoặc chọn Văn bản để giữ giá trị cũ.", "Enter a rate or select Text to keep the previous label.");
+    }
+  }
+  const text = (key: "name" | "vmid" | "os" | "vip_ip" | "elastic_ip" | "elastic_ip_id" | "access" | "note" | "cpu" | "ram_gb" | "disk_gb" | "zone" | "gpu" | "gpu_ram_gb") => ({
     name: key,
     value: draft[key],
     onChange: (event: { target: { value: string } }) => change({ [key]: event.target.value }),
@@ -206,9 +295,9 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
   };
 
   const sectionForField = (field: string): typeof section => {
-    if (["ips", "vpc_id", "security_group_ids", "vip_ip", "ports"].includes(field)) return "network";
+    if (["ips", "vpc_id", "security_group_ids", "vip_ip", "elastic_ip", "elastic_ip_id", "ports"].includes(field)) return "network";
     if (["owner_id", "bo_id", "review_months"].includes(field)) return "ownership";
-    if (["os", "cpu", "ram_gb", "disk_gb", "bandwidth", "zone", "gpu", "gpu_ram_gb", "disks", "access", "note"].includes(field)) return "specs";
+    if (["os", "cpu", "ram_gb", "disk_gb", "bandwidth", "bandwidth_mbps", "zone", "gpu", "gpu_ram_gb", "disks", "access", "note"].includes(field)) return "specs";
     if (field === "depends_on") return "deps";
     return "general";
   };
@@ -228,6 +317,11 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
     if (missingBySection.ownership > 0 && section !== "ownership") {
       setSection("ownership");
       toast(t("Vui lòng chọn Owner và BO trong Phụ trách.", "Please select Owner and BO in Ownership."));
+      return;
+    }
+    if (bandwidthError) {
+      setSection("specs");
+      toast(bandwidthError);
       return;
     }
     const again = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "again";
@@ -252,7 +346,7 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
       toast(t(`Đã lưu ${saved.server.name}`, `Saved ${saved.server.name}`));
       if (again) {
         // The next server usually shares everything except its name and addresses.
-        setDraft({ ...draft, name: "", vmid: "", note: "", depends_on: [], ips: [blankIp(draft.ips[0]?.network_id)] });
+        setDraft({ ...draft, name: "", vmid: "", elastic_ip: "", elastic_ip_id: "", note: "", depends_on: [], ips: [blankIp(draft.ips[0]?.network_id)] });
         setSection("general");
         form.current?.querySelector<HTMLInputElement>("[name=name]")?.focus();
       } else {
@@ -574,6 +668,24 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
                     placeholder={t("vd: 10.20.20.100 (Keepalived / HA)", "e.g. 10.20.20.100 (Keepalived / HA)")}
                   />
                 </div>
+                <div className="form-grid">
+                  <Field
+                    label="Elastic IP"
+                    {...text("elastic_ip")}
+                    className="mono"
+                    maxLength={200}
+                    autoComplete="off"
+                    placeholder={t("vd: 203.0.113.10", "e.g. 203.0.113.10")}
+                    hint={t("IP public, không cần thuộc VPC nào. Nhiều IP cách nhau bằng dấu phẩy.", "Public IP, no VPC needed. Separate several with commas.")}
+                  />
+                  <Field
+                    label={t("ID của Elastic IP", "Elastic IP ID")}
+                    {...text("elastic_ip_id")}
+                    className="mono"
+                    maxLength={300}
+                    autoComplete="off"
+                  />
+                </div>
                 <Rows
                   title={t("Địa chỉ IP & MAC", "IP & MAC addresses")}
                   field="ips"
@@ -720,7 +832,12 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
                       : undefined
                   }
                 />
-                <Field label={t("Băng thông", "Bandwidth")} {...text("bandwidth")} maxLength={100} placeholder={t("vd: 1 Gbps, 300 Mbps", "e.g. 1 Gbps, 300 Mbps")} />
+                <BandwidthField
+                  value={bandwidth}
+                  onChange={changeBandwidth}
+                  error={bandwidthError}
+                  allowText={initial.bandwidth_mbps == null && !!initial.bandwidth}
+                />
                 <Field label="Zone" {...text("zone")} maxLength={100} placeholder={t("vd: vn-central-1a", "e.g. vn-central-1a")} />
                 <Field label="GPU" {...text("gpu")} type="number" min={1} placeholder="0" />
                 <Field label="GPU RAM (GB)" {...text("gpu_ram_gb")} type="number" min={1} placeholder="0" />

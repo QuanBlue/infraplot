@@ -9,6 +9,7 @@ import { Icon } from "../components/Icon";
 import { ProjectIcon } from "../components/ProjectIcon";
 import { ServerPanel, ServerStatusLabel, formatStorage, serverRoleIcon } from "../components/ServerPanel";
 import { Button, Empty, Loaded, Status, Tabs } from "../components/ui";
+import { formatBandwidthMbps, sumBandwidthMbps } from "../lib/bandwidth";
 import { matches, number } from "../lib/format";
 import { useI18n, useT } from "../lib/i18n";
 import { ENVIRONMENTS, issueLabels } from "../lib/labels";
@@ -51,11 +52,12 @@ export function Overview() {
   const activeCount = live.filter((server) => server.status === "active").length;
   const totalCpu = live.reduce((sum, s) => sum + (s.cpu ?? 0), 0);
   const totalRam = live.reduce((sum, s) => sum + (s.ram_gb ?? 0), 0);
+  const totalBandwidthMbps = sumBandwidthMbps(live);
   const totalDisk = live.reduce((sum, s) => sum + (s.disk_gb ?? 0), 0);
   const activeProjectCount = scope ? 1 : (projects.data ?? []).filter((project) => !project.archived).length;
   const withIssue = (kind: string) => inScope.filter((server) => byServer.get(server.id)?.some((issue) => issue.issue === kind));
   const shown = (tab === "all" ? live : withIssue(tab)).filter((server) =>
-    matches(query, server.name, server.ips, server.vmid, server.owner, server.project, server.project_name),
+    matches(query, server.name, server.ips, server.elastic_ip, server.vmid, server.owner, server.project, server.project_name),
   );
   const filtering = !!query || tab !== "all";
   const groups = (projects.data ?? [])
@@ -65,8 +67,9 @@ export function Overview() {
   const isOpen = (id: string, index: number) => opened[id] ?? (filtering || !!scope || index === 0);
   const setAll = (value: boolean) => setOpened(Object.fromEntries(groups.map((group) => [group.project.id, value])));
   const current = inScope.find((server) => server.id === selected);
-  const needsWork = inScope.filter((server) => byServer.has(server.id)).length;
-  const firstIssueKind = ISSUE_KINDS.find((kind) => withIssue(kind).length > 0);
+  const vulnerabilityIssues = (issues.data ?? []).filter((issue) => issue.entity === "vulnerability" && (!scope || issue.project_id === scope));
+  const needsWork = inScope.filter((server) => byServer.has(server.id)).length + vulnerabilityIssues.length;
+  const firstIssueKind = ISSUE_KINDS.find((kind) => withIssue(kind).length > 0) ?? (vulnerabilityIssues.length ? "vulnerabilities" : undefined);
 
   return (
     <>
@@ -117,10 +120,10 @@ export function Overview() {
                 <Icon name="cpu" size={14} className="!text-muted" />
               </div>
               <div className="proj-stat__val mono">{totalCpu > 0 ? `${number(totalCpu)} vCPU` : "—"}</div>
-              <div className="proj-stat__sub mono truncate">
-                {[totalRam > 0 ? `${number(totalRam)} GB RAM` : "", totalDisk > 0 ? formatStorage(totalDisk) : ""]
-                  .filter(Boolean)
-                  .join(" · ") || t("Chưa khai báo cấu hình", "No specs recorded")}
+              <div className="proj-stat__sub mono">
+                {totalRam > 0 && <span>{number(totalRam)} GB RAM · </span>}
+                {totalDisk > 0 && <span>{formatStorage(totalDisk)} · </span>}
+                <span className="whitespace-nowrap" title={t("Tổng băng thông", "Total bandwidth")}>{formatBandwidthMbps(totalBandwidthMbps)}</span>
               </div>
             </div>
 
@@ -131,6 +134,7 @@ export function Overview() {
                 if (firstIssueKind) {
                   setTab(firstIssueKind);
                   setOpened({});
+                  if (firstIssueKind === "vulnerabilities") setSelected("");
                 }
               }}
               className={`proj-stat text-left ${firstIssueKind ? "cursor-pointer" : "cursor-default"}`}
@@ -142,7 +146,7 @@ export function Overview() {
               <div className={`proj-stat__val ${needsWork > 0 ? "text-warn" : ""}`}>{number(needsWork)}</div>
               <div className="proj-stat__sub">
                 {needsWork > 0
-                  ? t("Bấm để lọc server cần rà soát", "Click to filter flagged servers")
+                  ? t("Bấm để xem việc cần xử lý", "Click to view issues")
                   : t("Tất cả hệ thống ổn định", "All systems healthy")}
               </div>
             </button>
@@ -155,7 +159,7 @@ export function Overview() {
           onChange={(value) => {
             setTab(value);
             setOpened({});
-            if (value === "changes") setSelected("");
+            if (value === "changes" || value === "vulnerabilities") setSelected("");
           }}
           items={[
             ["all", servers.data ? t(`Tất cả (${live.length})`, `All (${live.length})`) : t("Tất cả", "All")],
@@ -163,6 +167,9 @@ export function Overview() {
               .map((kind) => [kind, withIssue(kind).length] as const)
               .filter(([kind, count]) => count || kind === tab)
               .map(([kind, count]) => [kind, `${issueMap[kind]} (${count})`] as [string, string]),
+            ...(vulnerabilityIssues.length || tab === "vulnerabilities"
+              ? [["vulnerabilities", `${t("Lỗ hổng ATTT", "Vulnerabilities")} (${vulnerabilityIssues.length})`] as [string, string]]
+              : []),
             ...(changes.data?.length || tab === "changes"
               ? ([
                   [
@@ -175,7 +182,21 @@ export function Overview() {
               : []),
           ]}
         />
-        {tab === "changes" ? (
+        {tab === "vulnerabilities" ? (
+          <div className="table-scroll scroll-hover">
+            {vulnerabilityIssues.length === 0 && <Empty title={t("Không có cảnh báo lỗ hổng ATTT", "No vulnerability alerts")} />}
+            {vulnerabilityIssues.map((issue) => (
+              <Link key={`${issue.id}-${issue.issue}`} to={`/vulnerabilities/${issue.id}`} className="list-item">
+                <Icon name="shield" size={15} />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate font-medium">{issue.name}</div>
+                  <div className="truncate text-muted">{[issue.project, issue.owner, issue.detail].filter(Boolean).join(" · ")}</div>
+                </div>
+                <Status tone={issue.issue === "vuln_overdue" ? "error" : "warn"}>{issueMap[issue.issue] ?? issue.issue}</Status>
+              </Link>
+            ))}
+          </div>
+        ) : tab === "changes" ? (
           <div className="table-scroll scroll-hover">
             <Loaded query={changes}>{(entries) => <History entries={entries} />}</Loaded>
           </div>
@@ -358,6 +379,11 @@ function ServerLine(props: {
           {server.vip_ip && (
             <span className="tag !px-1 !py-0 !text-[10px]" title={`VIP: ${server.vip_ip}`}>
               VIP
+            </span>
+          )}
+          {server.elastic_ip && (
+            <span className="tag !px-1 !py-0 !text-[10px]" title={`Elastic IP: ${server.elastic_ip}`}>
+              EIP
             </span>
           )}
         </div>

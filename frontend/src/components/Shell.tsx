@@ -21,16 +21,21 @@ function useMenuGroups(): MenuGroup[] {
   const projects = useProjects();
   const seesProjects = can("projects.view") || !!projects.data?.length;
   const lists = can("servers.edit") || can("assets.edit");
+  const projectItems: Item[] = seesProjects
+    ? [
+        ["/overview", t("Tổng quan", "Overview"), t("Tổng quan", "Overview"), "home"],
+        ["/projects", t("Dự án", "Projects"), t("Dự án", "Projects"), "folder"],
+        ["/domains", t("Tên miền & SSL", "Domains & SSL"), t("Domain", "Domains"), "key"],
+      ]
+    : [];
   const groups: MenuGroup[] = [
     {
       label: t("Quản lý dự án", "Project management"),
-      items: seesProjects
-        ? ([
-            ["/overview", t("Tổng quan", "Overview"), t("Tổng quan", "Overview"), "home"],
-            ["/projects", t("Dự án", "Projects"), t("Dự án", "Projects"), "folder"],
-            ["/domains", t("Tên miền & SSL", "Domains & SSL"), t("Domain", "Domains"), "key"],
-          ] as Item[])
-        : [],
+      items: [
+        ...projectItems,
+        // An assignee can have tasks without project membership.
+        ["/vulnerabilities", t("Lỗ hổng ATTT", "Vulnerabilities"), t("Lỗ hổng", "Vulns"), "shield"],
+      ],
     },
     {
       label: t("Quản lý văn phòng", "Office management"),
@@ -54,9 +59,11 @@ function useMenuGroups(): MenuGroup[] {
   return groups.filter((group) => group.items.length > 0);
 }
 
-/** Hides screens someone cannot use. People without projects only see their devices. */
+/** Home uses the first entry. Keep the existing landing page while project membership loads. */
 export function useMenu(): Item[] {
-  return useMenuGroups().flatMap((group) => group.items);
+  const items = useMenuGroups().flatMap((group) => group.items);
+  const first = items[0];
+  return first?.[0] === "/vulnerabilities" ? [...items.slice(1), first] : items;
 }
 
 const SIDE = { min: 176, max: 320, usual: 212 };
@@ -80,10 +87,9 @@ function Sidebar({ open, onOpen }: { open: boolean; onOpen: (open: boolean) => v
 
   const inScope = (servers.data ?? []).filter((server) => !scope || server.project_id === scope);
   const inScopeIds = new Set(inScope.map((server) => server.id));
-  const issueCount =
-    issues.data && servers.data
-      ? new Set(issues.data.filter((issue) => issue.entity === "server" && inScopeIds.has(issue.id)).map((issue) => issue.id)).size
-      : null;
+  const flaggedServers = new Set(issues.data?.filter((issue) => issue.entity === "server" && inScopeIds.has(issue.id)).map((issue) => issue.id));
+  const vulnerabilityIssues = (issues.data ?? []).filter((issue) => issue.entity === "vulnerability" && (!scope || issue.project_id === scope));
+  const issueCount = flaggedServers.size + vulnerabilityIssues.length;
   const countOf = (path: string) => {
     if (path === "/overview" && issueCount) return issueCount;
     return null;
@@ -279,6 +285,7 @@ function AlertsBell() {
     if (entity === "server") return `/servers/${id}`;
     if (entity === "asset") return `/assets/${id}`;
     if (entity === "domain") return "/domains";
+    if (entity === "vulnerability") return `/vulnerabilities/${id}`;
     return "/overview";
   };
 

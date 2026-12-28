@@ -1,28 +1,44 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { api, upload } from "../api/client";
 import type { Attachment } from "../api/types";
 import { date, fileSize } from "../lib/format";
-import { useT } from "../lib/i18n";
-import { ActionButton, Button, ErrorMessage } from "./ui";
+import { useI18n } from "../lib/i18n";
+import { attachmentCategories } from "../lib/labels";
+import { ActionButton, Button, Dropdown, ErrorMessage } from "./ui";
 
-/** Files kept with a server or a device. */
-export function Attachments({ parent, editable }: { parent: `server_id=${string}` | `asset_id=${string}`; editable: boolean }) {
-  const t = useT();
+export function Attachments({ parent, editable, showCategory }: {
+  parent: `server_id=${string}` | `asset_id=${string}` | `vulnerability_id=${string}`;
+  editable: boolean;
+  showCategory?: boolean;
+}) {
+  const { lang, t } = useI18n();
+  const categories = attachmentCategories(lang);
+  const [category, setCategory] = useState("general");
   const input = useRef<HTMLInputElement>(null);
+  const client = useQueryClient();
   const files = useQuery({
     queryKey: ["attachments", parent],
     queryFn: () => api<Attachment[]>("GET", `/attachments?${parent}`),
   });
   const [error, setError] = useState<unknown>(null);
   const [sending, setSending] = useState("");
+  const refreshFiles = () => {
+    if (parent.startsWith("vulnerability_id=")) {
+      // The list and detail both include attachment_count.
+      void client.invalidateQueries({ queryKey: ["vulnerabilities"] });
+      void client.invalidateQueries({ queryKey: ["vulnerability", parent.slice("vulnerability_id=".length)] });
+    }
+    return files.refetch();
+  };
   const send = async (file: File | undefined) => {
     if (!file) return;
     setError(null);
     setSending(file.name);
     try {
-      await upload(`/attachments?${parent}&name=${encodeURIComponent(file.name)}`, file);
-      await files.refetch();
+      const suffix = showCategory ? `&category=${encodeURIComponent(category)}` : "";
+      await upload(`/attachments?${parent}&name=${encodeURIComponent(file.name)}${suffix}`, file);
+      await refreshFiles();
     } catch (failure) {
       setError(failure);
     } finally {
@@ -45,6 +61,17 @@ export function Attachments({ parent, editable }: { parent: `server_id=${string}
               accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.md,.csv,.docx,.xlsx"
               onChange={(event) => send(event.target.files?.[0])}
             />
+            {showCategory && (
+              <Dropdown
+                compact
+                className="!w-auto"
+                aria-label={t("Loại file đính kèm", "Attachment category")}
+                value={category}
+                options={Object.entries(categories).map(([value, label]) => ({ value, label }))}
+                disabled={!!sending}
+                onChange={setCategory}
+              />
+            )}
             <Button small disabled={!!sending} onClick={() => input.current?.click()}>
               {sending ? t("Đang tải lên…", "Uploading…") : t("Thêm file", "Add file")}
             </Button>
@@ -57,6 +84,7 @@ export function Attachments({ parent, editable }: { parent: `server_id=${string}
           <a className="link min-w-0 flex-1 truncate" href={`/api/v1/attachments/${file.id}`} download={file.name}>
             {file.name}
           </a>
+          {showCategory && <span className="tag">{categories[file.category] ?? file.category}</span>}
           <span className="text-muted">
             {fileSize(file.size)}, {date(file.created_at)}
           </span>
@@ -67,7 +95,7 @@ export function Attachments({ parent, editable }: { parent: `server_id=${string}
               ask={t(`Xóa ${file.name}?`, `Delete ${file.name}?`)}
               action={async () => {
                 await api("DELETE", `/attachments/${file.id}`);
-                await files.refetch();
+                await refreshFiles();
               }}
             >
               {t("Xóa", "Delete")}

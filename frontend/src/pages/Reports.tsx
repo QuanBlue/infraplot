@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
 import { api, exportReport } from "../api/client";
-import { type Saved, useAssets, useIps, useIssues, useProjects, useRefresh, useServers, useTemplates } from "../api/queries";
+import { type Saved, useAssets, useIps, useIssues, useProjects, useRefresh, useServers, useTemplates, vulnerabilityListOptions } from "../api/queries";
 import type { Column, Dataset, FileFormat, Filter, Operator, ReportDefinition, ReportField, ReportTemplate } from "../api/types";
 import { Icon } from "../components/Icon";
 import { toast } from "../components/toast";
@@ -575,6 +575,7 @@ function useRows(report: ReportDefinition) {
   const ips = useIps().data;
   const assets = useAssets().data;
   const issues = useIssues().data;
-  const data = { servers, ips, assets, issues }[report.dataset] as Record<string, unknown>[] | undefined;
+  const vulnerabilities = useQuery({ ...vulnerabilityListOptions(), enabled: report.dataset === "vulnerabilities" }).data;
+  const data = { servers, ips, assets, issues, vulnerabilities }[report.dataset] as Record<string, unknown>[] | undefined;
   return useMemo(() => data?.filter((row) => report.filters.every((filter) => keep(filter, row))), [data, report.filters]);
 }

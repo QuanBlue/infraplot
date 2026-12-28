@@ -26,5 +26,8 @@ export function useMe() {
     canViewSecrets: (projectId: string | undefined) => can("secrets.view") || can("secrets.edit") || isProjectAdmin(projectId),
     canEditSecrets: (projectId: string | undefined) => can("secrets.edit") || isProjectAdmin(projectId),
     canViewIpam: () => can("networks.view") || can("servers.edit") || hasProjectAdmin,
+    canViewVulnerabilities: () => can("vulnerabilities.view") || can("projects.view"),
+    canManageVulnerabilities: (projectId?: string) =>
+      projectId ? can("vulnerabilities.edit") || isProjectAdmin(projectId) : can("vulnerabilities.edit") || hasProjectAdmin,
   };
 }

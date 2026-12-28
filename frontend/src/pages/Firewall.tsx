@@ -329,6 +329,7 @@ export function FirewallDialog({
     for (const s of (servers.data ?? []).filter((x) => !projectId || x.project_id === projectId)) {
       if (s.primary_ip) opts.push({ value: `${s.name} (${s.primary_ip})`, label: `Server: ${s.name} (${s.primary_ip})` });
       if (s.vip_ip) opts.push({ value: `VIP ${s.vip_ip}`, label: `VIP: ${s.vip_ip} (${s.name})` });
+      for (const ip of s.elastic_ip.split(", ").filter(Boolean)) opts.push({ value: ip, label: `Elastic IP: ${ip} (${s.name})` });
     }
     opts.push({ value: "__custom__", label: t("Nhập IP / CIDR khác…", "Custom IP / CIDR…") });
     return opts;

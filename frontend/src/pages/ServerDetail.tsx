@@ -29,6 +29,7 @@ import {
   Tabs,
   TextField,
 } from "../components/ui";
+import { serverBandwidthLabel } from "../lib/bandwidth";
 import { ago, date, dateTime, number } from "../lib/format";
 import { useI18n, useT } from "../lib/i18n";
 import { contains } from "../lib/ip";
@@ -61,6 +62,7 @@ export function ServerDetail() {
     );
   }
   const { server, ips } = query.data;
+  const releasable = ips.length + (server.elastic_ip ? server.elastic_ip.split(", ").length : 0);
   const editable = canEditServers(server.project_id);
   const roleIcon = serverRoleIcon(server.role);
 
@@ -121,6 +123,13 @@ export function ServerDetail() {
                   <CopyButton small value={server.vip_ip} />
                 </span>
               )}
+              {server.elastic_ip && (
+                <span className="inline-flex items-center gap-1.5 border-l border-border pl-4">
+                  <span className="text-[11px] font-semibold uppercase tracking-wide text-muted">Elastic IP</span>
+                  <span className="mono font-medium text-text">{server.elastic_ip}</span>
+                  <CopyButton small value={server.elastic_ip} />
+                </span>
+              )}
               {server.vmid && (
                 <span className="inline-flex items-center gap-1.5 border-l border-border pl-4 text-muted">
                   <span className="text-[11px] font-semibold uppercase tracking-wide">VMID</span>
@@ -173,7 +182,7 @@ export function ServerDetail() {
           </div>
         </div>
 
-        {(issues.length > 0 || (editable && server.status === "retired" && ips.length > 0)) && (
+        {(issues.length > 0 || (editable && server.status === "retired" && releasable > 0)) && (
           <div className="flex flex-wrap items-center gap-3 border-t border-border bg-subtle/40 px-5 py-2.5">
             {issues.map((issue) => (
               <Status key={issue.issue} tone="warn">
@@ -182,13 +191,13 @@ export function ServerDetail() {
             ))}
             <div className="flex-1" />
             {editable && issues.some((issue) => issue.issue === "not_reviewed") && <ReviewButton small server={server} />}
-            {editable && server.status === "retired" && ips.length > 0 && (
+            {editable && server.status === "retired" && releasable > 0 && (
               <ActionButton
                 small
                 variant="danger"
                 ask={t(
-                  `Thu hồi ${ips.length} IP? Các IP này sẽ trống để dùng cho server khác.`,
-                  `Release ${ips.length} ${ips.length === 1 ? "IP" : "IPs"}? They will become available for other servers.`,
+                  `Thu hồi ${releasable} IP? Các IP này sẽ trống để dùng cho server khác.`,
+                  `Release ${releasable} ${releasable === 1 ? "IP" : "IPs"}? They will become available for other servers.`,
                 )}
                 action={async () => {
                   await api("POST", `/servers/${server.id}/release-ips`);
@@ -243,6 +252,7 @@ const DISK_KIND_LABELS: Record<string, string> = {
 function OverviewTab({ detail: { server, disks }, editable }: { detail: Detail; editable: boolean }) {
   const t = useT();
   const unit = (value: number | null, name: string) => (value ? `${number(value)} ${name}` : "");
+  const bandwidth = serverBandwidthLabel(server);
   const totalDiskGb = disks.reduce((sum, d) => sum + (d.size_gb ?? 0), 0) || server.disk_gb || 0;
   const reviewOverdue = new Date(server.review_due) < new Date();
 
@@ -287,7 +297,7 @@ function OverviewTab({ detail: { server, disks }, editable }: { detail: Detail; 
             <span>{t("Băng thông & Zone", "Bandwidth & Zone")}</span>
             <Icon name="activity" size={15} />
           </div>
-          <div className="proj-stat__val mono truncate">{server.bandwidth || "—"}</div>
+          <div className="proj-stat__val mono truncate">{bandwidth || "—"}</div>
           <div className="proj-stat__sub truncate">
             {[server.zone, server.location].filter(Boolean).join(" · ") || t("Chưa rõ vị trí", "Location not set")}
           </div>
@@ -309,7 +319,7 @@ function OverviewTab({ detail: { server, disks }, editable }: { detail: Detail; 
             <Row label={t("Hệ điều hành", "Operating system")}>{server.os}</Row>
             <Row label="CPU / RAM">{[unit(server.cpu, t("nhân", "cores")), unit(server.ram_gb, "GB")].filter(Boolean).join(" · ")}</Row>
             {!!server.gpu && <Row label="GPU">{[server.gpu, unit(server.gpu_ram_gb, "GB RAM")].filter(Boolean).join(", ")}</Row>}
-            <Row label={t("Băng thông", "Bandwidth")}>{server.bandwidth}</Row>
+            <Row label={t("Băng thông", "Bandwidth")}>{bandwidth}</Row>
             <Row label="Zone">{server.zone}</Row>
             <Row label={t("Vị trí", "Location")}>{server.location}</Row>
           </div>
@@ -453,6 +463,7 @@ function NetworkTab({ detail: { server, ips, ports } }: { detail: Detail }) {
   const { canViewIpam } = useMe();
   const networks = useNetworks();
   const prefixes = usePrefixes();
+  const bandwidth = serverBandwidthLabel(server);
   const { groups: linkedSgs } = useInboundRules(server);
   const mapped = canViewIpam();
   const subnets = useQuery({
@@ -462,7 +473,7 @@ function NetworkTab({ detail: { server, ips, ports } }: { detail: Detail }) {
 
   return (
     <>
-      {(server.vip_ip || server.bandwidth || server.vpc_name || linkedSgs.length > 0) && (
+      {(server.vip_ip || server.elastic_ip || server.elastic_ip_id || bandwidth || server.vpc_name || linkedSgs.length > 0) && (
         <div className="proj-stats">
           {server.vpc_name && (
             <div className="proj-stat">
@@ -504,13 +515,33 @@ function NetworkTab({ detail: { server, ips, ports } }: { detail: Detail }) {
               </div>
             </div>
           )}
-          {server.bandwidth && (
+          {(server.elastic_ip || server.elastic_ip_id) && (
+            <div className="proj-stat">
+              <div className="proj-stat__head">
+                <span>Elastic IP</span>
+                <Icon name="globe" size={15} />
+              </div>
+              {server.elastic_ip && (
+                <div className="cluster justify-between pt-1">
+                  <span className="mono text-[15px] font-semibold">{server.elastic_ip}</span>
+                  <CopyButton small value={server.elastic_ip} />
+                </div>
+              )}
+              {server.elastic_ip_id && (
+                <div className="cluster justify-between pt-1">
+                  <span className="mono min-w-0 text-[12px] text-muted [overflow-wrap:anywhere]">{server.elastic_ip_id}</span>
+                  <CopyButton small value={server.elastic_ip_id} />
+                </div>
+              )}
+            </div>
+          )}
+          {bandwidth && (
             <div className="proj-stat">
               <div className="proj-stat__head">
                 <span>{t("Băng thông", "Bandwidth")}</span>
                 <Icon name="activity" size={15} />
               </div>
-              <div className="pt-1 mono text-[15px] font-semibold">{server.bandwidth}</div>
+              <div className="pt-1 mono text-[15px] font-semibold">{bandwidth}</div>
             </div>
           )}
         </div>

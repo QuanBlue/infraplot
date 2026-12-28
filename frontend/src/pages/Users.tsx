@@ -457,7 +457,7 @@ function AccountPanel({
               <Row label={t("Đăng nhập cuối", "Last sign-in")}>{account.last_login_at ? dateTime(account.last_login_at) : t("Chưa có", "Never")}</Row>
             </div>
             {!me && manages && (
-              <div className="flex flex-col items-start gap-2 border-t border-border pt-3.5">
+              <div className="cluster border-t border-border pt-3.5 [&>.notice]:basis-full [&>[role=alertdialog]]:basis-full">
                 <ActionButton
                   ask={t("Cấp mật khẩu mới dùng một lần? Người này bị đăng xuất khỏi mọi thiết bị.", "Issue a new one-time password? This user will be signed out of all devices.")}
                   action={async () => {
@@ -467,6 +467,34 @@ function AccountPanel({
                   }}
                 >
                   {t("Cấp lại mật khẩu", "Reset password")}
+                </ActionButton>
+                <ActionButton
+                  variant={account.active ? "danger" : "secondary"}
+                  title={account.active ? t("Khóa tài khoản", "Lock account") : t("Mở khóa tài khoản", "Unlock account")}
+                  ask={account.active ? t("Khóa tài khoản này? Người dùng bị đăng xuất ngay và không vào lại được.", "Lock this account? The user will be signed out immediately and unable to sign back in.") : undefined}
+                  action={async () => {
+                    await update({ active: !account.active });
+                    await refresh();
+                    toast(account.active ? t(`Đã khóa ${account.name}`, `Locked ${account.name}`) : t(`Đã mở khóa ${account.name}`, `Unlocked ${account.name}`));
+                  }}
+                >
+                  {account.active ? t("Khóa", "Lock") : t("Mở khóa", "Unlock")}
+                </ActionButton>
+                <ActionButton
+                  variant="danger"
+                  title={t("Xóa tài khoản", "Delete account")}
+                  ask={t(
+                    `Xóa vĩnh viễn tài khoản ${account.username}? Không hoàn tác được. Lịch sử thao tác vẫn được giữ.`,
+                    `Permanently delete ${account.username}? This cannot be undone. Their activity history is kept.`,
+                  )}
+                  action={async () => {
+                    await api("DELETE", `/users/${account.id}`);
+                    onClose();
+                    await refresh();
+                    toast(t(`Đã xóa ${account.name}`, `Deleted ${account.name}`));
+                  }}
+                >
+                  {t("Xóa", "Delete")}
                 </ActionButton>
                 {account.two_factor && (
                   <ActionButton
@@ -480,32 +508,6 @@ function AccountPanel({
                     {t("Đặt lại hai lớp", "Reset 2FA")}
                   </ActionButton>
                 )}
-                <ActionButton
-                  variant={account.active ? "danger" : "secondary"}
-                  ask={account.active ? t("Khóa tài khoản này? Người dùng bị đăng xuất ngay và không vào lại được.", "Lock this account? The user will be signed out immediately and unable to sign back in.") : undefined}
-                  action={async () => {
-                    await update({ active: !account.active });
-                    await refresh();
-                    toast(account.active ? t(`Đã khóa ${account.name}`, `Locked ${account.name}`) : t(`Đã mở khóa ${account.name}`, `Unlocked ${account.name}`));
-                  }}
-                >
-                  {account.active ? t("Khóa tài khoản", "Lock account") : t("Mở khóa tài khoản", "Unlock account")}
-                </ActionButton>
-                <ActionButton
-                  variant="danger"
-                  ask={t(
-                    `Xóa vĩnh viễn tài khoản ${account.username}? Không hoàn tác được. Lịch sử thao tác vẫn được giữ.`,
-                    `Permanently delete ${account.username}? This cannot be undone. Their activity history is kept.`,
-                  )}
-                  action={async () => {
-                    await api("DELETE", `/users/${account.id}`);
-                    onClose();
-                    await refresh();
-                    toast(t(`Đã xóa ${account.name}`, `Deleted ${account.name}`));
-                  }}
-                >
-                  {t("Xóa tài khoản", "Delete account")}
-                </ActionButton>
               </div>
             )}
           </>

@@ -20,7 +20,7 @@ use crate::{
     crud::{self, Resource, Table},
     error::{ApiError, ApiResult, Body, text},
     security::safe_spreadsheet_cell,
-    table,
+    table, vulnerabilities,
 };
 
 pub fn routes() -> Router<AppState> {
@@ -38,10 +38,12 @@ pub enum Dataset {
     Ips,
     Assets,
     Issues,
+    Vulnerabilities,
 }
 
 impl Dataset {
-    const ALL: [Self; 4] = [Self::Servers, Self::Ips, Self::Assets, Self::Issues];
+    const ALL: [Self; 5] =
+        [Self::Servers, Self::Ips, Self::Assets, Self::Issues, Self::Vulnerabilities];
 
     /// Every column a report may contain, with its usual title.
     fn fields(self) -> &'static [(&'static str, &'static str)] {
@@ -61,6 +63,8 @@ impl Dataset {
                 ("primary_ip", "IP chính"),
                 ("ips", "Tất cả IP"),
                 ("vip_ip", "IP VIP"),
+                ("elastic_ip", "Elastic IP"),
+                ("elastic_ip_id", "ID Elastic IP"),
                 ("ports", "Port"),
                 ("os", "Hệ điều hành"),
                 ("cpu", "CPU"),
@@ -101,6 +105,49 @@ impl Dataset {
                 ("warranty_until", "Bảo hành đến"),
                 ("note", "Ghi chú"),
             ],
+            Self::Vulnerabilities => &[
+                ("code", "Mã lỗ hổng"),
+                ("project", "Mã dự án"),
+                ("project_name", "Tên dự án"),
+                ("title", "Tiêu đề"),
+                ("severity", "Mức độ"),
+                ("status", "Trạng thái"),
+                ("cvss_score", "Điểm CVSS"),
+                ("cvss_vector", "CVSS Vector"),
+                ("cve", "CVE"),
+                ("cwe", "CWE"),
+                ("owasp", "OWASP"),
+                ("rule_id", "Rule ID"),
+                ("source", "Nguồn phát hiện"),
+                ("assessment", "Đợt đánh giá"),
+                ("affected_target", "Phạm vi ảnh hưởng"),
+                ("description", "Mô tả"),
+                ("poc", "PoC"),
+                ("impact", "Tác động"),
+                ("remediation", "Hướng dẫn khắc phục"),
+                ("assignee_user_name", "Tài khoản phụ trách"),
+                ("assignee_contact_name", "Liên hệ phụ trách"),
+                ("reporter_name", "Người báo cáo"),
+                ("due_date", "Hạn xử lý"),
+                ("accepted_until", "Chấp nhận rủi ro đến"),
+                ("fixed_at", "Ngày khắc phục"),
+                ("verified_at", "Ngày xác minh"),
+                ("verified_by_name", "Người xác minh"),
+                ("asset_count", "Số tài nguyên"),
+                ("comment_count", "Số bình luận"),
+                ("attachment_count", "Số tệp"),
+                ("created_at", "Ngày tạo"),
+                ("updated_at", "Ngày cập nhật"),
+                ("id", "ID"),
+                ("project_id", "ID dự án"),
+                ("seq", "Số thứ tự"),
+                ("assignee_user_id", "ID tài khoản phụ trách"),
+                ("assignee_contact_id", "ID liên hệ phụ trách"),
+                ("reporter_user_id", "ID người báo cáo"),
+                ("verified_by", "ID người xác minh"),
+                ("version", "Phiên bản"),
+                ("is_assigned_to_me", "Giao cho tôi"),
+            ],
             Self::Issues => &[
                 ("issue", "Vấn đề"),
                 ("entity", "Loại"),
@@ -115,7 +162,7 @@ impl Dataset {
     /// Everyone may report on servers and issues; the query keeps only visible projects.
     fn check(self, user: &User) -> ApiResult<()> {
         match self {
-            Self::Servers | Self::Issues => Ok(()),
+            Self::Servers | Self::Issues | Self::Vulnerabilities => Ok(()),
             Self::Ips => user.require(Permission::NetworksView),
             Self::Assets => user.require(Permission::AssetsView),
         }
@@ -125,6 +172,9 @@ impl Dataset {
         self.check(user)?;
         // $1 all projects, $2 the user, $3 may see assets.
         let sql = match self {
+            Self::Vulnerabilities => {
+                return vulnerabilities::report_rows(state, user, &Default::default()).await;
+            }
             Self::Servers => {
                 "SELECT to_jsonb(r) FROM server_rows r WHERE ($1 OR project_id IN
                     (SELECT project_id FROM project_members WHERE user_id = $2))
@@ -143,7 +193,8 @@ impl Dataset {
                 // Keep the original view and authorization predicate. Inactive contact
                 // names need separate IDs to authenticate before concatenation.
                 "SELECT to_jsonb(i) || jsonb_build_object(
-                    'owner_id',coalesce(s.owner_id,a.holder_id),'bo_id',s.bo_id,
+                    'owner_id',coalesce(s.owner_id,a.holder_id,v.assignee_contact_id),'bo_id',s.bo_id,
+                    'owner_user_id',v.assignee_user_id,
                     'owner_inactive',CASE WHEN NOT o.active THEN o.name END,
                     'bo_inactive',CASE WHEN NOT b.active THEN b.name END)
                  FROM issue_rows i
@@ -151,19 +202,30 @@ impl Dataset {
                  LEFT JOIN assets a ON i.entity='asset' AND a.id=i.id
                  LEFT JOIN contacts o ON o.id=s.owner_id
                  LEFT JOIN contacts b ON b.id=s.bo_id
-                 WHERE CASE WHEN i.entity='asset' THEN $3 ELSE $1 OR i.project_id IN
+                 LEFT JOIN vulnerabilities v ON i.entity='vulnerability' AND v.id=i.id
+                 WHERE CASE WHEN i.entity='asset' THEN $3
+                    WHEN i.entity='vulnerability' THEN $4 OR v.assignee_user_id=$2
+                      OR v.assignee_contact_id=ANY($5)
+                      OR v.project_id IN (SELECT project_id FROM project_members WHERE user_id=$2)
+                    ELSE $1 OR i.project_id IN
                     (SELECT project_id FROM project_members WHERE user_id=$2) END"
             }
         };
-        let raw_rows: Vec<Value> = sqlx::query_scalar(sql)
+        let mut query = sqlx::query_scalar(sql)
             .bind(user.sees_all_projects())
             .bind(user.id)
-            .bind(user.can(Permission::AssetsView))
-            .fetch_all(&state.db)
-            .await?;
+            .bind(user.can(Permission::AssetsView));
+        let mut db = state.db.acquire().await?;
+        if self == Self::Issues {
+            let ids = vulnerabilities::user_contact_ids(&mut db, &state.cipher, user).await?;
+            query = query.bind(user.can_view_all_vulnerabilities()).bind(ids);
+        }
+        let raw_rows: Vec<Value> = query.fetch_all(&mut *db).await?;
+        drop(db);
 
         let mut out: Vec<Map<String, Value>> = Vec::with_capacity(raw_rows.len());
         match self {
+            Self::Vulnerabilities => unreachable!("returned above"),
             Self::Servers => {
                 out = state.cipher.decode_all("servers", raw_rows)?;
                 out.sort_by_cached_key(|m| {
@@ -198,6 +260,7 @@ impl Dataset {
                         let ctx = match entity.as_str() {
                             "server" => format!("servers.name:{id}"),
                             "asset" => format!("assets.tag:{id}"),
+                            "vulnerability" => format!("vulnerabilities.title:{id}"),
                             "domain" => format!("domains.name:{id}"),
                             _ => String::new(),
                         };
@@ -228,6 +291,10 @@ impl Dataset {
                                         .decrypt_text(&format!("domains.provider:{id}"), owner)?,
                                 ),
                             );
+                        } else if let Some(uid) = map.get("owner_user_id").and_then(Value::as_str) {
+                            let name =
+                                state.cipher.decrypt_text(&format!("users.name:{uid}"), owner)?;
+                            map.insert("owner".into(), Value::String(name));
                         } else if let Some(oid) = owner_id.as_deref() {
                             map.insert(
                                 "owner".into(),
@@ -259,6 +326,7 @@ impl Dataset {
                         }
                         map.insert("detail".into(), Value::String(parts.join(", ")));
                     }
+                    map.remove("owner_user_id");
                     map.remove("owner_id");
                     map.remove("bo_id");
                     map.remove("owner_inactive");
@@ -408,6 +476,11 @@ fn show(field: &str, value: Option<&Value>) -> String {
             ("used_by" | "entity", "server") => "Server",
             ("used_by" | "entity", "asset") => "Thiết bị",
             ("used_by", "reserved") => "Giữ chỗ",
+            ("entity", "vulnerability") => "Lỗ hổng",
+            ("issue", "vuln_overdue") => "Lỗ hổng quá hạn",
+            ("issue", "vuln_due_soon") => "Lỗ hổng sắp đến hạn",
+            ("issue", "vuln_pending_retest") => "Lỗ hổng chờ kiểm tra lại",
+            ("issue", "vuln_risk_expiring") => "Sắp hết hạn chấp nhận rủi ro",
             ("issue", "not_reviewed") => "Quá hạn rà soát",
             ("issue", "no_ports") => "Chưa khai báo port",
             ("issue", "retired_with_ip") => "Ngừng dùng, còn giữ IP",
@@ -554,6 +627,37 @@ async fn export(
         let ids: HashSet<String> = ids.iter().map(Uuid::to_string).collect();
         rows.retain(|row| row["id"].as_str().is_some_and(|id| ids.contains(id)));
     }
+    render(&state, &user, definition, format, rows, "attachment").await
+}
+
+pub(crate) async fn vulnerability_export(
+    state: &AppState,
+    user: &User,
+    format: FileFormat,
+    rows: Vec<Map<String, Value>>,
+) -> ApiResult<impl IntoResponse + use<>> {
+    let dataset = Dataset::Vulnerabilities;
+    let columns = dataset
+        .fields()
+        .iter()
+        .map(|&(field, title)| Column { field: field.into(), title: title.into() })
+        .collect();
+    let definition = ReportDefinition { dataset, columns, filters: vec![], split_by: None };
+    let disposition = match format {
+        FileFormat::Csv => "attachment; filename=vulnerabilities.csv",
+        FileFormat::Xlsx => "attachment; filename=vulnerabilities.xlsx",
+    };
+    render(state, user, definition, format, rows, disposition).await
+}
+
+async fn render(
+    state: &AppState,
+    user: &User,
+    definition: ReportDefinition,
+    format: FileFormat,
+    rows: Vec<Map<String, Value>>,
+    disposition: &'static str,
+) -> ApiResult<impl IntoResponse + use<>> {
     let count = rows.len();
     let detail = json!({ "format": format, "rows": count, "definition": definition });
 
@@ -570,8 +674,8 @@ async fn export(
         }
     };
     let mut db = state.db.acquire().await?;
-    audit::record(&state.cipher, &mut db, Some(&user), "export", "report", "", detail).await?;
-    let headers = [(header::CONTENT_TYPE, mime), (header::CONTENT_DISPOSITION, "attachment")];
+    audit::record(&state.cipher, &mut db, Some(user), "export", "report", "", detail).await?;
+    let headers = [(header::CONTENT_TYPE, mime), (header::CONTENT_DISPOSITION, disposition)];
     Ok((headers, bytes))
 }
 

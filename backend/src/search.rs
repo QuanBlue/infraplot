@@ -58,7 +58,7 @@ async fn search(
     // 1. Servers (authorized projects only)
     let raw_servers: Vec<Value> = sqlx::query_scalar(
         "SELECT to_jsonb(r) FROM (
-            SELECT id,name,vmid,ips,primary_ip,project,project_id,project_name,owner,owner_id,bo,bo_id,status
+            SELECT id,name,vmid,ips,elastic_ip,primary_ip,project,project_id,project_name,owner,owner_id,bo,bo_id,status
             FROM server_rows WHERE $1 OR project_id IN (SELECT project_id FROM project_members WHERE user_id = $2)
         ) r",
     )
@@ -74,14 +74,15 @@ async fn search(
         let name = str_field(&row, "name");
         let vmid = str_field(&row, "vmid");
         let ips = str_field(&row, "ips");
+        let elastic_ip = str_field(&row, "elastic_ip");
         let primary_ip = str_field(&row, "primary_ip");
         let project = str_field(&row, "project");
         let project_name = str_field(&row, "project_name");
         let owner = str_field(&row, "owner");
         let bo = str_field(&row, "bo");
         let status = str_field(&row, "status");
-        let hay =
-            format!("{name} {vmid} {ips} {project} {project_name} {owner} {bo}").to_lowercase();
+        let hay = format!("{name} {vmid} {ips} {elastic_ip} {project} {project_name} {owner} {bo}")
+            .to_lowercase();
         if hay.contains(&needle) {
             let prefix = name.to_lowercase().starts_with(&needle);
             let retired = status == "retired";

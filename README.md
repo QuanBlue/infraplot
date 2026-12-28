@@ -123,7 +123,7 @@ docker compose up -d
 docker compose exec app infraplot create-admin --username admin --email you@example.com --name "Your Name"
 ```
 
-Open `https://infraplot.example.internal:18443` and sign in with that username and the printed one-time password. Caddy provisions HTTPS automatically.
+Open `https://infraplot.example.internal:18443` and sign in with that username or email and the printed one-time password. Caddy provisions HTTPS automatically.
 
 To run without Caddy over plain HTTP (not encrypted, trusted networks only), also download `docker-compose.http.yml`, then:
 

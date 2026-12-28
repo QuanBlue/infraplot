@@ -232,7 +232,7 @@ export type NewProject = { code: string, name: string, category: string, summary
 
 export type NewProjectMemberUser = { username: string, email: string, name: string, };
 
-export type NewSecret = { kind: SecretKind, label: string, username: string, value: string, };
+export type NewSecret = { kind: SecretKind, label: string, username: string, value: string, passphrase?: string, db_engine?: string, database_name?: string, host?: string, port?: string, file_name?: string, note?: string, };
 
 export type NewToken = { name: string, days: number, 
 /**
@@ -333,7 +333,7 @@ export type Return = {
  */
 status: AssetStatus, note: string, version: number, };
 
-export type RevealedSecret = { value: string, };
+export type RevealedSecret = { value: string, passphrase: string, file_name: string, };
 
 export type Role = "superadmin" | "admin" | "user";
 
@@ -348,17 +348,13 @@ entity: string, id: string, name: string, detail: string, };
 export type SecretAccess = { id: number, at: string, label: string, user_email: string, ip: string, };
 
 /**
- * Everything except the value.
+ * List responses never include the value or passphrase.
  */
-export type SecretInfo = { id: string, kind: SecretKind, label: string, username: string, version: number, updated_at: string, };
+export type SecretInfo = { id: string, kind: SecretKind, label: string, username: string, db_engine: string, database_name: string, host: string, port: string, file_name: string, note: string, has_passphrase: boolean, version: number, updated_at: string, };
 
-export type SecretKind = "password" | "ssh_key" | "other";
+export type SecretKind = "password" | "db_account" | "ssh_key" | "api_key" | "certificate" | "other";
 
-export type SecretUpdate = { label: string, username: string, 
-/**
- * Keeps the current value when missing.
- */
-value: string | null, version: number, };
+export type SecretUpdate = { kind?: SecretKind | null, label: string, username: string, value?: string | null, passphrase?: string | null, version: number, db_engine?: string, database_name?: string, host?: string, port?: string, file_name?: string, note?: string, };
 
 export type SecurityGroupInput = { name: string, sg_id: string, vpc_name: string, description: string, rules: Array<SgRule>, };
 
@@ -368,7 +364,7 @@ export type ServerDisk = { disk_id: string, partition: string, size_gb: number |
 
 export type ServerGroupInput = { name: string, icon: string, note: string, sort_order: number, };
 
-export type ServerInput = { name: string, vmid: string, source_id: string, project_id: string, owner_id: string, bo_id: string, role_id: string, location_id: string | null, environment: Environment, status: ServerStatus, os: string, cpu: number | null, ram_gb: number | null, disk_gb: number | null, bandwidth: string, bandwidth_mbps?: number | null, zone: string, gpu: number | null, gpu_ram_gb: number | null, vip_ip: string, 
+export type ServerInput = { name: string, vmid: string, source_id: string, project_id: string, owner_id: string, bo_id: string, role_id: string, location_id: string | null, environment: Environment, status: ServerStatus, os: string, services: string, cpu: number | null, ram_gb: number | null, disk_gb: number | null, bandwidth: string, bandwidth_mbps?: number | null, zone: string, gpu: number | null, gpu_ram_gb: number | null, vip_ip: string, 
 /**
  * Public addresses, separated by commas. They belong to no VPC or network.
  */
@@ -381,7 +377,7 @@ elastic_ip_id: string, vpc_id: string | null, security_group_ids: Array<string>,
 /**
  * A server with every name resolved, as in the `server_rows` view.
  */
-export type ServerRow = { id: string, name: string, vmid: string, source_id: string, source: string, project_id: string, project: string, project_name: string, owner_id: string, owner: string, bo_id: string, bo: string, role_id: string, role: string, location_id: string | null, location: string | null, environment: Environment, status: ServerStatus, primary_ip: string | null, ips: string, ports: string, os: string, cpu: number | null, ram_gb: number | null, disk_gb: number | null, bandwidth: string, bandwidth_mbps?: number | null, zone: string, gpu: number | null, gpu_ram_gb: number | null, vip_ip: string, elastic_ip: string, elastic_ip_id: string, vpc_id: string | null, vpc_name: string | null, security_group_ids: Array<string>, server_group_id: string | null, server_group_name: string | null, server_group_icon: string | null, access: string, note: string, reviewed_at: string, review_months: number, review_due: string, created_at: string, version: number, updated_at: string, };
+export type ServerRow = { id: string, name: string, vmid: string, source_id: string, source: string, project_id: string, project: string, project_name: string, owner_id: string, owner: string, bo_id: string, bo: string, role_id: string, role: string, location_id: string | null, location: string | null, environment: Environment, status: ServerStatus, primary_ip: string | null, ips: string, ports: string, os: string, services: string, cpu: number | null, ram_gb: number | null, disk_gb: number | null, bandwidth: string, bandwidth_mbps?: number | null, zone: string, gpu: number | null, gpu_ram_gb: number | null, vip_ip: string, elastic_ip: string, elastic_ip_id: string, vpc_id: string | null, vpc_name: string | null, security_group_ids: Array<string>, server_group_id: string | null, server_group_name: string | null, server_group_icon: string | null, access: string, note: string, reviewed_at: string, review_months: number, review_due: string, created_at: string, version: number, updated_at: string, };
 
 export type ServerStatus = "planned" | "active" | "maintenance" | "retired";
 

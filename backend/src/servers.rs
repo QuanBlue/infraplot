@@ -82,6 +82,7 @@ pub struct ServerRow {
     ips: String,
     ports: String,
     os: String,
+    pub services: String,
     cpu: Option<i32>,
     ram_gb: Option<i32>,
     disk_gb: Option<i32>,
@@ -207,6 +208,8 @@ pub struct ServerInput {
     pub environment: Environment,
     pub status: ServerStatus,
     pub os: String,
+    #[serde(default)]
+    pub services: String,
     pub cpu: Option<i32>,
     pub ram_gb: Option<i32>,
     pub disk_gb: Option<i32>,
@@ -257,7 +260,7 @@ const TABLE: Table = table!(
     "server",
     "servers",
     "name, vmid, vmid_bidx, source_id, project_id, owner_id, bo_id, role_id, location_id, environment,
-     status, os, cpu, ram_gb, disk_gb, bandwidth, bandwidth_mbps, vip_ip, elastic_ip, elastic_ip_id, vpc_id, security_group_ids, server_group_id, access, note, review_months, zone, gpu, gpu_ram_gb",
+     status, os, services, cpu, ram_gb, disk_gb, bandwidth, bandwidth_mbps, vip_ip, elastic_ip, elastic_ip_id, vpc_id, security_group_ids, server_group_id, access, note, review_months, zone, gpu, gpu_ram_gb",
     "",
     ("vmid", "VMID này đã có trong cùng nguồn.")
 );
@@ -269,6 +272,18 @@ fn ip_list(field: &'static str, value: &str) -> ApiResult<String> {
         ips.push(ipam::parse_ip(field, part)?.to_string());
     }
     Ok(ips.join(", "))
+}
+
+pub fn normalize_services(raw: &str) -> ApiResult<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut names = Vec::new();
+    for name in raw.split([',', ';', '\n', '\r']).map(str::trim).filter(|s| !s.is_empty()) {
+        let name = text("services", name, 1, 80)?;
+        if seen.insert(name.to_lowercase()) {
+            names.push(name);
+        }
+    }
+    text("services", &names.join(", "), 0, 1000)
 }
 
 const MAX_BANDWIDTH_MBPS: i32 = 10_000_000;
@@ -318,6 +333,7 @@ impl ServerInput {
         self.name = text("name", &self.name, 1, 200)?;
         self.vmid = text("vmid", &self.vmid, 0, 200)?;
         self.os = text("os", &self.os, 0, 200)?;
+        self.services = normalize_services(&self.services)?;
         self.bandwidth = text("bandwidth", &self.bandwidth, 0, 100)?;
         if let Some(mbps) = self.bandwidth_mbps {
             if !(0..=MAX_BANDWIDTH_MBPS).contains(&mbps) {
@@ -1095,6 +1111,36 @@ async fn assign_group(
     .await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod service_tests {
+    use super::normalize_services;
+
+    #[test]
+    fn keeps_first_spelling_and_order_across_separators() {
+        let raw = " HAProxy, ;Keepalived\r\nhaproxy; MariaDB 10.11, KEEPALIVED\nCustom Worker ";
+        assert_eq!(
+            normalize_services(raw).unwrap(),
+            "HAProxy, Keepalived, MariaDB 10.11, Custom Worker"
+        );
+        assert_eq!(normalize_services(" ,;\n\t").unwrap(), "");
+    }
+
+    #[test]
+    fn limits_each_name_by_character_count() {
+        let name = "Đ".repeat(80);
+        assert_eq!(normalize_services(&name).unwrap(), name);
+        assert!(normalize_services(&"Đ".repeat(81)).is_err());
+    }
+
+    #[test]
+    fn limits_normalized_length_including_separators() {
+        let names = (0..12).map(|i| format!("{i:080}")).collect::<Vec<_>>().join(",");
+        let raw = format!("{names},{}", "x".repeat(16));
+        assert_eq!(normalize_services(&format!("{raw},{raw}")).unwrap().len(), 1000);
+        assert!(normalize_services(&format!("{raw}x")).is_err());
+    }
 }
 
 #[cfg(test)]

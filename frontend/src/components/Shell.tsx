@@ -66,7 +66,7 @@ export function useMenu(): Item[] {
   return first?.[0] === "/vulnerabilities" ? [...items.slice(1), first] : items;
 }
 
-const SIDE = { min: 176, max: 320, usual: 212 };
+const SIDE = { min: 192, max: 340, usual: 240 };
 
 /** The menu. Its right edge can be dragged; far enough to the left folds it into icons. */
 function Sidebar({ open, onOpen }: { open: boolean; onOpen: (open: boolean) => void }) {
@@ -257,12 +257,12 @@ export function Shell() {
               label={dark ? t("Chuyển sang chế độ sáng", "Switch to light mode") : t("Chuyển sang chế độ tối", "Switch to dark mode")}
               onClick={(event) => switchTheme(dark ? "light" : "dark", { x: event.clientX, y: event.clientY })}
             >
-              <Icon name={dark ? "sun" : "moon"} size={15} />
+              <Icon name={dark ? "sun" : "moon"} size={16} />
             </IconButton>
           </div>
         </header>
-        <div className="layout scroll-hover flex min-w-0 flex-1 gap-2 p-3">
-          <main id="main" key={location.pathname.replace(/^\/assets\/[0-9a-f-]{36}$/, "/assets")} className="layout-split flex min-w-0 flex-1 gap-2">
+        <div className="layout scroll-hover flex min-w-0 flex-1 gap-3 p-4">
+          <main id="main" key={location.pathname.replace(/^\/assets\/[0-9a-f-]{36}$/, "/assets")} className="layout-split flex min-w-0 flex-1 gap-3">
             <Outlet />
           </main>
         </div>
@@ -292,18 +292,17 @@ function AlertsBell() {
   return (
     <div className="relative">
       <IconButton
+        className="relative"
         label={t("Thông báo & cảnh báo", "Alerts & notifications")}
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
       >
-        <span className="relative inline-flex">
-          <Icon name="bell" size={15} />
-          {count > 0 && (
-            <span className="absolute -top-1.5 -right-2 flex h-[15px] min-w-[15px] items-center justify-center rounded-full bg-accent px-1 text-[9.5px] font-semibold leading-none text-white tabular-nums">
-              {count > 99 ? "99+" : count}
-            </span>
-          )}
-        </span>
+        <Icon name="bell" size={16} />
+        {count > 0 && (
+          <span className="pointer-events-none absolute top-[1px] right-[1px] flex h-[15px] min-w-[15px] items-center justify-center rounded-full bg-accent px-1 text-[9.5px] font-bold leading-none text-white ring-2 ring-surface tabular-nums">
+            {count > 99 ? "99+" : count}
+          </span>
+        )}
       </IconButton>
       <Popover label={t("Cảnh báo hệ thống", "System alerts")} open={open} onClose={() => setOpen(false)} className="top-[calc(100%+8px)] right-0 w-[340px] max-w-[calc(100vw-24px)]">
         <div className="popover-head flex items-center justify-between">

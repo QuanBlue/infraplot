@@ -295,7 +295,7 @@ export function Reports() {
             {!report.columns.length && <p className="text-muted">{t("Chọn ít nhất một cột.", "Select at least one column.")}</p>}
           </div>
           <div className="flex min-w-0 flex-[1_1_300px] flex-col gap-3">
-            <div className="flex flex-col gap-2.5 rounded-lg border border-border bg-subtle/25 p-3">
+            <div className="flex flex-col gap-2.5 rounded-lg border border-border bg-subtle p-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <h3 className="!text-text">{t("Chỉ lấy dòng có", "Filter rows where")}</h3>
@@ -337,7 +337,7 @@ export function Reports() {
                       filters: [{ field: known[0]?.field ?? "name", operator: "contains", value: "" }],
                     })
                   }
-                  className="flex cursor-pointer flex-col items-center justify-center gap-1 rounded-md border border-dashed border-border bg-surface/70 px-3 py-3.5 text-center transition-colors hover:border-accent hover:bg-surface"
+                  className="flex cursor-pointer flex-col items-center justify-center gap-1 rounded-md border border-dashed border-border-strong bg-surface px-3 py-3.5 text-center transition-colors hover:border-accent hover:bg-hover"
                 >
                   <span className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-text">
                     <Icon name="plus" size={13} className="text-accent" />

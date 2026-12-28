@@ -38,7 +38,7 @@ import { useMe } from "../me";
 const ICONS: Record<NodeKind, IconName> = {
   server: "server",
   internet: "globe",
-  firewall: "shield",
+  firewall: "firewall",
   load_balancer: "balance",
   vpn: "lock",
   database: "database",
@@ -50,7 +50,7 @@ const ICONS: Record<NodeKind, IconName> = {
   cdn: "cloud",
   cloudflare: "cloudflare",
   domain: "domain",
-  monitoring: "activity",
+  monitoring: "monitor",
   zone: "zone",
   note: "note",
 };

@@ -28,27 +28,16 @@
     opacity: 0.45;
   }
 }
-@keyframes draw-link {
-  0% {
-    stroke-dashoffset: 1;
-  }
-  45%,
-  70% {
-    stroke-dashoffset: 0;
-  }
-  100% {
-    stroke-dashoffset: -1;
-  }
-}
-@keyframes arrive {
+@keyframes ip-pulse {
   0%,
-  35%,
   100% {
-    opacity: 0.3;
+    opacity: 0.26;
+    transform: translateY(1.5px);
   }
-  50%,
-  75% {
+  42%,
+  58% {
     opacity: 1;
+    transform: translateY(0);
   }
 }
 @keyframes ping {
@@ -138,11 +127,17 @@
     /* Hidden as a whole at first, so a quick load shows nothing instead of a flash. */
     animation: fade 0.2s ease 0.25s backwards;
   }
-  .loading-link {
-    animation: draw-link 1.6s ease-in-out infinite;
+  .loading-ip-pillar {
+    animation: ip-pulse 1.35s cubic-bezier(0.4, 0, 0.2, 1) 0s infinite;
   }
-  .loading-end {
-    animation: arrive 1.6s ease-in-out infinite;
+  .loading-ip-head {
+    animation: ip-pulse 1.35s cubic-bezier(0.4, 0, 0.2, 1) 0.2s infinite;
+  }
+  .loading-ip-foot {
+    animation: ip-pulse 1.35s cubic-bezier(0.4, 0, 0.2, 1) 0.4s infinite;
+  }
+  .loading-custom {
+    animation: breathe 1.4s ease-in-out infinite;
   }
   .skeleton {
     /* Hidden at first, so a quick load does not flash. */

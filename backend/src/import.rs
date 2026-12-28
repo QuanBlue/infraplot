@@ -275,7 +275,7 @@ fn ports(value: &str) -> ApiResult<Vec<Port>> {
         .collect()
 }
 
-const SERVER_COLUMNS: [&str; 28] = [
+const SERVER_COLUMNS: [&str; 29] = [
     "name",
     "vmid",
     "source",
@@ -293,6 +293,7 @@ const SERVER_COLUMNS: [&str; 28] = [
     "elastic_ip_id",
     "ports",
     "os",
+    "services",
     "cpu",
     "ram_gb",
     "disk_gb",
@@ -356,6 +357,7 @@ async fn server(user: &User, mut row: Row<'_>) -> ApiResult<()> {
         environment: row.choice("environment", "production")?,
         status: row.choice("status", "active")?,
         os: row.get("os").into(),
+        services: row.get("services").into(),
         cpu: row.number("cpu")?,
         ram_gb: row.number("ram_gb")?,
         disk_gb: row.number("disk_gb")?,
@@ -527,6 +529,7 @@ async fn template_xlsx(_user: User, Path(kind): Path<String>) -> ApiResult<impl 
                 ("elastic_ip", "Elastic IP (IP public)", "203.0.113.10"),
                 ("elastic_ip_id", "ID của Elastic IP / Elastic IP ID", ""),
                 ("os", "Hệ điều hành / OS", "Ubuntu 24.04"),
+                ("services", "Dịch vụ chạy / Services", "HAProxy, Keepalived"),
                 ("cpu", "Số nhân CPU / CPU cores", "4"),
                 ("ram_gb", "RAM (GB)", "8"),
                 ("disk_gb", "Ổ đĩa (GB)", "100"),

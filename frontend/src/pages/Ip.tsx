@@ -164,7 +164,7 @@ export function Ip() {
         )}
       </div>
 
-      <section className="flex flex-col gap-3 rounded-lg border border-border bg-subtle/40 p-4">
+      <section className="flex flex-col gap-3 rounded-lg border border-border bg-subtle p-4">
           <div className="cluster">
             <div className="flex-1">
               <h2 className="text-[15px] font-semibold">

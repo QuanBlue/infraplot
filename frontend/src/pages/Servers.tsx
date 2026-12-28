@@ -7,6 +7,7 @@ import type { BulkChange, FileFormat, ProjectServerGroup, ServerGroupInput, Serv
 import { Icon, type IconName } from "../components/Icon";
 import { Picker } from "../components/Picker";
 import { ServerPanel, ServerStatusLabel, formatStorage, serverRoleIcon } from "../components/ServerPanel";
+import { ServiceTags } from "../components/ServiceTagsInput";
 import { toast } from "../components/toast";
 import { ActionButton, Button, Dialog, Dropdown, Empty, ExportMenu, Form, IconButton, Loaded, Pagination, Popover, SelectField, SortTh, usePagination, useSort } from "../components/ui";
 import { formatBandwidthMbps, serverBandwidthLabel, serverBandwidthMbps, sumBandwidthMbps } from "../lib/bandwidth";
@@ -21,6 +22,7 @@ const COLUMNS = [
   ["vmid", "VMID", "VMID"],
   ["proj", "Dự án", "Project"],
   ["func", "Chức năng", "Role"],
+  ["services", "Dịch vụ", "Services"],
   ["env", "Môi trường", "Environment"],
   ["bo", "BO", "BO"],
 ] as const;
@@ -29,6 +31,7 @@ const EXPORT_FIELDS = [
   ["primary_ip", "IP", "IP"],
   ["ips", "Tất cả IP", "All IPs"],
   ["ports", "Port", "Ports"],
+  ["services", "Dịch vụ chạy", "Running services"],
   ["vmid", "VMID", "VMID"],
   ["source", "Nguồn", "Source"],
   ["project", "Mã dự án", "Project code"],
@@ -127,7 +130,7 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
       (filters.status ? server.status === filters.status : server.status !== "retired" || !!filters.q) &&
       (!filters.owner || server.owner_id === filters.owner) &&
       (!filters.issue || troubled.has(server.id)) &&
-      matches(filters.q, server.name, server.ips, server.elastic_ip, server.vmid, server.owner, server.bo, server.role, server.note),
+      matches(filters.q, server.name, server.ips, server.elastic_ip, server.vmid, server.owner, server.bo, server.role, server.services, server.note),
   );
   const group = grouped === "1" && !scope;
   const { sorted, sort, toggle: toggleSort } = useSort(
@@ -276,7 +279,7 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
       <div className={embedded ? "profile-card__body flex flex-col gap-3" : "flex min-h-0 flex-1 flex-col gap-3"}>
         {/* Compact KPI & Resource Snapshot Bar */}
         {servers.data && (
-          <div className={`flex flex-wrap items-center gap-2 ${embedded ? "border-b border-border/80 pb-2.5" : "border-y border-border/80 py-2"}`}>
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               className={`btn btn--small ${!filters.status && !filters.issue ? "!border-accent !bg-accent-soft !text-accent" : ""}`}
@@ -334,7 +337,7 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
               className="input !w-[200px]"
               type="search"
               aria-label={t("Lọc trong bảng", "Filter table")}
-              placeholder={t("Tên, IP, VMID, owner", "Name, IP, VMID, owner")}
+              placeholder={t("Tên, IP, VMID, dịch vụ", "Name, IP, VMID, service")}
               value={filters.q}
               onChange={(event) => set("q", event.target.value)}
             />
@@ -422,45 +425,57 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
         <Loaded query={servers}>
           {() =>
             found.length || (embedded && groupByRole && groupedByRole.length > 0) ? (
-              embedded && groupByRole ? (
-                <div className="flex flex-col gap-3">
-                  {groupedByRole.map((bucket) => {
-                    const collapsed = collapsedRoles.has(bucket.key);
-                    const list = bucket.servers;
-                    const showGroupCol = editable && projectGroups.length > 0;
-                    return (
-                      <div key={bucket.key} className="overflow-hidden rounded-lg border border-border">
-                        <button
-                          type="button"
-                          className="flex w-full cursor-pointer items-center gap-2 bg-subtle/70 px-3.5 py-2 text-left transition-colors hover:bg-hover"
-                          onClick={() => toggleRole(bucket.key)}
-                        >
-                          <Icon name="right" size={13} className={`text-muted transition-transform ${collapsed ? "" : "rotate-90"}`} />
-                          <Icon name={bucket.icon} size={14} className="text-accent" />
-                          <span className="font-semibold text-[13px]">{bucket.name}</span>
-                          <span className="proj-count-pill">{list.length}</span>
-                          {bucket.note && <span className="truncate text-[12px] text-muted">— {bucket.note}</span>}
-                          {!bucket.custom && projectGroups.length > 0 && (
-                            <span className="ml-auto text-[11px] text-muted">{t("Theo Role", "By Role")}</span>
-                          )}
-                        </button>
-                        {!collapsed && (
-                          list.length > 0 ? (
-                          <div className="overflow-x-auto">
-                            <table className="table">
-                              <thead>
-                                <tr>
-                                  <th className={showGroupCol ? "w-[22%]" : "w-[26%]"}>{t("Tên", "Name")}</th>
-                                  <th className={showGroupCol ? "w-[17%]" : "w-[20%]"}>IP / VIP</th>
-                                  <th className="hide-mobile w-[14%]">{t("Cấu hình", "Specs")}</th>
-                                  <SortTh col="bandwidth" sort={sort} onSort={toggleSort} className="hide-mobile w-[11%]">{t("Băng thông", "Bandwidth")}</SortTh>
-                                  <th className="hide-mobile w-[10%]">{t("Môi trường", "Environment")}</th>
-                                  {showGroupCol && <th className="hide-mobile w-[15%]">{t("Nhóm", "Group")}</th>}
-                                  <th className="w-[11%]">{t("Trạng thái", "Status")}</th>
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {list.map((server) => {
+              embedded && groupByRole ? (() => {
+                const showGroupCol = editable && projectGroups.length > 0;
+                const colSpan = showGroupCol ? 7 : 6;
+                return (
+                  <div className="overflow-x-auto">
+                    <table className="table min-w-[680px]">
+                      <thead>
+                        <tr>
+                          <th className={showGroupCol ? "w-[24%]" : "w-[28%]"}>{t("Tên", "Name")}</th>
+                          <th className={showGroupCol ? "w-[17%]" : "w-[20%]"}>IP / VIP</th>
+                          <th className="hide-mobile w-[14%]">{t("Cấu hình", "Specs")}</th>
+                          <SortTh col="bandwidth" sort={sort} onSort={toggleSort} className="hide-mobile w-[11%]">{t("Băng thông", "Bandwidth")}</SortTh>
+                          <th className="hide-mobile w-[11%]">{t("Môi trường", "Environment")}</th>
+                          {showGroupCol && <th className="hide-mobile w-[14%]">{t("Nhóm", "Group")}</th>}
+                          <th className="w-[11%]">{t("Trạng thái", "Status")}</th>
+                        </tr>
+                      </thead>
+                      {groupedByRole.map((bucket) => {
+                        const collapsed = collapsedRoles.has(bucket.key);
+                        const list = bucket.servers;
+                        return (
+                          <tbody key={bucket.key}>
+                            <tr
+                              role="button"
+                              tabIndex={0}
+                              aria-expanded={!collapsed}
+                              onClick={() => toggleRole(bucket.key)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" || e.key === " ") {
+                                  e.preventDefault();
+                                  toggleRole(bucket.key);
+                                }
+                              }}
+                              className="cursor-pointer select-none bg-subtle transition-colors hover:bg-hover"
+                            >
+                              <td colSpan={colSpan} className="!h-auto !py-2 !px-3">
+                                <div className="flex items-center gap-2">
+                                  <Icon name="right" size={12} className={`flex-none text-muted transition-transform ${collapsed ? "" : "rotate-90 text-text"}`} />
+                                  <Icon name={bucket.icon} size={13} className="flex-none text-accent" />
+                                  <span className="font-semibold text-[12.5px] text-text">{bucket.name}</span>
+                                  <span className="text-[12px] font-medium text-muted tabular-nums">{list.length}</span>
+                                  {bucket.note && <span className="truncate text-[12px] text-muted">— {bucket.note}</span>}
+                                  {!bucket.custom && projectGroups.length > 0 && (
+                                    <span className="ml-auto text-[11px] text-muted">{t("Theo Role", "By Role")}</span>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                            {!collapsed &&
+                              (list.length > 0 ? (
+                                list.map((server) => {
                                   const specParts = [
                                     server.cpu ? `${server.cpu}C` : "",
                                     server.ram_gb ? `${server.ram_gb}G` : "",
@@ -469,12 +484,12 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
                                   return (
                                     <tr
                                       key={server.id}
-                                      className={`cursor-pointer select-none ${server.id === selected ? "is-selected" : ""}`}
+                                      className={`cursor-pointer select-none bg-surface ${server.id === selected ? "is-selected" : ""}`}
                                       onClick={() => setSelected(server.id === selected ? "" : server.id)}
                                       onDoubleClick={() => navigate(`/servers/${server.id}`)}
                                     >
                                       <th>
-                                        <span className="flex w-full items-center gap-2 pr-2 font-semibold">
+                                        <span className="flex w-full items-center gap-2 pr-2 font-medium">
                                           <Icon name={serverRoleIcon(server.role)} size={14} className="flex-none text-muted" />
                                           <span className="min-w-0 truncate">{server.name}</span>
                                           {troubled.has(server.id) && (
@@ -528,21 +543,21 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
                                       </td>
                                     </tr>
                                   );
-                                })}
-                              </tbody>
-                            </table>
-                          </div>
-                          ) : (
-                            <p className="px-4 py-3 text-[12.5px] text-muted">
-                              {t("Chưa có server nào trong nhóm này. Chọn nhóm trực tiếp ở cột Nhóm của server bất kỳ.", "No servers in this group yet. Assign any server using its Group dropdown.")}
-                            </p>
-                          )
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
+                                })
+                              ) : (
+                                <tr>
+                                  <td colSpan={colSpan} className="!h-auto !py-2.5 text-[12.5px] text-muted">
+                                    {t("Chưa có server nào trong nhóm này. Chọn nhóm trực tiếp ở cột Nhóm của server bất kỳ.", "No servers in this group yet. Assign any server using its Group dropdown.")}
+                                  </td>
+                                </tr>
+                              ))}
+                          </tbody>
+                        );
+                      })}
+                    </table>
+                  </div>
+                );
+              })() : (
               <div className={embedded ? "overflow-x-auto" : "table-scroll scroll-hover"}>
                 <table
                   className={`table server-table ${current ? "is-compact" : ""} ${effectiveHidden
@@ -570,6 +585,7 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
                       <SortTh col="vmid" sort={sort} onSort={toggleSort} className="col-vmid w-[7%]">VMID</SortTh>
                       <SortTh col="project" sort={sort} onSort={toggleSort} className="col-proj w-[10%]">{t("Dự án", "Project")}</SortTh>
                       <SortTh col="role" sort={sort} onSort={toggleSort} className="col-func w-[8%]">{t("Chức năng", "Role")}</SortTh>
+                      <th className="col-services w-[16%]">{t("Dịch vụ", "Services")}</th>
                       <SortTh col="env" sort={sort} onSort={toggleSort} className="col-env w-[8%]">{t("Môi trường", "Env")}</SortTh>
                       <SortTh col="owner" sort={sort} onSort={toggleSort} className="col-own w-[9%]">Owner</SortTh>
                       <SortTh col="bo" sort={sort} onSort={toggleSort} className="col-bo w-[9%]">BO</SortTh>
@@ -590,7 +606,7 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
                         groupCount > 0 && (
                           <tr key={`${server.project_id}g`} className="group-row">
                             <td />
-                            <th colSpan={11}>
+                            <th colSpan={12}>
                               <span className="group-name">
                                 <b>{server.project_name}</b>{" "}
                                 <span className="text-muted">
@@ -651,6 +667,9 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
                             {server.project_name}
                           </td>
                           <td className="col-func">{server.role}</td>
+                          <td className="col-services">
+                            {server.services ? <ServiceTags value={server.services} limit={3} /> : "—"}
+                          </td>
                           <td className="col-env">
                             <span className="tag">{ENVIRONMENTS[server.environment]}</span>
                           </td>
@@ -864,14 +883,16 @@ const GROUP_ICON_OPTIONS: { id: IconName; label: string }[] = [
   { id: "server", label: "Server" },
   { id: "cluster", label: "Cluster / K8s" },
   { id: "database", label: "Database" },
+  { id: "firewall", label: "Firewall" },
   { id: "balance", label: "Load Balancer" },
+  { id: "monitor", label: "Monitoring" },
+  { id: "shield", label: "Security" },
+  { id: "cpu", label: "GPU / Compute" },
   { id: "cache", label: "Cache" },
   { id: "queue", label: "Queue" },
   { id: "storage", label: "Storage" },
   { id: "cloud", label: "Cloud" },
-  { id: "shield", label: "Security" },
-  { id: "terminal", label: "App / Worker" },
-  { id: "activity", label: "Monitoring" },
+  { id: "terminal", label: "Automation / App" },
   { id: "layers", label: "General" },
 ];
 
@@ -941,7 +962,7 @@ function ServerGroupsDialog({
         </p>
 
         {/* Add / Edit form */}
-        <form onSubmit={submit} className="flex flex-col gap-3 rounded-lg border border-border bg-subtle/40 p-3.5">
+        <form onSubmit={submit} className="flex flex-col gap-3 rounded-lg border border-border bg-subtle p-3.5">
           <div className="flex items-center justify-between">
             <span className="text-[12.5px] font-semibold">
               {editing ? t(`Đang sửa: ${editing.name}`, `Editing: ${editing.name}`) : t("Tạo nhóm mới", "Create new group")}

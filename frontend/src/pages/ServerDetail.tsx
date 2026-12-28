@@ -1,13 +1,14 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
-import { api } from "../api/client";
+import { api, saveFile } from "../api/client";
 import { useIssues, useNetworks, usePrefixes, useProjects, useRefresh, useServers } from "../api/queries";
-import type { AuditEntry, LinkedServer, ProjectSecurityGroup, ProjectSubnet, RevealedSecret, SecretAccess, SecretInfo, SecretKind, ServerDetail as Detail } from "../api/types";
+import type { AuditEntry, LinkedServer, NewSecret, ProjectSecurityGroup, ProjectSubnet, RevealedSecret, SecretAccess, SecretInfo, SecretKind, ServerDetail as Detail } from "../api/types";
 import { Attachments } from "../components/Attachments";
 import { History } from "../components/History";
 import { Icon } from "../components/Icon";
 import { ReviewButton, ServerStatusLabel, formatStorage, serverRoleIcon, useServer } from "../components/ServerPanel";
+import { ServiceTags } from "../components/ServiceTagsInput";
 import { toast } from "../components/toast";
 import {
   ActionButton,
@@ -30,6 +31,7 @@ import {
   TextField,
 } from "../components/ui";
 import { serverBandwidthLabel } from "../lib/bandwidth";
+import { copyText } from "../lib/clipboard";
 import { ago, date, dateTime, number } from "../lib/format";
 import { useI18n, useT } from "../lib/i18n";
 import { contains } from "../lib/ip";
@@ -183,7 +185,7 @@ export function ServerDetail() {
         </div>
 
         {(issues.length > 0 || (editable && server.status === "retired" && releasable > 0)) && (
-          <div className="flex flex-wrap items-center gap-3 border-t border-border bg-subtle/40 px-5 py-2.5">
+          <div className="flex flex-wrap items-center gap-3 border-t border-border bg-subtle px-5 py-2.5">
             {issues.map((issue) => (
               <Status key={issue.issue} tone="warn">
                 {issueText[issue.issue]}
@@ -231,7 +233,7 @@ export function ServerDetail() {
         {tab === "overview" && <OverviewTab detail={query.data} editable={editable} />}
         {tab === "network" && <NetworkTab detail={query.data} />}
         {tab === "links" && <LinksTab detail={query.data} />}
-        {tab === "secrets" && secrets && <SecretsTab server={server.id} projectId={server.project_id} />}
+        {tab === "secrets" && secrets && <SecretsTab key={server.id} server={server.id} serverIp={server.primary_ip} projectId={server.project_id} />}
         {tab === "history" && editable && <HistoryTab server={server.id} />}
       </div>
     </div>
@@ -263,7 +265,9 @@ function OverviewTab({ detail: { server, disks }, editable }: { detail: Detail; 
         <div className="proj-stat">
           <div className="proj-stat__head">
             <span>CPU</span>
-            <Icon name="cpu" size={15} />
+            <span className="proj-stat__icon">
+              <Icon name="cpu" size={14} />
+            </span>
           </div>
           <div className="proj-stat__val mono">{server.cpu ? `${number(server.cpu)} vCPU` : "—"}</div>
           <div className="proj-stat__sub truncate">{server.os || t("Chưa khai báo OS", "OS not set")}</div>
@@ -271,7 +275,9 @@ function OverviewTab({ detail: { server, disks }, editable }: { detail: Detail; 
         <div className="proj-stat">
           <div className="proj-stat__head">
             <span>RAM</span>
-            <Icon name="layers" size={15} />
+            <span className="proj-stat__icon">
+              <Icon name="layers" size={14} />
+            </span>
           </div>
           <div className="proj-stat__val mono">{server.ram_gb ? `${number(server.ram_gb)} GB` : "—"}</div>
           <div className="proj-stat__sub truncate">
@@ -283,7 +289,9 @@ function OverviewTab({ detail: { server, disks }, editable }: { detail: Detail; 
         <div className="proj-stat">
           <div className="proj-stat__head">
             <span>{t("Lưu trữ", "Storage")}</span>
-            <Icon name="storage" size={15} />
+            <span className="proj-stat__icon">
+              <Icon name="storage" size={14} />
+            </span>
           </div>
           <div className="proj-stat__val mono">{totalDiskGb > 0 ? formatStorage(totalDiskGb) : "—"}</div>
           <div className="proj-stat__sub">
@@ -295,7 +303,9 @@ function OverviewTab({ detail: { server, disks }, editable }: { detail: Detail; 
         <div className="proj-stat">
           <div className="proj-stat__head">
             <span>{t("Băng thông & Zone", "Bandwidth & Zone")}</span>
-            <Icon name="activity" size={15} />
+            <span className="proj-stat__icon">
+              <Icon name="activity" size={14} />
+            </span>
           </div>
           <div className="proj-stat__val mono truncate">{bandwidth || "—"}</div>
           <div className="proj-stat__sub truncate">
@@ -317,6 +327,11 @@ function OverviewTab({ detail: { server, disks }, editable }: { detail: Detail; 
             <Row label={t("Nguồn", "Source")}>{server.source}</Row>
             <Row label="VMID" mono>{server.vmid}</Row>
             <Row label={t("Hệ điều hành", "Operating system")}>{server.os}</Row>
+            {server.services && (
+              <Row label={t("Dịch vụ đang chạy", "Running services")}>
+                <ServiceTags value={server.services} />
+              </Row>
+            )}
             <Row label="CPU / RAM">{[unit(server.cpu, t("nhân", "cores")), unit(server.ram_gb, "GB")].filter(Boolean).join(" · ")}</Row>
             {!!server.gpu && <Row label="GPU">{[server.gpu, unit(server.gpu_ram_gb, "GB RAM")].filter(Boolean).join(", ")}</Row>}
             <Row label={t("Băng thông", "Bandwidth")}>{bandwidth}</Row>
@@ -785,7 +800,57 @@ function HistoryTab({ server }: { server: string }) {
 /** Seconds a revealed value stays on screen. */
 const VISIBLE_FOR = 30;
 
-function SecretsTab({ server, projectId }: { server: string; projectId: string }) {
+function CopyCredential({ value, label }: { value: string; label: string }) {
+  const t = useT();
+  // The shared CopyButton includes short values in its toast.
+  return (
+    <Button
+      small
+      aria-label={label}
+      onClick={async () => {
+        const copied = await copyText(value);
+        toast(copied ? t("Đã chép", "Copied") : t("Hãy chọn và chép bằng tay.", "Please select and copy manually."));
+      }}
+    >
+      <Icon name="copy" size={13} />
+      {t("Sao chép", "Copy")}
+    </Button>
+  );
+}
+
+function CredentialValue({ secret, shown }: { secret: SecretInfo; shown: RevealedSecret }) {
+  const t = useT();
+  const multiline = secret.kind === "ssh_key" || secret.kind === "certificate" || /[\r\n]/.test(shown.value);
+  const slug = secret.label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "credential";
+  const filename = shown.file_name || `${slug}.pem`;
+  return (
+    <div className="flex flex-col gap-2 py-1">
+      <div className="flex flex-wrap items-start gap-2">
+        {multiline ? (
+          <pre className="mono max-h-48 min-w-0 flex-1 overflow-auto rounded-md border border-border bg-subtle p-2.5 text-[11.5px] select-all">{shown.value}</pre>
+        ) : (
+          <span className="mono min-w-0 flex-1 break-all whitespace-pre-wrap select-all">{shown.value}</span>
+        )}
+        <CopyCredential value={shown.value} label={t("Sao chép giá trị", "Copy value")} />
+        {multiline && (
+          <Button small title={filename} onClick={() => saveFile(new Blob([shown.value], { type: "text/plain;charset=utf-8" }), filename)}>
+            <Icon name="download" size={13} />
+            {t("Tải xuống", "Download")} {filename.match(/\.[a-z0-9]+$/i)?.[0] ?? ""}
+          </Button>
+        )}
+      </div>
+      {shown.passphrase && (
+        <div className="flex items-center gap-2 border-t border-border pt-2">
+          <span className="font-medium">Passphrase</span>
+          <span className="mono min-w-0 flex-1 break-all whitespace-pre-wrap select-all">{shown.passphrase}</span>
+          <CopyCredential value={shown.passphrase} label={t("Sao chép passphrase", "Copy passphrase")} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SecretsTab({ server, serverIp, projectId }: { server: string; serverIp: string | null; projectId: string }) {
   const { lang, t } = useI18n();
   const kinds = secretKinds(lang);
   const { canViewSecrets, canEditSecrets, user } = useMe();
@@ -801,7 +866,7 @@ function SecretsTab({ server, projectId }: { server: string; projectId: string }
   });
   const [editing, setEditing] = useState<SecretInfo | "new" | null>(null);
   const [revealing, setRevealing] = useState<SecretInfo | null>(null);
-  const [shown, setShown] = useState<{ id: string; value: string; left: number } | null>(null);
+  const [shown, setShown] = useState<(RevealedSecret & { id: string; left: number }) | null>(null);
   const reload = () =>
     Promise.all([client.invalidateQueries({ queryKey: ["secrets", server] }), client.invalidateQueries({ queryKey: ["secret-log", server] })]);
 
@@ -817,7 +882,7 @@ function SecretsTab({ server, projectId }: { server: string; projectId: string }
         <div className="profile-card__body">
           <Empty title={t("Cần bật xác thực hai lớp", "Two-factor authentication required")}>
             {t(
-              "Mật khẩu server chỉ mở được khi tài khoản của bạn có xác thực hai lớp.",
+              "Thông tin đăng nhập chỉ mở được khi tài khoản của bạn có xác thực hai lớp.",
               "Server credentials can only be viewed when two-factor authentication is enabled on your account.",
             )}
             <Link className="btn btn--primary" to="/profile">
@@ -836,7 +901,7 @@ function SecretsTab({ server, projectId }: { server: string; projectId: string }
             <h2>{t("Thông tin đăng nhập", "Credentials")}</h2>
             <p>
               {t(
-                "Mỗi lần hiện mật khẩu đều cần mã hai lớp và được ghi lại, kèm tên bạn và thời gian.",
+                "Mỗi lần xem thông tin đăng nhập đều cần mã hai lớp và được ghi lại, kèm tên bạn và thời gian.",
                 "Every reveal requires a 2FA code and is logged with your name and timestamp.",
               )}
             </p>
@@ -853,11 +918,11 @@ function SecretsTab({ server, projectId }: { server: string; projectId: string }
             {(secrets) =>
               secrets.length ? (
                 <div className="overflow-x-auto px-4 pb-2">
-                  <table className="table table--wrap min-w-[600px]">
+                  <table className="table table--wrap min-w-[720px]">
                     <thead>
                       <tr>
-                        <th className="w-[20%]">{t("Tên", "Label")}</th>
-                        <th className="w-[18%]">{t("Tài khoản", "Username")}</th>
+                        <th className="w-[31%]">{t("Tên", "Label")}</th>
+                        <th className="w-[16%]">{t("Tài khoản", "Username")}</th>
                         <th>{t("Giá trị", "Value")}</th>
                         <th className="w-[14%]">{t("Đổi lần cuối", "Last changed")}</th>
                         <th className="w-[150px]">
@@ -866,59 +931,71 @@ function SecretsTab({ server, projectId }: { server: string; projectId: string }
                       </tr>
                     </thead>
                     <tbody>
-                      {secrets.map((secret) => (
-                        <tr key={secret.id}>
-                          <th>
-                            {secret.label}
-                            <br />
-                            <span className="font-normal text-muted">{kinds[secret.kind]}</span>
-                          </th>
-                          <td className="mono">{secret.username}</td>
-                          <td className="mono">
-                            {shown?.id === secret.id ? (
-                              <div className="swap flex flex-col gap-1.5">
-                                <span className="break-all whitespace-pre-wrap select-all">{shown.value}</span>
-                                <span className="meter" role="timer" aria-label={t(`Ẩn sau ${shown.left} giây`, `Hiding in ${shown.left}s`)}>
-                                  <i style={{ width: `${(shown.left / VISIBLE_FOR) * 100}%` }} />
-                                </span>
-                              </div>
-                            ) : (
-                              "••••••••••"
+                      {secrets.map((secret) => {
+                        const revealed = shown?.id === secret.id ? shown : null;
+                        const endpoint = secret.host || (secret.kind === "db_account" ? serverIp : "");
+                        const details = [
+                          secret.db_engine,
+                          secret.database_name && `schema: ${secret.database_name}`,
+                          secret.file_name,
+                          `${endpoint ?? ""}${secret.port ? `:${secret.port}` : ""}`,
+                        ].filter(Boolean);
+                        return (
+                          <Fragment key={secret.id}>
+                            <tr>
+                              <th scope="row" className="[overflow-wrap:anywhere]">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {secret.label}
+                                  <span className="tag font-normal">{kinds[secret.kind]}</span>
+                                  {secret.has_passphrase && <span className="tag font-normal">Passphrase</span>}
+                                </div>
+                                {!!details.length && (
+                                  <div className="mt-1 flex flex-wrap gap-1 font-normal">
+                                    {details.map((detail, index) => (
+                                      <span key={index} className="tag mono !whitespace-normal">{detail}</span>
+                                    ))}
+                                  </div>
+                                )}
+                                {secret.note && <div className="mt-1 text-xs font-normal whitespace-pre-wrap text-muted">{secret.note}</div>}
+                              </th>
+                              <td className="mono break-all">{secret.username || "—"}</td>
+                              <td className="mono">
+                                {revealed ? (
+                                  <div className="flex flex-col gap-1" role="timer">
+                                    {t(`Ẩn sau ${revealed.left} giây`, `Hiding in ${revealed.left}s`)}
+                                    <span className="meter"><i style={{ width: `${(revealed.left / VISIBLE_FOR) * 100}%` }} /></span>
+                                  </div>
+                                ) : "••••••••••"}
+                              </td>
+                              <td>{date(secret.updated_at)}</td>
+                              <td>
+                                <div className="cluster justify-end">
+                                  {revealed ? (
+                                    <Button small onClick={() => setShown(null)}>{t("Ẩn", "Hide")}</Button>
+                                  ) : (
+                                    <>
+                                      {mayView && <Button small onClick={() => setRevealing(secret)}>{t("Hiện", "Reveal")}</Button>}
+                                      {mayEdit && <Button small onClick={() => setEditing(secret)}>{t("Sửa", "Edit")}</Button>}
+                                    </>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                            {revealed && (
+                              <tr>
+                                <td colSpan={5}><CredentialValue secret={secret} shown={revealed} /></td>
+                              </tr>
                             )}
-                          </td>
-                          <td>{date(secret.updated_at)}</td>
-                          <td>
-                            <div className="cluster justify-end">
-                              {shown?.id === secret.id ? (
-                                <>
-                                  <CopyButton small value={shown.value} />
-                                  <Button small onClick={() => setShown(null)}>
-                                    {t("Ẩn", "Hide")}
-                                  </Button>
-                                </>
-                              ) : (
-                                mayView && (
-                                  <Button small onClick={() => setRevealing(secret)}>
-                                    {t("Hiện", "Reveal")}
-                                  </Button>
-                                )
-                              )}
-                              {mayEdit && shown?.id !== secret.id && (
-                                <Button small onClick={() => setEditing(secret)}>
-                                  {t("Sửa", "Edit")}
-                                </Button>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
+                          </Fragment>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
               ) : (
                 <div className="p-5">
                   <Empty title={t("Chưa lưu thông tin đăng nhập nào", "No credentials saved yet")}>
-                    {t("Mật khẩu và khóa SSH được mã hóa trước khi lưu.", "Passwords and SSH keys are encrypted before saving.")}
+                    {t("Thông tin đăng nhập được mã hóa trước khi lưu.", "Credentials are encrypted before saving.")}
                   </Empty>
                 </div>
               )
@@ -952,8 +1029,8 @@ function SecretsTab({ server, projectId }: { server: string; projectId: string }
             submit={t("Hiện", "Reveal")}
             actions={<Button onClick={() => setRevealing(null)}>{t("Hủy", "Cancel")}</Button>}
             onSubmit={async (values) => {
-              const { value } = await api<RevealedSecret>("POST", `/secrets/${revealing.id}/reveal`, values);
-              setShown({ id: revealing.id, value, left: VISIBLE_FOR });
+              const revealed = await api<RevealedSecret>("POST", `/secrets/${revealing.id}/reveal`, values);
+              setShown({ id: revealing.id, ...revealed, left: VISIBLE_FOR });
               setRevealing(null);
               await reload();
             }}
@@ -968,6 +1045,7 @@ function SecretsTab({ server, projectId }: { server: string; projectId: string }
       {editing && (
         <SecretDialog
           path={path}
+          serverIp={serverIp}
           secret={editing === "new" ? null : editing}
           onClose={() => setEditing(null)}
           onDone={async () => {
@@ -980,19 +1058,56 @@ function SecretsTab({ server, projectId }: { server: string; projectId: string }
   );
 }
 
-function SecretDialog(props: { path: string; secret: SecretInfo | null; onClose: () => void; onDone: () => Promise<unknown> }) {
+const DB_ENGINES = ["PostgreSQL", "MySQL", "MariaDB", "Apache Doris", "ClickHouse", "Oracle", "SQL Server", "MongoDB", "Redis", "Elasticsearch"];
+const KEY_EXTENSIONS = ".pem,.key,.crt,.pub,.ppk";
+
+function SecretDialog(props: {
+  path: string;
+  serverIp: string | null;
+  secret: SecretInfo | null;
+  onClose: () => void;
+  onDone: () => Promise<unknown>;
+}) {
   const { lang, t } = useI18n();
   const kinds = secretKinds(lang);
-  const { secret, onDone } = props;
+  const { secret, serverIp, onDone } = props;
   const [kind, setKind] = useState<SecretKind>(secret?.kind ?? "password");
-  const value = {
-    label: kind === "other" ? t("Giá trị", "Value") : kinds[kind],
-    name: "value",
-    required: !secret,
-    hint: secret ? t("Để trống nếu không đổi.", "Leave blank to keep unchanged.") : undefined,
-  };
+  const [fileName, setFileName] = useState(secret?.file_name ?? "");
+  const [content, setContent] = useState("");
+  const [reading, setReading] = useState(false);
+  const [clearPassphrase, setClearPassphrase] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const database = kind === "db_account";
+  const ssh = kind === "ssh_key";
+  const file = ssh || kind === "certificate";
+  const keepHint = secret ? t("Để trống nếu không đổi.", "Leave blank to keep unchanged.") : undefined;
+  const value = { name: "value", required: !secret, hint: keepHint };
+
+  async function readFile(selected: File) {
+    if (!KEY_EXTENSIONS.split(",").some((ext) => selected.name.toLowerCase().endsWith(ext))) {
+      return toast(t("Định dạng tệp không được hỗ trợ.", "Unsupported file type."));
+    }
+    if (!selected.size || selected.size > 65_536) {
+      return toast(t("Tệp phải có nội dung và không quá 64 KiB.", "Choose a nonempty file up to 64 KiB."));
+    }
+    setReading(true);
+    try {
+      const text = await selected.text();
+      if (text.includes("\u0000") || text.includes("\uFFFD")) {
+        return toast(t("Hãy chọn tệp văn bản UTF-8.", "Choose a UTF-8 text file."));
+      }
+      setContent(text);
+      setFileName(selected.name);
+    } catch {
+      toast(t("Không đọc được tệp.", "Could not read the file."));
+    } finally {
+      setReading(false);
+    }
+  }
+
   return (
     <Dialog
+      wide
       title={secret ? t(`Sửa ${secret.label}`, `Edit ${secret.label}`) : t("Thêm thông tin đăng nhập", "Add credential")}
       onClose={props.onClose}
     >
@@ -1000,25 +1115,173 @@ function SecretDialog(props: { path: string; secret: SecretInfo | null; onClose:
         submit={t("Lưu", "Save")}
         actions={<Button onClick={props.onClose}>{t("Hủy", "Cancel")}</Button>}
         onSubmit={async (values) => {
+          if (reading) throw new Error(t("Vui lòng đợi đọc xong tệp.", "Please wait for the file to load."));
+          const input: NewSecret = {
+            kind,
+            label: values.label ?? "",
+            username: values.username ?? secret?.username ?? "",
+            db_engine: values.db_engine,
+            database_name: values.database_name,
+            host: values.host,
+            port: values.port,
+            file_name: values.file_name,
+            note: values.note,
+            // FormData normalizes textarea line endings. Keep uploaded content intact.
+            value: file ? content : values.value ?? "",
+            passphrase: clearPassphrase ? "" : values.passphrase || undefined,
+          };
           if (secret) {
-            await api("PATCH", `/secrets/${secret.id}`, { ...values, value: values.value || null, version: secret.version });
-          } else await api("POST", props.path, values);
+            await api("PATCH", `/secrets/${secret.id}`, { ...input, value: input.value || null, version: secret.version });
+          } else await api("POST", props.path, input);
           toast(t("Đã lưu", "Saved"));
           await onDone();
         }}
       >
-        {!secret && (
-          <SelectField label={t("Loại", "Type")} name="kind" value={kind} onChange={(event) => setKind(event.target.value as SecretKind)}>
-            {Object.entries(kinds).map(([key, name]) => (
-              <option key={key} value={key}>
-                {name}
-              </option>
-            ))}
+        <div className="grid gap-3.5 sm:grid-cols-2">
+          <SelectField
+            label={t("Loại", "Type")}
+            name="kind"
+            value={kind}
+            disabled={!!secret || reading}
+            onChange={(event) => {
+              setKind(event.target.value as SecretKind);
+              setFileName("");
+              setContent("");
+            }}
+          >
+            {Object.entries(kinds).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
           </SelectField>
+          <Field label={t("Tên", "Label")} name="label" defaultValue={secret?.label} placeholder={t("vd: SSH quản trị", "e.g. Admin SSH")} required maxLength={200} />
+        </div>
+        {database && (
+          <div className="grid gap-3.5 sm:grid-cols-2">
+            <Field
+              label={t("Hệ quản trị CSDL", "DB engine")}
+              name="db_engine"
+              list="db-engines"
+              defaultValue={secret?.db_engine}
+              placeholder={t("Chọn hoặc nhập tên", "Select or type a name")}
+              maxLength={80}
+            />
+            <datalist id="db-engines">
+              {DB_ENGINES.map((engine) => <option key={engine} value={engine} />)}
+            </datalist>
+            <Field
+              label={t("Cơ sở dữ liệu / Schema", "Database / Schema")}
+              name="database_name"
+              defaultValue={secret?.database_name}
+              placeholder={t("vd: dms_prod / public", "e.g. dms_prod / public")}
+              maxLength={200}
+            />
+          </div>
         )}
-        <Field label={t("Tên", "Label")} name="label" defaultValue={secret?.label} placeholder={t("vd: SSH quản trị", "e.g. Admin SSH")} required maxLength={100} />
-        <Field label={t("Tài khoản", "Username")} name="username" defaultValue={secret?.username} className="mono" autoComplete="off" maxLength={200} />
-        {kind === "password" ? <Field {...value} type="password" autoComplete="new-password" /> : <TextField {...value} autoComplete="off" spellCheck={false} />}
+        {file && (
+          <div className="grid items-end gap-3.5 sm:grid-cols-2">
+            <Field
+              label={t("Tên tệp", "File name")}
+              name="file_name"
+              value={fileName}
+              onChange={(event) => setFileName(event.target.value)}
+              placeholder={t("vd: prod-doris.pem", "e.g. prod-doris.pem")}
+              maxLength={200}
+              disabled={reading}
+            />
+            <input
+              hidden
+              ref={fileInput}
+              type="file"
+              accept={KEY_EXTENSIONS}
+              onChange={(event) => {
+                const selected = event.target.files?.[0];
+                event.target.value = "";
+                if (selected) void readFile(selected);
+              }}
+            />
+            <div className="flex flex-col gap-1">
+              <span className="text-xs text-muted">.pem, .key, .crt, .pub, .ppk · 64 KiB</span>
+              <Button disabled={reading} onClick={() => fileInput.current?.click()}>
+                <Icon name="upload" size={14} />
+                {t("Tải tệp lên", "Upload file")}
+              </Button>
+            </div>
+          </div>
+        )}
+        {kind !== "certificate" && (
+          <div className="grid gap-3.5 sm:grid-cols-2">
+            {!file && (
+              <Field
+                key={kind}
+                label={t("Máy chủ / Endpoint", "Host / Endpoint")}
+                name="host"
+                defaultValue={secret?.host ?? (database ? serverIp ?? "" : "")}
+                placeholder={database ? serverIp ?? undefined : undefined}
+                maxLength={200}
+                autoComplete="off"
+              />
+            )}
+            {kind !== "api_key" && (
+              <Field
+                label={t("Cổng", "Port")}
+                name="port"
+                defaultValue={secret?.port}
+                placeholder={database ? t("vd: 5432, 3306, 9030", "e.g. 5432, 3306, 9030") : ssh ? t("vd: 22", "e.g. 22") : undefined}
+                maxLength={20}
+                className="mono"
+              />
+            )}
+            <Field
+              label={kind === "api_key" ? t("Tài khoản / Client ID", "Username / Client ID") : t("Tài khoản", "Username")}
+              name="username"
+              defaultValue={secret?.username}
+              className="mono"
+              autoComplete="off"
+              maxLength={200}
+            />
+            {!file && kind !== "other" && (
+              <Field {...value} key={kind + "-value"} label={kind === "api_key" ? kinds.api_key : kinds.password} type="password" autoComplete="new-password" />
+            )}
+          </div>
+        )}
+        {file && (
+          <TextField
+            {...value}
+            label={ssh ? t("Khóa riêng / Nội dung PEM", "Private key / PEM content") : t("Chứng chỉ / Nội dung PEM", "Certificate / PEM content")}
+            value={content}
+            onChange={(event) => setContent(event.target.value)}
+            rows={9}
+            style={{ height: "auto", fontFamily: "var(--font-mono)", fontSize: "12px" }}
+            autoComplete="off"
+            spellCheck={false}
+            disabled={reading}
+          />
+        )}
+        {ssh && (
+          <div className="flex flex-col gap-2">
+            <Field
+              label={t("Passphrase (tùy chọn)", "Passphrase (optional)")}
+              type="password"
+              name="passphrase"
+              autoComplete="new-password"
+              hint={clearPassphrase ? undefined : keepHint}
+              maxLength={500}
+              disabled={clearPassphrase}
+            />
+            {secret?.has_passphrase && (
+              <label className="flex items-center gap-2">
+                <input type="checkbox" checked={clearPassphrase} onChange={(event) => setClearPassphrase(event.target.checked)} />
+                {t("Xóa passphrase hiện tại", "Clear current passphrase")}
+              </label>
+            )}
+          </div>
+        )}
+        {kind === "other" && <TextField {...value} label={t("Giá trị", "Value")} autoComplete="off" spellCheck={false} />}
+        <TextField
+          label={database ? t("Ghi chú / Quyền hạn", "Note / Permissions") : t("Ghi chú", "Note")}
+          name="note"
+          defaultValue={secret?.note}
+          placeholder={database ? t("vd: read-write, schema owner", "e.g. read-write, schema owner") : undefined}
+          maxLength={500}
+        />
       </Form>
       {secret && (
         <div className="border-t border-border pt-3.5">

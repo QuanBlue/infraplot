@@ -23,7 +23,7 @@ import { number } from "../lib/format";
 import { useI18n, useLang, useT } from "../lib/i18n";
 import type { Tone } from "../lib/labels";
 import { Dropdown, type DropdownOption, optionsFromChildren } from "./Dropdown";
-import { Icon } from "./Icon";
+import { Icon, Logo } from "./Icon";
 
 export { Dropdown, type DropdownOption };
 import { toast } from "./toast";
@@ -639,17 +639,14 @@ export function Row({ label, children, mono }: { label: ReactNode; children: Rea
   );
 }
 
-/** The logo with its link being drawn, centred in whatever space is waiting. */
+/** The Monolith IP brand mark pulsing gently, centred in whatever space is waiting. */
 export function Loading() {
   const t = useT();
   return (
     <div role="status" className="loading">
-      <svg width={40} height={40} viewBox="0 0 32 32" aria-hidden="true">
-        <path className="loading-track" d="M15 10h7v7" />
-        <path className="loading-link" d="M15 10h7v7" pathLength={1} />
-        <rect x="5" y="5" width="10" height="10" rx="2" />
-        <rect className="loading-end" x="17" y="17" width="10" height="10" rx="2" />
-      </svg>
+      <span className="loading-mark">
+        <Logo size={42} animated />
+      </span>
       <span>{t("Đang tải…", "Loading…")}</span>
     </div>
   );

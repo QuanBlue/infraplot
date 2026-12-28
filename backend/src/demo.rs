@@ -59,7 +59,7 @@ const PROJECTS: &[Project] = &[
     ("DEVOPS", "Git và CI/CD", 1, 1, 3, "PostgreSQL", &["cache", "storage"], false, false),
     ("CALL", "Tổng đài", 6, 1, 2, "MySQL", &["queue"], false, true),
     ("LMS", "Đào tạo trực tuyến", 7, 1, 2, "MySQL", &["cache", "storage"], true, true),
-    ("IOT", "Giám sát thiết bị", 0, 1, 3, "PostgreSQL", &["queue"], false, false),
+    ("IOT", "Giám sát thiết bị", 0, 1, 3, "MongoDB", &["queue"], false, false),
     ("TMS", "Quản lý vận tải", 2, 1, 2, "PostgreSQL", &["cache"], true, false),
 ];
 
@@ -120,7 +120,7 @@ const SERVERS: &[Written] = &[
     ("WMS", "wms-app-01", "Ứng dụng", "20.41", 8080, "API", &["wms-db-01"]),
     ("WMS", "wms-app-02", "Ứng dụng", "20.42", 0, "", &["wms-db-01"]),
     ("WMS", "wms-app-old", "Ứng dụng", "20.40", 8080, "API", &[]),
-    ("PAY", "pay-db-01", "Database", "30.13", 3306, "MySQL", &[]),
+    ("PAY", "pay-db-01", "Database", "30.13", 3306, "MariaDB", &[]),
     ("PAY", "pay-app-01", "Ứng dụng", "20.52", 8443, "HTTPS", &["pay-db-01"]),
     ("INFRA", "backup-01", "Backup", "20.5", 22, "SSH", &[]),
     ("INFRA", "monitor-01", "Giám sát", "20.6", 3000, "Dashboard", &[]),
@@ -178,6 +178,7 @@ fn samples() -> Vec<Sample> {
             };
             let port = match engine {
                 "MySQL" => 3306,
+                "MongoDB" => 27017,
                 "Oracle" => 1521,
                 _ => 5432,
             };
@@ -185,6 +186,7 @@ fn samples() -> Vec<Sample> {
             for &helper in helpers.iter().filter(|_| !test) {
                 let (role, port, service) = match helper {
                     "cache" => ("Cache", 6379, "Redis"),
+                    "queue" if project == "IOT" => ("Hàng đợi", 9092, "Kafka"),
                     "queue" => ("Hàng đợi", 5672, "RabbitMQ"),
                     "search" => ("Tìm kiếm", 9200, "Elasticsearch"),
                     _ => ("Lưu trữ file", 9000, "MinIO"),
@@ -355,6 +357,17 @@ pub async fn load(cipher: &Cipher, db: &PgPool) -> ApiResult<()> {
                 _ => ServerStatus::Active,
             },
             os: if index % 4 == 3 { "Debian 13" } else { "Ubuntu 24.04" }.into(),
+            services: match sample.role {
+                "Web server" if sample.name == "proxy-01" => "HAProxy, Keepalived",
+                "Web server" => "Nginx, Node.js",
+                "Ứng dụng" => "Node.js, Docker",
+                "Hàng đợi" if sample.service == "RabbitMQ" => "RabbitMQ, Redis",
+                "Giám sát" => "Prometheus, Grafana, Loki, Zabbix",
+                "VPN" => "OpenVPN",
+                "Backup" => "Restic, OpenSSH",
+                _ => sample.service,
+            }
+            .into(),
             cpu: Some(cpu),
             ram_gb: Some(ram_gb),
             disk_gb: Some(disk_gb),

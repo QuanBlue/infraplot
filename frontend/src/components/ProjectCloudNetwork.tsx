@@ -273,7 +273,7 @@ export function ProjectCloudNetwork({ project, editable }: { project: ProjectRow
                         toggleVpc(vpc.id);
                       }
                     }}
-                    className={`flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 cursor-pointer select-none md:grid md:grid-cols-[minmax(0,1fr)_148px_124px_108px_auto] ${expanded ? "border-b border-border bg-subtle/40" : "hover:bg-subtle/35"}`}
+                    className={`flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 cursor-pointer select-none md:grid md:grid-cols-[minmax(0,1fr)_148px_124px_108px_auto] ${expanded ? "border-b border-border bg-subtle" : "hover:bg-hover"}`}
                   >
                     {/* Col 1: Identity */}
                     <div className="flex min-w-0 flex-1 items-start gap-2.5">
@@ -327,7 +327,7 @@ export function ProjectCloudNetwork({ project, editable }: { project: ProjectRow
 
                     {/* Col 4: Subnets count */}
                     <div className="flex items-center">
-                      <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-subtle/60 px-2 py-0.5 text-[12px] text-muted tabular-nums">
+                      <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-subtle px-2 py-0.5 text-[12px] text-muted tabular-nums">
                         <span>{t("Subnet", "Subnets")}</span>
                         <b className="mono text-text">{subnetCount}</b>
                       </span>
@@ -364,7 +364,7 @@ export function ProjectCloudNetwork({ project, editable }: { project: ProjectRow
                   {expanded && (
                     <div className="flex flex-col gap-3 p-4">
                       {vpc.subnets && (
-                        <div className="rounded-md border border-border bg-subtle/40 px-3 py-2 text-[12px]">
+                        <div className="rounded-md border border-border bg-subtle px-3 py-2 text-[12px]">
                           <span className="font-medium text-muted">Subnets (note): </span>
                           <span className="mono whitespace-pre-wrap">{vpc.subnets}</span>
                         </div>
@@ -592,7 +592,7 @@ export function ProjectCloudNetwork({ project, editable }: { project: ProjectRow
                         toggleSg(sg.id);
                       }
                     }}
-                    className={`flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 cursor-pointer select-none md:grid md:grid-cols-[minmax(0,1fr)_124px_196px_auto] ${expanded ? "border-b border-border bg-subtle/40" : "hover:bg-subtle/35"}`}
+                    className={`flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 cursor-pointer select-none md:grid md:grid-cols-[minmax(0,1fr)_124px_196px_auto] ${expanded ? "border-b border-border bg-subtle" : "hover:bg-hover"}`}
                   >
                     {/* Col 1: Identity (Name, VPC, ID) */}
                     <div className="flex min-w-0 flex-1 items-start gap-2.5">
@@ -647,7 +647,7 @@ export function ProjectCloudNetwork({ project, editable }: { project: ProjectRow
                         className={`inline-flex min-w-[88px] cursor-pointer items-center justify-between gap-1.5 rounded-md border px-2 py-0.5 transition-colors ${
                           expanded && (sgDirTab[sg.id] ?? "inbound") === "inbound"
                             ? "border-accent/50 bg-accent-soft text-accent"
-                            : "border-border bg-subtle/60 text-muted hover:border-border-strong hover:text-text"
+                            : "border-border bg-subtle text-muted hover:border-border-strong hover:text-text"
                         }`}
                       >
                         <span>Inbound</span>
@@ -659,7 +659,7 @@ export function ProjectCloudNetwork({ project, editable }: { project: ProjectRow
                         className={`inline-flex min-w-[94px] cursor-pointer items-center justify-between gap-1.5 rounded-md border px-2 py-0.5 transition-colors ${
                           expanded && sgDirTab[sg.id] === "outbound"
                             ? "border-accent/50 bg-accent-soft text-accent"
-                            : "border-border bg-subtle/60 text-muted hover:border-border-strong hover:text-text"
+                            : "border-border bg-subtle text-muted hover:border-border-strong hover:text-text"
                         }`}
                       >
                         <span>Outbound</span>
@@ -695,7 +695,7 @@ export function ProjectCloudNetwork({ project, editable }: { project: ProjectRow
                   {expanded && (
                     <div className="flex flex-col gap-3.5 p-4">
                       {attached.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border bg-subtle/35 px-3 py-2">
+                        <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border bg-subtle px-3 py-2">
                           <span className="mr-1 text-[11.5px] font-medium text-muted">
                             {t("Server đang gắn:", "Attached servers:")}
                           </span>
@@ -1288,7 +1288,7 @@ function SecurityGroupDialog({
                 return (
                   <div
                     key={idx}
-                    className="flex flex-col gap-2 rounded-lg border border-border bg-subtle/30 p-2.5"
+                    className="flex flex-col gap-2 rounded-lg border border-border bg-subtle p-2.5"
                   >
                     <div className="grid grid-cols-[90px_110px_210px_minmax(0,1fr)_30px] items-center gap-2 max-md:grid-cols-[1fr_1fr_30px]">
                       <Dropdown
@@ -1520,7 +1520,7 @@ function SecurityGroupRulesTable({
                 onMouseDown={startResize}
                 onDoubleClick={() => setBoxHeight(380)}
                 className={`group flex h-3.5 cursor-ns-resize select-none items-center justify-center border-t border-border transition-colors ${
-                  draggingHeight ? "bg-accent-soft" : "bg-subtle/50 hover:bg-hover"
+                  draggingHeight ? "bg-accent-soft" : "bg-subtle hover:bg-hover"
                 }`}
               >
                 <span
@@ -1647,7 +1647,7 @@ function SgServersBadge({ servers }: { servers: ServerRow[] }) {
         className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-[12px] font-medium tabular-nums transition-colors ${
           open
             ? "border-accent/50 bg-accent-soft text-accent"
-            : "border-border bg-subtle/60 text-text hover:border-accent/40 hover:text-accent"
+            : "border-border bg-subtle text-text hover:border-accent/40 hover:text-accent"
         }`}
       >
         <Icon name="server" size={12} />
@@ -1674,7 +1674,7 @@ function SgServersBadge({ servers }: { servers: ServerRow[] }) {
             }}
             className="overflow-hidden rounded-[10px] border border-border-strong bg-surface shadow-lg"
           >
-            <div className="flex items-center justify-between border-b border-border bg-subtle/60 px-3 py-2">
+            <div className="flex items-center justify-between border-b border-border bg-subtle px-3 py-2">
               <span className="text-[11px] font-semibold uppercase tracking-wide text-muted">
                 {t("Server đang gắn", "Attached servers")} ({servers.length})
               </span>

@@ -73,31 +73,23 @@ export function Overview() {
 
   return (
     <>
-      <div className="panel panel--fill flex min-w-0 flex-[1_1_0] flex-col gap-3.5 px-5 pt-4 pb-5">
-        <div className="cluster flex-none">
-          <h1 className="flex-1">{t("Tổng quan", "Overview")}</h1>
-          {canEditServers() && (
-            <Link className="btn btn--primary btn--small" to="/servers/new">
-              <Icon name="plus" size={13} />
-              {t("Thêm server", "Add server")}
-            </Link>
-          )}
-        </div>
-
-        {/* 4-Column Bento KPI Strip */}
+      <div className="flex min-h-0 min-w-0 flex-[1_1_0] flex-col gap-3">
+        {/* 4-Column Compact Brand KPI Strip */}
         {servers.data && projects.data && (
-          <div className="proj-stats flex-none">
+          <div className="proj-stats proj-stats--brand flex-none">
             <button
               type="button"
               onClick={() => {
                 setTab("all");
                 setOpened({});
               }}
-              className="proj-stat text-left cursor-pointer"
+              className="proj-stat cursor-pointer text-left"
             >
               <div className="proj-stat__head">
                 <span>{t("Server đang dùng", "Active servers")}</span>
-                <Icon name="server" size={14} className="!text-muted" />
+                <span className="proj-stat__icon">
+                  <Icon name="server" size={12} />
+                </span>
               </div>
               <div className="proj-stat__val">{number(live.length)}</div>
               <div className="proj-stat__sub">
@@ -105,10 +97,12 @@ export function Overview() {
               </div>
             </button>
 
-            <Link to="/projects" className="proj-stat no-underline text-inherit">
+            <Link to="/projects" className="proj-stat text-inherit no-underline">
               <div className="proj-stat__head">
                 <span>{t("Dự án", "Projects")}</span>
-                <Icon name="folder" size={14} className="!text-muted" />
+                <span className="proj-stat__icon">
+                  <Icon name="folder" size={12} />
+                </span>
               </div>
               <div className="proj-stat__val">{number(activeProjectCount)}</div>
               <div className="proj-stat__sub">{t("Đang hoạt động", "Active workspace")}</div>
@@ -117,10 +111,21 @@ export function Overview() {
             <div className="proj-stat">
               <div className="proj-stat__head">
                 <span>{t("Tổng tài nguyên", "Compute footprint")}</span>
-                <Icon name="cpu" size={14} className="!text-muted" />
+                <span className="proj-stat__icon">
+                  <Icon name="cpu" size={12} />
+                </span>
               </div>
-              <div className="proj-stat__val mono">{totalCpu > 0 ? `${number(totalCpu)} vCPU` : "—"}</div>
-              <div className="proj-stat__sub mono">
+              <div className="proj-stat__val">
+                {totalCpu > 0 ? (
+                  <>
+                    {number(totalCpu)}
+                    <span className="ml-1 text-[12px] font-medium opacity-75">vCPU</span>
+                  </>
+                ) : (
+                  "—"
+                )}
+              </div>
+              <div className="proj-stat__sub">
                 {totalRam > 0 && <span>{number(totalRam)} GB RAM · </span>}
                 {totalDisk > 0 && <span>{formatStorage(totalDisk)} · </span>}
                 <span className="whitespace-nowrap" title={t("Tổng băng thông", "Total bandwidth")}>{formatBandwidthMbps(totalBandwidthMbps)}</span>
@@ -141,9 +146,11 @@ export function Overview() {
             >
               <div className="proj-stat__head">
                 <span>{t("Cần xử lý", "Needs attention")}</span>
-                <Icon name={needsWork > 0 ? "warning" : "check"} size={14} className={needsWork > 0 ? "!text-warn" : "!text-ok"} />
+                <span className={`proj-stat__icon ${needsWork > 0 ? "proj-stat__icon--warn" : "proj-stat__icon--ok"}`}>
+                  <Icon name={needsWork > 0 ? "warning" : "check"} size={12} />
+                </span>
               </div>
-              <div className={`proj-stat__val ${needsWork > 0 ? "text-warn" : ""}`}>{number(needsWork)}</div>
+              <div className={`proj-stat__val ${needsWork > 0 ? "text-warn" : "text-ok"}`}>{number(needsWork)}</div>
               <div className="proj-stat__sub">
                 {needsWork > 0
                   ? t("Bấm để xem việc cần xử lý", "Click to view issues")
@@ -153,35 +160,48 @@ export function Overview() {
           </div>
         )}
 
-        <Tabs
-          label={t("Lọc theo việc cần xử lý", "Filter by issues")}
-          value={tab}
-          onChange={(value) => {
-            setTab(value);
-            setOpened({});
-            if (value === "changes" || value === "vulnerabilities") setSelected("");
-          }}
-          items={[
-            ["all", servers.data ? t(`Tất cả (${live.length})`, `All (${live.length})`) : t("Tất cả", "All")],
-            ...ISSUE_KINDS
-              .map((kind) => [kind, withIssue(kind).length] as const)
-              .filter(([kind, count]) => count || kind === tab)
-              .map(([kind, count]) => [kind, `${issueMap[kind]} (${count})`] as [string, string]),
-            ...(vulnerabilityIssues.length || tab === "vulnerabilities"
-              ? [["vulnerabilities", `${t("Lỗ hổng ATTT", "Vulnerabilities")} (${vulnerabilityIssues.length})`] as [string, string]]
-              : []),
-            ...(changes.data?.length || tab === "changes"
-              ? ([
-                  [
-                    "changes",
-                    changes.data
-                      ? t(`Lịch sử thay đổi (${changes.data.length})`, `Change history (${changes.data.length})`)
-                      : t("Lịch sử thay đổi", "Change history"),
-                  ],
-                ] as [string, string][])
-              : []),
-          ]}
-        />
+        {/* Elevated Workspace Table Card */}
+        <div className="panel panel--fill flex min-h-0 min-w-0 flex-1 flex-col gap-3 px-5 pt-3.5 pb-5">
+
+        <div className="flex flex-none flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <Tabs
+              label={t("Lọc theo việc cần xử lý", "Filter by issues")}
+              value={tab}
+              onChange={(value) => {
+                setTab(value);
+                setOpened({});
+                if (value === "changes" || value === "vulnerabilities") setSelected("");
+              }}
+              items={[
+                ["all", servers.data ? t(`Tất cả (${live.length})`, `All (${live.length})`) : t("Tất cả", "All")],
+                ...ISSUE_KINDS
+                  .map((kind) => [kind, withIssue(kind).length] as const)
+                  .filter(([kind, count]) => count || kind === tab)
+                  .map(([kind, count]) => [kind, `${issueMap[kind]} (${count})`] as [string, string]),
+                ...(vulnerabilityIssues.length || tab === "vulnerabilities"
+                  ? [["vulnerabilities", `${t("Lỗ hổng ATTT", "Vulnerabilities")} (${vulnerabilityIssues.length})`] as [string, string]]
+                  : []),
+                ...(changes.data?.length || tab === "changes"
+                  ? ([
+                      [
+                        "changes",
+                        changes.data
+                          ? t(`Lịch sử thay đổi (${changes.data.length})`, `Change history (${changes.data.length})`)
+                          : t("Lịch sử thay đổi", "Change history"),
+                      ],
+                    ] as [string, string][])
+                  : []),
+              ]}
+            />
+          </div>
+          {canEditServers() && (
+            <Link className="btn btn--primary btn--small flex-none" to="/servers/new">
+              <Icon name="plus" size={13} />
+              {t("Thêm server", "Add server")}
+            </Link>
+          )}
+        </div>
         {tab === "vulnerabilities" ? (
           <div className="table-scroll scroll-hover">
             {vulnerabilityIssues.length === 0 && <Empty title={t("Không có cảnh báo lỗ hổng ATTT", "No vulnerability alerts")} />}
@@ -259,8 +279,8 @@ export function Overview() {
                               }}
                               className={`cursor-pointer select-none transition-colors ${
                                 open
-                                  ? "bg-surface shadow-[inset_3px_0_0_var(--color-accent)] hover:bg-subtle/40"
-                                  : "bg-surface hover:bg-subtle/40"
+                                  ? "bg-subtle shadow-[inset_3px_0_0_var(--color-accent)] hover:bg-hover"
+                                  : "bg-surface hover:bg-hover"
                               }`}
                             >
                               <th colSpan={4} className="!py-2.5">
@@ -347,6 +367,7 @@ export function Overview() {
             </Loaded>
           </>
         )}
+        </div>
       </div>
       {current && <ServerPanel key={current.id} server={current} issues={byServer.get(current.id) ?? []} onClose={() => setSelected("")} />}
     </>
@@ -363,7 +384,7 @@ function ServerLine(props: {
   const { server, issue } = props;
   return (
     <tr
-      className={`cursor-pointer select-none bg-subtle/30 hover:bg-subtle/65 ${props.selected ? "is-selected" : ""}`}
+      className={`cursor-pointer select-none bg-surface hover:bg-hover ${props.selected ? "is-selected" : ""}`}
       onClick={props.onPick}
       onDoubleClick={props.onOpen}
     >

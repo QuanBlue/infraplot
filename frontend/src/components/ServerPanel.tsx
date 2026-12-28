@@ -9,18 +9,23 @@ import { useI18n, useT } from "../lib/i18n";
 import { ENVIRONMENTS, issueLabels, serverStatuses } from "../lib/labels";
 import { useMe } from "../me";
 import { Icon, type IconName } from "./Icon";
+import { ServiceTags } from "./ServiceTagsInput";
 import { toast } from "./toast";
 import { ActionButton, CopyButton, QuickPanel, Row, Status } from "./ui";
 
 export function serverRoleIcon(role: string): IconName {
   const r = role.toLowerCase();
-  if (/db|database|sql|postgres|mysql|mongo|mariadb|oracle|cơ sở dữ liệu/.test(r)) return "database";
+  if (/firewall|\bfw\b|waf|utm|forti|palo\s*alto|tường lửa/.test(r)) return "firewall";
+  if (/monitor|siem|soc|metric|grafana|prom|zabbix|observ|elk|loki|\blog\b|logs/.test(r)) return "monitor";
+  if (/security|secops|iam|auth|vault|bastion|jump|bảo mật/.test(r)) return "shield";
+  if (/db|database|sql|postgres|mysql|mongo|mariadb|oracle|doris|clickhouse|cơ sở dữ liệu/.test(r)) return "database";
   if (/k8s|kube|cluster|master|worker|node/.test(r)) return "cluster";
-  if (/haproxy|nginx|lb|load\s*balanc|proxy|gateway|ingress|firewall/.test(r)) return "balance";
+  if (/haproxy|nginx|lb|load\s*balanc|proxy|gateway|ingress/.test(r)) return "balance";
   if (/redis|cache|memcache/.test(r)) return "cache";
   if (/kafka|rabbit|queue|mq|broker/.test(r)) return "queue";
   if (/storage|minio|s3|nas|san|ceph|backup|lưu trữ/.test(r)) return "storage";
-  if (/monitor|log|metric|grafana|prom/.test(r)) return "activity";
+  if (/gpu|\bai\b|\bml\b|cuda|llm/.test(r)) return "cpu";
+  if (/automation|ansible|jenkins|gitlab|runner|\bci\b|\bcd\b|deploy/.test(r)) return "terminal";
   return "server";
 }
 
@@ -76,7 +81,7 @@ export function ServerPanel({ server, issues, onClose }: { server: ServerRow; is
       width={360}
     >
       {/* Hero IP & Environment strip */}
-      <div className="flex flex-col gap-2 rounded-lg border border-border bg-subtle/50 p-3">
+      <div className="flex flex-col gap-2 rounded-lg border border-border bg-subtle p-3">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
             <span className="block text-[10.5px] font-semibold uppercase tracking-wide text-muted">Primary IP</span>
@@ -169,6 +174,11 @@ export function ServerPanel({ server, issues, onClose }: { server: ServerRow; is
         <Row label="Owner">{server.owner}</Row>
         <Row label="BO">{server.bo}</Row>
         {server.os && <Row label="OS">{server.os}</Row>}
+        {server.services && (
+          <Row label={t("Dịch vụ đang chạy", "Running services")}>
+            <ServiceTags value={server.services} />
+          </Row>
+        )}
         {server.vmid && (
           <Row label="VMID" mono>
             {server.vmid}

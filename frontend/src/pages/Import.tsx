@@ -30,6 +30,7 @@ const KINDS = {
       ["elastic_ip", "Elastic IP (IP public), không cần VPC", "Elastic (public) IP, no VPC needed", "203.0.113.10"],
       ["elastic_ip_id", "ID của Elastic IP", "Elastic IP ID", ""],
       ["os", "Hệ điều hành", "Operating system", "Ubuntu 24.04"],
+      ["services", "Dịch vụ chạy", "Running services", "HAProxy, Keepalived"],
       ["cpu", "Số nhân CPU", "CPU cores", "4"],
       ["ram_gb", "RAM (GB)", "RAM (GB)", "8"],
       ["disk_gb", "Ổ đĩa (GB)", "Disk (GB)", "100"],
@@ -247,7 +248,7 @@ export function Import() {
           )}
         </section>
       )}
-      <details open className="rounded-[9px] border border-border bg-subtle/40 px-4 py-3">
+      <details open className="rounded-[9px] border border-border bg-subtle px-4 py-3">
         <summary className="cursor-pointer font-medium">{t("Các cột trong file", "File columns")}</summary>
         <div className="table-scroll scroll-hover mt-3 max-h-[340px] rounded-[8px] border border-border bg-surface">
           <table className="table table--wrap">

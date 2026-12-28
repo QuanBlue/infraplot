@@ -59,6 +59,21 @@ impl Setup {
         self.app.call(&self.admin, "POST", path, body).await
     }
 
+    async fn enable_two_factor(&self) -> (Vec<u8>, i64) {
+        let setup = self
+            .post("/auth/2fa/setup", json!({ "current_password": PASSWORD }))
+            .await
+            .expect(StatusCode::OK);
+        let key = data_encoding::BASE32_NOPAD
+            .decode(setup["secret"].as_str().unwrap().as_bytes())
+            .unwrap();
+        let step = chrono::Utc::now().timestamp() / 30;
+        self.post("/auth/2fa/enable", json!({ "code": code_at(&key, step) }))
+            .await
+            .expect(StatusCode::OK);
+        (key, step)
+    }
+
     async fn add_server(&self, name: &str, ip: &str) -> String {
         let row = self.post("/servers", self.server(name, ip)).await.expect(StatusCode::CREATED);
         id(&row["server"]).to_owned()
@@ -474,6 +489,8 @@ async fn writes_need_the_matching_permission(db: PgPool) {
         .bind(cipher.encrypt_text(&format!("secrets.label:{secret_id}"),"test").unwrap())
         .bind(cipher.encrypt_text(&format!("secrets.username:{secret_id}"),"").unwrap())
         .bind(cipher.encrypt(&format!("secret:{secret_id}"),b"test").unwrap()).execute(&s.app.db).await.unwrap();
+    // Backfill the new encrypted columns on this legacy credential as at startup.
+    infraplot::crypto_migrate::encrypt_existing_rows(&s.app.db, cipher).await.unwrap();
     let routes: Vec<(&str, String, Value, &[&str])> = vec![
         ("POST", "/servers".into(), s.server("", ""), infra),
         ("POST", "/servers/bulk".into(), json!({ "ids": [] }), infra),
@@ -609,6 +626,38 @@ async fn servers_keep_their_review_cycle_and_port_sources(db: PgPool) {
         input["review_months"] = json!(months);
         assert_eq!(field(s.post("/servers", input.clone()).await), "review_months");
     }
+}
+
+#[sqlx::test]
+async fn running_services_are_encrypted_searchable_and_importable(db: PgPool) {
+    let s = Setup::new(db).await;
+    let mut input = s.server("edge", "10.0.0.5");
+    input["services"] = json!(" HAProxy;Keepalived, haproxy");
+    let saved = s.post("/servers", input.clone()).await.expect(StatusCode::CREATED);
+    let server = &saved["server"];
+    assert_eq!(server["services"], "HAProxy, Keepalived");
+    let raw: String =
+        sqlx::query_scalar("SELECT services FROM servers").fetch_one(&s.app.db).await.unwrap();
+    assert!(raw.starts_with("enc:v1:"));
+    let found = s.app.get(&s.admin, "/search?q=haproxy").await.expect(StatusCode::OK);
+    assert_eq!(found[0]["id"], server["id"]);
+    assert!(found[0]["detail"].as_str().unwrap().contains("HAProxy, Keepalived"));
+
+    input["version"] = server["version"].clone();
+    input["services"] = json!("Nginx");
+    let path = format!("/servers/{}", id(server));
+    let updated = s.app.call(&s.admin, "PATCH", &path, input).await.expect(StatusCode::OK);
+    assert_eq!(updated["server"]["services"], "Nginx");
+    assert_eq!(s.app.get(&s.admin, "/search?q=haproxy").await.expect(StatusCode::OK), json!([]));
+
+    let csv = "name,vmid,source,project,owner,bo,role,network,ips,services\n\
+               data,db1,Cloud,p1,An,An,Web,LAN,10.0.0.6,\"MariaDB, MongoDB\"";
+    let body = json!({ "csv": csv, "commit": true, "create_missing": false });
+    let result = s.post("/import/servers", body).await.expect(StatusCode::OK);
+    assert_eq!(result["errors"], json!([]));
+    let found = s.app.get(&s.admin, "/search?q=mongodb").await.expect(StatusCode::OK);
+    assert_eq!(found[0]["name"], "data");
+    assert!(found[0]["detail"].as_str().unwrap().contains("MariaDB, MongoDB"));
 }
 
 #[sqlx::test]
@@ -911,14 +960,7 @@ async fn credentials_need_permission_and_a_fresh_code(db: PgPool) {
         .await
         .expect_error(StatusCode::FORBIDDEN, "two_factor_setup_required");
 
-    let setup = s
-        .post("/auth/2fa/setup", json!({ "current_password": PASSWORD }))
-        .await
-        .expect(StatusCode::OK);
-    let key =
-        data_encoding::BASE32_NOPAD.decode(setup["secret"].as_str().unwrap().as_bytes()).unwrap();
-    let step = chrono::Utc::now().timestamp() / 30;
-    s.post("/auth/2fa/enable", json!({ "code": code_at(&key, step) })).await.expect(StatusCode::OK);
+    let (key, step) = s.enable_two_factor().await;
     s.post(&path, input).await.expect(StatusCode::CREATED);
 
     let list = s.app.get(&s.admin, &path).await.expect(StatusCode::OK);
@@ -963,6 +1005,84 @@ async fn credentials_need_permission_and_a_fresh_code(db: PgPool) {
     assert!(secrets::rotate_key(&s.app.db, &old, &new).await.is_err());
     // Rotation added one encrypted audit entry (actor and detail).
     assert_eq!(secrets::rotate_key(&s.app.db, &new, &old).await.unwrap(), changed + 2);
+}
+
+#[sqlx::test]
+async fn credentials_encrypt_details_and_reveal_passphrases_only_with_a_fresh_code(db: PgPool) {
+    let s = Setup::new(db).await;
+    let server = s.add_server("db", "10.0.0.8").await;
+    let path = format!("/servers/{server}/secrets");
+    let (key, step) = s.enable_two_factor().await;
+    let database = json!({
+        "kind": "db_account", "label": "DB", "username": "reader", "value": "db-password",
+        "db_engine": "Apache Doris", "database_name": "dms_prod", "host": "db.example.com",
+        "port": "9030", "note": "read-only"
+    });
+    s.post(&path, database.clone()).await.expect(StatusCode::CREATED);
+    let pem =
+        format!("-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n", "a".repeat(24_000));
+    let passphrase = "  keep spaces  ";
+    s.post(
+        &path,
+        json!({
+            "kind": "ssh_key", "label": "SSH", "username": "root", "port": "22",
+            "file_name": "prod.pem", "value": pem, "passphrase": passphrase
+        }),
+    )
+    .await
+    .expect(StatusCode::CREATED);
+    let list = s.app.get(&s.admin, &path).await.expect(StatusCode::OK);
+    for name in ["kind", "db_engine", "database_name", "host", "port", "note"] {
+        assert_eq!(list[0][name], database[name]);
+    }
+    assert_eq!(list[0]["has_passphrase"], false);
+    assert_eq!(list[1]["has_passphrase"], true);
+    for entry in list.as_array().unwrap() {
+        assert!(entry.get("value").is_none());
+        assert!(entry.get("passphrase").is_none());
+    }
+    let stored: Vec<Value> =
+        sqlx::query_scalar("SELECT to_jsonb(s) FROM secrets s").fetch_all(&s.app.db).await.unwrap();
+    for row in stored {
+        for name in
+            ["db_engine", "database_name", "host", "port", "file_name", "note", "passphrase"]
+        {
+            assert!(row[name].as_str().unwrap().starts_with("enc:v1:"));
+        }
+    }
+    let ssh = format!("/secrets/{}", id(&list[1]));
+    let mut edit =
+        json!({"label": "SSH", "username": "root", "file_name": "renamed.pem", "version": 1});
+    s.app.call(&s.admin, "PATCH", &ssh, edit.clone()).await.expect(StatusCode::NO_CONTENT);
+    let shown = s
+        .post(&format!("{ssh}/reveal"), json!({"code": code_at(&key, step + 1)}))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(shown, json!({"value": pem, "passphrase": passphrase, "file_name": "renamed.pem"}));
+
+    edit["version"] = json!(2);
+    edit["passphrase"] = json!("");
+    s.app.call(&s.admin, "PATCH", &ssh, edit.clone()).await.expect(StatusCode::NO_CONTENT);
+    let list = s.app.get(&s.admin, &path).await.expect(StatusCode::OK);
+    assert_eq!(list[1]["has_passphrase"], false);
+    assert_eq!(list[1]["port"], "22"); // omitted by older clients
+    edit["version"] = json!(3);
+    edit["passphrase"] = json!("new-passphrase");
+    s.app.call(&s.admin, "PATCH", &ssh, edit).await.expect(StatusCode::NO_CONTENT);
+    let list = s.app.get(&s.admin, &path).await.expect(StatusCode::OK);
+    assert_eq!(list[1]["has_passphrase"], true);
+
+    let audit: Vec<(i64, Value)> =
+        sqlx::query_as("SELECT id, detail FROM audit_log WHERE entity = 'secret'")
+            .fetch_all(&s.app.db)
+            .await
+            .unwrap();
+    assert_eq!(audit.len(), 5);
+    for (id, detail) in audit {
+        let detail = s.app.cipher.decrypt_json(&format!("audit_log.detail:{id}"), &detail).unwrap();
+        assert!(detail.get("passphrase").is_none());
+        assert!(detail.get("value").is_none());
+    }
 }
 
 #[sqlx::test]

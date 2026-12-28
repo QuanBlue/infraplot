@@ -84,12 +84,12 @@ export function Projects() {
       key={project.id}
       data-href=""
       onClick={() => navigate(`/projects/${project.id}`)}
-      className={showCategoryCol ? undefined : "bg-subtle/25 hover:bg-subtle/60"}
+      className="bg-surface hover:bg-hover"
     >
-      <th title={project.name} className={showCategoryCol ? "!py-2.5" : "!py-2.5 !pl-7"}>
+      <th title={project.name} className="!py-2.5">
         <Link
           to={`/projects/${project.id}`}
-          className={`flex items-center gap-2.5 !no-underline ${showCategoryCol ? "" : "border-l-2 border-border pl-3"}`}
+          className="flex items-center gap-2.5 !no-underline"
         >
           <ProjectIcon project={project} size="sm" />
           <span className="min-w-0 flex-1">
@@ -108,7 +108,7 @@ export function Projects() {
               title={t("Bấm để đổi nhóm / phân loại", "Click to change group / category")}
               className={`cursor-pointer rounded-md border px-2 py-0.5 text-[12px] transition-colors ${
                 project.category
-                  ? "border-border bg-subtle/70 text-text hover:border-accent hover:text-accent"
+                  ? "border-border bg-subtle text-text hover:border-accent hover:text-accent"
                   : "border-dashed border-border bg-transparent text-muted hover:border-accent hover:text-accent"
               }`}
             >
@@ -191,7 +191,7 @@ export function Projects() {
           <div
             role="group"
             aria-label={t("Chế độ hiển thị", "View mode")}
-            className="inline-flex h-[34px] items-center rounded-[7px] border border-border bg-subtle/70 p-0.5 text-[12.5px]"
+            className="inline-flex h-[34px] items-center rounded-[7px] border border-border bg-subtle p-0.5 text-[12.5px]"
           >
             <button
               type="button"
@@ -280,25 +280,22 @@ export function Projects() {
                               toggleGroup(g.key);
                             }
                           }}
-                          className={`cursor-pointer select-none bg-surface transition-colors hover:bg-subtle/45 ${
-                            !isClosed && !g.uncategorized ? "shadow-[inset_3px_0_0_var(--color-accent)]" : ""
-                          }`}
+                          className="cursor-pointer select-none bg-subtle transition-colors hover:bg-hover"
                         >
-                          <td colSpan={8} className="!py-2.5 !px-3.5">
+                          <td colSpan={8} className="!h-auto !py-2 !px-3">
                             <div className="flex items-center justify-between gap-3">
-                              <div className="flex items-center gap-2">
+                              <div className="flex min-w-0 items-center gap-2">
                                 <Icon
                                   name="right"
                                   size={12}
-                                  className={`text-muted transition-transform ${isClosed ? "" : "rotate-90 text-text"}`}
+                                  className={`flex-none text-muted transition-transform ${isClosed ? "" : "rotate-90 text-text"}`}
                                 />
-                                <Icon name="layers" size={13} className="text-muted" />
-                                <span className={`font-semibold text-[13px] ${g.uncategorized ? "text-muted" : "text-text"}`}>
+                                <span className={`truncate font-semibold text-[12.5px] ${g.uncategorized ? "text-muted" : "text-text"}`}>
                                   {g.label}
                                 </span>
-                                <span className="proj-count-pill">{g.items.length}</span>
+                                <span className="text-[12px] font-medium text-muted tabular-nums">{g.items.length}</span>
                               </div>
-                              <span className="text-[11.5px] text-muted">
+                              <span className="flex-none text-[11.5px] text-muted tabular-nums">
                                 {t(`${totalServers} server`, `${totalServers} ${totalServers === 1 ? "server" : "servers"}`)}
                               </span>
                             </div>

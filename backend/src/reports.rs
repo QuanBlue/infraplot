@@ -67,6 +67,7 @@ impl Dataset {
                 ("elastic_ip_id", "ID Elastic IP"),
                 ("ports", "Port"),
                 ("os", "Hệ điều hành"),
+                ("services", "Dịch vụ chạy"),
                 ("cpu", "CPU"),
                 ("ram_gb", "RAM (GB)"),
                 ("disk_gb", "Ổ đĩa (GB)"),

@@ -1,8 +1,10 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Link } from "react-router";
 import { api } from "../api/client";
 import { useBackups, useVulnerabilitySla } from "../api/queries";
 import type { AlertSettings, AlertTestResult, AppAppearance, AuditEntry, AuditPage, VulnerabilitySlaSettings } from "../api/types";
+import { ActionBadge, ActorAvatar, AuditDiffPills, extractAuditMeta } from "../components/History";
 import { Icon, Logo } from "../components/Icon";
 import { toast } from "../components/toast";
 import { ActionButton, Button, Empty, ErrorMessage, Field, Form, Loaded, Pagination, Panel, SortTh, Status, Tabs, usePagination, useSort } from "../components/ui";
@@ -10,7 +12,7 @@ import { THEME_PRESETS, applyAppearance, getAppearance, subscribeAppearance } fr
 import { describe } from "../lib/changes";
 import { dateTime, dateTimeFull, fileSize, matches, number } from "../lib/format";
 import { useI18n, useT } from "../lib/i18n";
-import { entityLabels, vulnSeverities } from "../lib/labels";
+import { actionLabels, entityLabels, vulnSeverities } from "../lib/labels";
 import { Select } from "./Servers";
 
 export function System() {
@@ -436,7 +438,7 @@ function AppearanceSettings() {
         <div className="profile-card__body !gap-3">
           <div className="overflow-hidden rounded-[10px] border border-border bg-surface shadow-xs">
             {/* Browser tab strip */}
-            <div className="flex items-center gap-2 border-b border-border bg-subtle/80 px-3 py-1.5">
+            <div className="flex items-center gap-2 border-b border-border bg-subtle px-3 py-1.5">
               <div className="flex items-center gap-1">
                 <span className="h-2 w-2 rounded-full bg-border-strong" />
                 <span className="h-2 w-2 rounded-full bg-border-strong" />
@@ -593,12 +595,14 @@ function AppearanceSettings() {
 function Audit() {
   const { lang, t } = useI18n();
   const entities = entityLabels(lang);
+  const actions = actionLabels(lang);
   const entityLabel = (entity: string) => {
     const name = entities[entity];
     return name ? name.charAt(0).toUpperCase() + name.slice(1) : entity;
   };
   const actorName = (entry: AuditEntry) => (entry.actor_email === "system" ? t("Hệ thống", "System") : entry.actor_email.split("@")[0]);
   const [entity, setEntity] = useState("");
+  const [action, setAction] = useState("");
   const [query, setQuery] = useState("");
   const audit = useInfiniteQuery({
     queryKey: ["audit", entity],
@@ -612,15 +616,24 @@ function Audit() {
     getNextPageParam: (page) => page.next,
   });
   const all = audit.data?.pages.flatMap((page) => page.entries) ?? [];
-  const entries = all.filter((entry) => matches(query, entry.actor_email, entityLabel(entry.entity), describe(entry, lang)));
+  const actionOptions = [...new Set(all.map((e) => e.action))].map((key) => [
+    key,
+    (actions[key] ?? key).replace(/^./, (c) => c.toUpperCase()),
+  ] as const);
+  const entries = all.filter((entry) => {
+    if (action && entry.action !== action) return false;
+    return matches(query, entry.actor_email, entityLabel(entry.entity), entry.action, describe(entry, lang));
+  });
   const { sorted, sort, toggle: toggleSort } = useSort(
     entries,
-    (entry, key: "at" | "actor" | "entity" | "detail") => {
+    (entry, key: "at" | "actor" | "action" | "entity" | "detail") => {
       switch (key) {
         case "at":
           return entry.at;
         case "actor":
           return actorName(entry);
+        case "action":
+          return entry.action;
         case "entity":
           return entityLabel(entry.entity);
         case "detail":
@@ -632,12 +645,12 @@ function Audit() {
 
   return (
     <>
-      <div className="cluster flex-none">
+      <div className="cluster flex-none flex-wrap">
         <input
-          className="input !w-[280px]"
+          className="input !w-[260px]"
           type="search"
           aria-label={t("Lọc nhật ký", "Filter audit log")}
-          placeholder={t("Lọc người thực hiện, chi tiết", "Filter by actor or details")}
+          placeholder={t("Lọc người thực hiện, đối tượng, chi tiết…", "Filter by actor, target, or details…")}
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
@@ -645,7 +658,7 @@ function Audit() {
           }}
         />
         <Select
-          label={t("Mọi loại", "All types")}
+          label={t("Mọi đối tượng", "All entities")}
           value={entity}
           onChange={(value) => {
             setEntity(value);
@@ -655,8 +668,19 @@ function Audit() {
             .filter(([, name]) => name)
             .map(([key, name]) => [key, name.charAt(0).toUpperCase() + name.slice(1)] as const)}
         />
-        {(query || entity) && (
-          <button type="button" className="link" onClick={() => (setQuery(""), setEntity(""), paged.setPage(0))}>
+        {actionOptions.length > 1 && (
+          <Select
+            label={t("Mọi hành động", "All actions")}
+            value={action}
+            onChange={(value) => {
+              setAction(value);
+              paged.setPage(0);
+            }}
+            options={actionOptions}
+          />
+        )}
+        {(query || entity || action) && (
+          <button type="button" className="link" onClick={() => (setQuery(""), setEntity(""), setAction(""), paged.setPage(0))}>
             {t("Xóa bộ lọc", "Clear filters")}
           </button>
         )}
@@ -669,9 +693,9 @@ function Audit() {
       <Loaded query={audit}>
         {() => {
           if (!entries.length) {
-            return query || entity ? (
+            return query || entity || action ? (
               <Empty title={t("Không có dòng nhật ký nào khớp", "No matching audit entries")}>
-                <Button onClick={() => (setQuery(""), setEntity(""))}>{t("Xóa bộ lọc", "Clear filters")}</Button>
+                <Button onClick={() => (setQuery(""), setEntity(""), setAction(""))}>{t("Xóa bộ lọc", "Clear filters")}</Button>
               </Empty>
             ) : (
               <Empty title={t("Chưa có nhật ký nào", "No audit entries yet")} />
@@ -680,28 +704,55 @@ function Audit() {
           return (
             <>
               <div className="table-scroll scroll-hover">
-                <table className="table table--wrap min-w-[680px]">
+                <table className="table table--wrap min-w-[780px]">
                   <thead>
                     <tr>
-                      <SortTh col="at" sort={sort} onSort={toggleSort} className="w-[178px]">{t("Thời điểm", "Time")}</SortTh>
-                      <SortTh col="actor" sort={sort} onSort={toggleSort} className="w-[180px]">{t("Người thực hiện", "Actor")}</SortTh>
-                      <SortTh col="entity" sort={sort} onSort={toggleSort} className="w-[140px]">{t("Đối tượng", "Entity")}</SortTh>
+                      <SortTh col="at" sort={sort} onSort={toggleSort} className="w-[168px]">{t("Thời điểm", "Time")}</SortTh>
+                      <SortTh col="actor" sort={sort} onSort={toggleSort} className="w-[170px]">{t("Người thực hiện", "Actor")}</SortTh>
+                      <SortTh col="action" sort={sort} onSort={toggleSort} className="w-[126px]">{t("Hành động", "Action")}</SortTh>
+                      <SortTh col="entity" sort={sort} onSort={toggleSort} className="w-[128px]">{t("Đối tượng", "Entity")}</SortTh>
                       <SortTh col="detail" sort={sort} onSort={toggleSort}>{t("Chi tiết", "Details")}</SortTh>
                     </tr>
                   </thead>
                   <tbody>
-                    {paged.items.map((entry) => (
-                      <tr key={entry.id}>
-                        <td className="mono whitespace-nowrap text-[12.5px] text-muted tabular-nums">
-                          <time dateTime={entry.at}>{dateTimeFull(entry.at)}</time>
-                        </td>
-                        <th title={entry.actor_email}>{actorName(entry)}</th>
-                        <td>
-                          <span className="tag">{entityLabel(entry.entity)}</span>
-                        </td>
-                        <td>{describe(entry, lang)}</td>
-                      </tr>
-                    ))}
+                    {paged.items.map((entry) => {
+                      const { targetName, targetHref, diffs, summaryPills } = extractAuditMeta(entry);
+                      return (
+                        <tr key={entry.id}>
+                          <td className="mono whitespace-nowrap text-[12px] text-muted tabular-nums">
+                            <time dateTime={entry.at}>{dateTimeFull(entry.at)}</time>
+                          </td>
+                          <td title={entry.actor_email}>
+                            <span className="inline-flex items-center gap-2 font-medium text-text">
+                              <ActorAvatar email={entry.actor_email} />
+                              <span className="truncate">{actorName(entry)}</span>
+                            </span>
+                          </td>
+                          <td>
+                            <ActionBadge action={entry.action} lang={lang} />
+                          </td>
+                          <td>
+                            <span className="tag !text-[11px]">{entityLabel(entry.entity)}</span>
+                          </td>
+                          <td>
+                            <div className="text-[13px]">
+                              {targetName ? (
+                                targetHref ? (
+                                  <Link to={targetHref} className="link font-medium">
+                                    {targetName}
+                                  </Link>
+                                ) : (
+                                  <span className="font-medium text-text">{targetName}</span>
+                                )
+                              ) : (
+                                <span>{describe(entry, lang)}</span>
+                              )}
+                            </div>
+                            <AuditDiffPills diffs={diffs} summaryPills={summaryPills} />
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -800,7 +851,7 @@ function Backups() {
             </div>
 
             {/* Action & Info Header */}
-            <div className="cluster flex-none rounded-[10px] border border-border bg-subtle/40 px-4 py-3">
+            <div className="cluster flex-none rounded-[10px] border border-border bg-subtle px-4 py-3">
               <div className="min-w-[240px] flex-1 text-[12.5px] text-muted">
                 {t(
                   "Bản sao lưu gồm toàn bộ dữ liệu và file đính kèm, đã mã hóa. Muốn khôi phục cần file khóa, hãy cất khóa ở nơi khác máy chủ này.",

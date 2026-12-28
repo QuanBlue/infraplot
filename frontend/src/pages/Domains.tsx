@@ -432,7 +432,7 @@ export function DomainCertVault({ domainId, editable }: { domainId: string; edit
       {files.data && files.data.length > 0 ? (
         <div className="flex flex-col gap-1.5">
           {files.data.map((file) => (
-            <div key={file.id} className="flex items-center gap-2 rounded-md border border-border bg-subtle/40 px-2.5 py-2">
+            <div key={file.id} className="flex items-center gap-2 rounded-md border border-border bg-subtle px-2.5 py-2">
               <Icon name={file.kind === "key" ? "key" : "lock"} size={14} className={file.kind === "key" ? "text-warn" : "text-muted"} />
               <div className="min-w-0 flex-1">
                 <div className="mono truncate text-[12.5px] font-medium" title={file.name}>

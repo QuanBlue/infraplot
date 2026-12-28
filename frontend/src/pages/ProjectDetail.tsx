@@ -9,6 +9,7 @@ import { MapPreview } from "../components/MapPreview";
 import { ProjectCloudNetwork } from "../components/ProjectCloudNetwork";
 import { ProjectIcon } from "../components/ProjectIcon";
 import { ProjectLinksBar, ProjectSettings } from "../components/ProjectSettings";
+import { serverRoleIcon } from "../components/ServerPanel";
 import { isActiveVulnerability, VulnerabilityListView } from "../components/VulnerabilityListView";
 import { formatBandwidthMbps, sumBandwidthMbps } from "../lib/bandwidth";
 import { generateCloudMap, type ProjectDependency } from "../lib/mapGen";
@@ -40,17 +41,6 @@ import { ENVIRONMENTS, projectRoleLabels } from "../lib/labels";
 import { useMe } from "../me";
 
 const K8S_ROLE = /\b(kubernetes|k8s)\b/i;
-
-function roleIcon(role: string): IconName {
-  const r = role.toLowerCase();
-  if (/db|database|sql|postgres|mysql|mongo|mariadb|oracle|cơ sở dữ liệu/.test(r)) return "database";
-  if (/k8s|kube|cluster|master|worker|node/.test(r)) return "cluster";
-  if (/haproxy|nginx|lb|load\s*balanc|proxy|gateway|ingress|firewall/.test(r)) return "balance";
-  if (/redis|cache|memcache/.test(r)) return "cache";
-  if (/kafka|rabbit|queue|mq|broker/.test(r)) return "queue";
-  if (/storage|minio|s3|nas|san|ceph|backup|lưu trữ/.test(r)) return "storage";
-  return "server";
-}
 
 type ProjectTab = "overview" | "servers" | "network" | "security" | "settings";
 
@@ -105,7 +95,7 @@ export function ProjectDetail() {
     const map = new Map<string, { icon: IconName; servers: ServerRow[]; cpu: number; ram: number }>();
     for (const s of mine) {
       const key = s.server_group_name?.trim() || (K8S_ROLE.test(s.role ?? "") ? "Kubernetes" : s.role || t("Khác", "Other"));
-      const icon = (s.server_group_icon as IconName | null) || roleIcon(key);
+      const icon = (s.server_group_icon as IconName | null) || serverRoleIcon(key);
       const entry = map.get(key);
       if (entry) {
         entry.servers.push(s);
@@ -231,12 +221,14 @@ export function ProjectDetail() {
         <ProjectCloudNetwork project={project} editable={editable || canServers} />
       ) : (
         <>
-          {/* 4-column Uniform KPI Strip */}
+          {/* 4-column Compact KPI Strip */}
           <section className="proj-stats" aria-label={t("Chỉ số dự án", "Project metrics")}>
             <button type="button" onClick={() => setTab("servers")} className="proj-stat cursor-pointer text-left">
               <div className="proj-stat__head">
                 <span>{t("Server đang dùng", "Active servers")}</span>
-                <Icon name="server" size={14} />
+                <span className="proj-stat__icon">
+                  <Icon name="server" size={12} />
+                </span>
               </div>
               <div className="proj-stat__val">
                 <Count value={mine.length} />
@@ -254,10 +246,13 @@ export function ProjectDetail() {
             <div className="proj-stat">
               <div className="proj-stat__head">
                 <span>{t("Tài nguyên tính toán", "Compute footprint")}</span>
-                <Icon name="cpu" size={14} />
+                <span className="proj-stat__icon">
+                  <Icon name="cpu" size={12} />
+                </span>
               </div>
-              <div className="proj-stat__val !text-[20px] !leading-[28px] !tracking-tight">
-                {totalCpu.toLocaleString("en-US")} <span className="text-[13px] font-medium text-muted">vCPU</span>
+              <div className="proj-stat__val">
+                {totalCpu.toLocaleString("en-US")}
+                <span className="ml-1 text-[12px] font-medium text-muted">vCPU</span>
               </div>
               <div className="proj-stat__sub">
                 {totalRam.toLocaleString("en-US")} GB RAM ·{" "}
@@ -269,7 +264,9 @@ export function ProjectDetail() {
             <button type="button" onClick={() => setTab("servers")} className="proj-stat cursor-pointer text-left">
               <div className="proj-stat__head">
                 <span>{t("Cần xử lý", "Needs attention")}</span>
-                <Icon name="warning" size={14} />
+                <span className={`proj-stat__icon ${broken.size > 0 ? "proj-stat__icon--warn" : "proj-stat__icon--ok"}`}>
+                  <Icon name={broken.size > 0 ? "warning" : "check"} size={12} />
+                </span>
               </div>
               <div className={`proj-stat__val ${broken.size > 0 ? "text-warn" : "text-ok"}`}>
                 <Count value={broken.size} />
@@ -284,11 +281,13 @@ export function ProjectDetail() {
             <button type="button" onClick={() => setTab("network")} className="proj-stat cursor-pointer text-left">
               <div className="proj-stat__head">
                 <span>{t("Kiến trúc & Tên miền", "Maps & Domains")}</span>
-                <Icon name="map" size={14} />
+                <span className="proj-stat__icon">
+                  <Icon name="map" size={12} />
+                </span>
               </div>
               <div className="proj-stat__val">
                 <Count value={mapList.length} />
-                <span className="ml-1.5 text-[13px] font-medium text-muted">
+                <span className="ml-1 text-[12px] font-medium text-muted">
                   {t("sơ đồ", mapList.length === 1 ? "map" : "maps")}
                 </span>
               </div>
@@ -322,7 +321,7 @@ export function ProjectDetail() {
                     </p>
                   )}
 
-                  <div className="grid grid-cols-2 gap-2 border-t border-border pt-3">
+                  <div className="grid grid-cols-2 gap-x-4 gap-y-3 pt-1">
                     {(
                       [
                         ["Owner", project.owner],
@@ -331,9 +330,9 @@ export function ProjectDetail() {
                         [t("BO ứng dụng", "App BO"), project.app_bo],
                       ] as const
                     ).map(([label, val]) => (
-                      <div key={label} className="rounded-md bg-subtle/50 px-2.5 py-1.5" title={val ?? "—"}>
-                        <div className="text-[10.5px] font-medium uppercase tracking-wide text-muted">{label}</div>
-                        <div className="mt-0.5 truncate text-[12.5px] font-medium text-text">{val || "—"}</div>
+                      <div key={label} className="min-w-0" title={val ?? "—"}>
+                        <div className="text-[11px] font-medium text-muted">{label}</div>
+                        <div className="mt-0.5 truncate text-[13px] font-medium text-text">{val || "—"}</div>
                       </div>
                     ))}
                   </div>
@@ -395,12 +394,12 @@ export function ProjectDetail() {
                 </div>
                 <div className="profile-card__body">
                   {projectDomains.length > 0 ? (
-                    <div className="flex flex-col gap-2">
+                    <div className="-mx-2 flex flex-col gap-0.5">
                       {projectDomains.map((d) => (
                         <button
                           key={d.id}
                           type="button"
-                          className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md border border-border bg-subtle/30 px-2.5 py-2 text-left transition-colors hover:border-border-strong hover:bg-hover"
+                          className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md border-0 bg-transparent px-2 py-2 text-left transition-colors hover:bg-subtle"
                           onClick={() => setSelectedDomainId(d.id)}
                         >
                           <div className="min-w-0 flex-1">
@@ -442,54 +441,52 @@ export function ProjectDetail() {
                     <Icon name="right" size={13} />
                   </Button>
                 </div>
-                <div className="profile-card__body">
+                <div className="profile-card__body !py-1.5">
                   {groupedServers.length > 0 ? (
-                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+                    <div className="divide-y divide-border/50">
                       {groupedServers.map(([groupLabel, { icon, servers: list, cpu, ram }]) => (
-                        <div key={groupLabel} className="flex flex-col gap-2.5 rounded-lg border border-border bg-subtle/25 p-3 transition-colors hover:border-border-strong">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="inline-flex min-w-0 items-center gap-2 font-semibold text-[13px] text-text">
-                              <Icon name={icon} size={14} className="flex-none text-accent" />
+                        <div key={groupLabel} className="flex flex-col gap-2 py-2.5 sm:flex-row sm:items-center sm:gap-4">
+                          <div className="flex min-w-0 flex-none items-center justify-between gap-2 sm:w-[195px] sm:flex-col sm:items-start sm:gap-0.5">
+                            <span className="inline-flex min-w-0 items-center gap-1.5 text-[13px] font-semibold text-text">
+                              <Icon name={icon} size={13} className="flex-none text-accent" />
                               <span className="truncate">{groupLabel}</span>
+                              <span className="text-[11.5px] font-normal text-muted tabular-nums">({list.length})</span>
                             </span>
-                            <span className="proj-count-pill">{list.length}</span>
+                            {(cpu > 0 || ram > 0) && (
+                              <span className="text-[11.5px] text-muted">
+                                {cpu > 0 ? `${cpu} vCPU` : ""}
+                                {cpu > 0 && ram > 0 ? " · " : ""}
+                                {ram > 0 ? `${ram} GB` : ""}
+                              </span>
+                            )}
                           </div>
-                          {(cpu > 0 || ram > 0) && (
-                            <div className="text-[11px] text-muted">
-                              {cpu > 0 ? `${cpu} vCPU` : ""}
-                              {cpu > 0 && ram > 0 ? " · " : ""}
-                              {ram > 0 ? `${ram} GB RAM` : ""}
-                            </div>
-                          )}
-                          <div className="flex flex-col gap-1">
-                            {list.slice(0, 6).map((srv) => (
+                          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                            {list.slice(0, 8).map((srv) => (
                               <Link
                                 key={srv.id}
                                 to={`/servers/${srv.id}`}
-                                className="flex items-center justify-between gap-2 rounded-md border border-transparent bg-surface px-2 py-1 text-[12px] text-text no-underline transition-colors hover:border-border-strong hover:text-accent"
+                                className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-border/80 bg-subtle/50 px-2 py-1 text-[12px] text-text no-underline transition-colors hover:border-accent/50 hover:bg-accent-soft/40 hover:text-accent"
                               >
-                                <span className="flex min-w-0 items-center gap-1.5">
-                                  <span
-                                    className={`h-1.5 w-1.5 flex-none rounded-full ${
-                                      broken.has(srv.id)
-                                        ? "bg-warn"
-                                        : srv.status === "active"
-                                          ? "bg-ok"
-                                          : "bg-muted"
-                                    }`}
-                                  />
-                                  <span className="truncate font-medium">{srv.name}</span>
-                                </span>
-                                {srv.primary_ip && <span className="mono flex-none text-[11px] text-muted">{srv.primary_ip}</span>}
+                                <span
+                                  className={`h-1.5 w-1.5 flex-none rounded-full ${
+                                    broken.has(srv.id)
+                                      ? "bg-warn"
+                                      : srv.status === "active"
+                                        ? "bg-ok"
+                                        : "bg-[var(--color-text-muted)]"
+                                  }`}
+                                />
+                                <span className="truncate font-medium">{srv.name}</span>
+                                {srv.primary_ip && <span className="mono flex-none !text-[11px] text-muted">{srv.primary_ip}</span>}
                               </Link>
                             ))}
-                            {list.length > 6 && (
+                            {list.length > 8 && (
                               <button
                                 type="button"
                                 onClick={() => setTab("servers")}
-                                className="mt-0.5 cursor-pointer rounded-md border border-dashed border-border bg-transparent py-1 text-center text-[11.5px] text-muted hover:border-accent hover:text-accent"
+                                className="inline-flex cursor-pointer items-center rounded-md border border-dashed border-border bg-transparent px-2 py-1 text-[11.5px] font-medium text-muted transition-colors hover:border-accent hover:text-accent"
                               >
-                                {t(`Xem thêm ${list.length - 6} server →`, `View ${list.length - 6} more →`)}
+                                +{list.length - 8}
                               </button>
                             )}
                           </div>
@@ -497,7 +494,7 @@ export function ProjectDetail() {
                       ))}
                     </div>
                   ) : (
-                    <div className="py-6 text-center text-muted">
+                    <div className="py-5 text-center text-muted">
                       {t("Dự án này chưa có server nào.", "This project has no servers yet.")}
                     </div>
                   )}
@@ -526,7 +523,7 @@ export function ProjectDetail() {
                       return (
                         <Link
                           to={`/projects/${id}/maps/${singleMap.id}`}
-                          className="group grid grid-cols-1 overflow-hidden rounded-lg border border-border bg-subtle/20 no-underline transition-colors hover:border-accent sm:grid-cols-[minmax(0,1.4fr)_minmax(200px,1fr)]"
+                          className="group grid grid-cols-1 overflow-hidden rounded-lg border border-border bg-subtle no-underline transition-colors hover:border-accent sm:grid-cols-[minmax(0,1.4fr)_minmax(200px,1fr)]"
                         >
                           <div className="bg-surface p-2">
                             <MapPreview id={singleMap.id} />
@@ -675,7 +672,7 @@ function NewMapDialog({
         }}
       >
         <Field label={t("Tên sơ đồ", "Map name")} name="name" defaultValue={defaultName} required maxLength={100} autoFocus />
-        <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border bg-subtle/40 p-3">
+        <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border bg-subtle p-3">
           <input type="checkbox" className="checkbox mt-0.5" checked={autoGen} onChange={(e) => setAutoGen(e.target.checked)} />
           <div className="min-w-0 flex-1">
             <div className="font-medium text-[13px]">{t("Tự sinh từ Cloud & Network", "Auto-generate from Cloud & Network")}</div>

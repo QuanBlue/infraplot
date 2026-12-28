@@ -1,11 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { Link } from "react-router";
-import { api } from "../api/client";
+import { ApiError, api } from "../api/client";
 import type { Me, NextStep, RecoveryCodes, TwoFactorSetup } from "../api/types";
 import { Logo } from "../components/Icon";
 import { signOut } from "../components/Shell";
-import { Button, Field, Form, LangSwitch, OtpField, Secret, useField } from "../components/ui";
+import { Button, Field, Form, LangSwitch, Loading, OtpField, Secret, useField } from "../components/ui";
 import { useT } from "../lib/i18n";
 
 function Card({ title, note, children, wide }: { title: string; note?: string; children: ReactNode; wide?: boolean }) {
@@ -53,15 +53,25 @@ export function Login() {
   );
 }
 
-export function ChangePasswordForm({ onDone, actions }: { onDone: () => unknown; actions?: ReactNode }) {
+export function ChangePasswordForm({ onDone, actions }: { onDone: (newPassword?: string) => unknown; actions?: ReactNode }) {
   const t = useT();
   return (
     <Form
       submit={t("Đổi mật khẩu", "Change password")}
       actions={actions}
       onSubmit={async (values) => {
-        await api("POST", "/auth/password", values);
-        await onDone();
+        if (values.new_password !== values.confirm_password) {
+          throw new ApiError(422, {
+            code: "invalid",
+            message: t("Mật khẩu nhập lại không khớp.", "Passwords do not match."),
+            field: "confirm_password",
+          });
+        }
+        await api("POST", "/auth/password", {
+          current_password: values.current_password,
+          new_password: values.new_password,
+        });
+        await onDone(values.new_password);
       }}
     >
       <Field label={t("Mật khẩu hiện tại", "Current password")} name="current_password" type="password" autoComplete="current-password" required />
@@ -71,6 +81,13 @@ export function ChangePasswordForm({ onDone, actions }: { onDone: () => unknown;
         type="password"
         autoComplete="new-password"
         hint={t("Ít nhất 12 ký tự, có chữ hoa, chữ thường và chữ số.", "At least 12 characters with uppercase, lowercase, and a number.")}
+        required
+      />
+      <Field
+        label={t("Nhập lại mật khẩu mới", "Confirm new password")}
+        name="confirm_password"
+        type="password"
+        autoComplete="new-password"
         required
       />
     </Form>
@@ -101,10 +118,37 @@ function CodeField({ backup }: { backup?: boolean }) {
   );
 }
 
-export function TwoFactorForm({ onDone }: { onDone: () => unknown }) {
+export function TwoFactorForm({
+  onDone,
+  initialPassword,
+  onConsumeInitialPassword,
+}: {
+  onDone: () => unknown;
+  initialPassword?: string | null;
+  onConsumeInitialPassword?: () => void;
+}) {
   const t = useT();
   const [setup, setSetup] = useState<TwoFactorSetup | null>(null);
   const [codes, setCodes] = useState<string[] | null>(null);
+  const [autoLoading, setAutoLoading] = useState(!!initialPassword);
+
+  useEffect(() => {
+    if (!initialPassword || setup) return;
+    let active = true;
+    const password = initialPassword;
+    onConsumeInitialPassword?.();
+    void api<TwoFactorSetup>("POST", "/auth/2fa/setup", { current_password: password })
+      .then((res) => {
+        if (active) setSetup(res);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setAutoLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [initialPassword, onConsumeInitialPassword, setup]);
 
   if (codes) {
     return (
@@ -129,6 +173,7 @@ export function TwoFactorForm({ onDone }: { onDone: () => unknown }) {
     );
   }
   if (!setup) {
+    if (autoLoading) return <Loading />;
     return (
       <Form
         submit={t("Tiếp tục", "Continue")}
@@ -179,6 +224,7 @@ export function PendingStep({ step }: { step: NextStep }) {
   const t = useT();
   const reload = useReloadMe();
   const [backup, setBackup] = useState(false);
+  const [recentPassword, setRecentPassword] = useState<string | null>(null);
   const leave = (
     <button type="button" className="link self-start" onClick={signOut}>
       {t("Đăng nhập bằng tài khoản khác", "Sign in with another account")}
@@ -217,7 +263,12 @@ export function PendingStep({ step }: { step: NextStep }) {
           title={t("Đặt mật khẩu mới", "Set a new password")}
           note={t("Mật khẩu dùng một lần cần được thay trước khi tiếp tục.", "Your one-time password must be changed before continuing.")}
         >
-          <ChangePasswordForm onDone={reload} />
+          <ChangePasswordForm
+            onDone={async (newPassword) => {
+              if (newPassword) setRecentPassword(newPassword);
+              await reload();
+            }}
+          />
           {leave}
         </Card>
       );
@@ -228,7 +279,11 @@ export function PendingStep({ step }: { step: NextStep }) {
           note={t("Tài khoản của bạn bắt buộc dùng xác thực hai lớp.", "Two-factor authentication is required for your account.")}
           wide
         >
-          <TwoFactorForm onDone={reload} />
+          <TwoFactorForm
+            onDone={reload}
+            initialPassword={recentPassword}
+            onConsumeInitialPassword={() => setRecentPassword(null)}
+          />
           {leave}
         </Card>
       );

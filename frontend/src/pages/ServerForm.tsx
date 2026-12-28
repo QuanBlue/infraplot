@@ -18,6 +18,7 @@ import type { AssignedIp, CatalogItem, CatalogKind, Contact, DiskKind, ProjectSe
 import { Icon, type IconName } from "../components/Icon";
 import { Picker } from "../components/Picker";
 import { useServer } from "../components/ServerPanel";
+import { ServiceTagsInput } from "../components/ServiceTagsInput";
 import { toast } from "../components/toast";
 import { Breadcrumb, Button, Dropdown, ErrorMessage, Field, FormError, IconButton, Loaded, Panel, SelectField, TextField, useField } from "../components/ui";
 import { MAX_BANDWIDTH_MBPS, formatBandwidthMbps, parseBandwidthToMbps } from "../lib/bandwidth";
@@ -66,6 +67,7 @@ const EMPTY: Draft = {
   environment: "production",
   status: "active",
   os: "",
+  services: "",
   zone: "",
   gpu: "",
   gpu_ram_gb: "",
@@ -91,6 +93,7 @@ const EMPTY: Draft = {
 
 const toDraft = ({ server, ips, ports, disks, depends_on }: ServerDetail): Draft => ({
   ...server,
+  services: server.services ?? "",
   zone: server.zone ?? "",
   gpu: String(server.gpu ?? ""),
   gpu_ram_gb: String(server.gpu_ram_gb ?? ""),
@@ -297,7 +300,7 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
   const sectionForField = (field: string): typeof section => {
     if (["ips", "vpc_id", "security_group_ids", "vip_ip", "elastic_ip", "elastic_ip_id", "ports"].includes(field)) return "network";
     if (["owner_id", "bo_id", "review_months"].includes(field)) return "ownership";
-    if (["os", "cpu", "ram_gb", "disk_gb", "bandwidth", "bandwidth_mbps", "zone", "gpu", "gpu_ram_gb", "disks", "access", "note"].includes(field)) return "specs";
+    if (["os", "services", "cpu", "ram_gb", "disk_gb", "bandwidth", "bandwidth_mbps", "zone", "gpu", "gpu_ram_gb", "disks", "access", "note"].includes(field)) return "specs";
     if (field === "depends_on") return "deps";
     return "general";
   };
@@ -329,7 +332,7 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
     setError(null);
     try {
       const diskSum = draft.disks.reduce((sum, d) => sum + (d.size_gb ?? 0), 0);
-      const body = {
+      const body: ServerInput = {
         ...draft,
         cpu: toNumber(draft.cpu),
         gpu: toNumber(draft.gpu),
@@ -808,6 +811,9 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
             {section === "specs" && (
             <Section title={t("Cấu hình và truy cập", "Specs & access")}>
               <div className="grid grid-cols-1 gap-x-4 gap-y-3.5 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="col-span-full">
+                  <ServiceTagsInput value={draft.services} onChange={(services) => change({ services })} />
+                </div>
                 <Field label={t("Hệ điều hành", "Operating system")} {...text("os")} maxLength={200} placeholder={t("vd: Ubuntu 24.04", "e.g. Ubuntu 24.04")} />
                 <Field label={t("CPU (nhân)", "CPU (cores)")} {...text("cpu")} type="number" min={1} />
                 <Field label="RAM (GB)" {...text("ram_gb")} type="number" min={1} />

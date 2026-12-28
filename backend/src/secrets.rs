@@ -9,7 +9,7 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use ts_rs::TS;
 use uuid::Uuid;
@@ -36,18 +36,28 @@ pub fn routes() -> Router<AppState> {
 #[ts(export, export_to = "types.ts")]
 pub enum SecretKind {
     Password,
+    DbAccount,
     SshKey,
+    ApiKey,
+    Certificate,
     Other,
 }
 
-/// Everything except the value.
-#[derive(Serialize, Deserialize, sqlx::FromRow, TS)]
+/// List responses never include the value or passphrase.
+#[derive(Serialize, Deserialize, TS)]
 #[ts(export, export_to = "types.ts")]
 pub struct SecretInfo {
     id: Uuid,
     kind: SecretKind,
     label: String,
     username: String,
+    db_engine: String,
+    database_name: String,
+    host: String,
+    port: String,
+    file_name: String,
+    note: String,
+    has_passphrase: bool,
     version: i32,
     updated_at: DateTime<Utc>,
 }
@@ -71,13 +81,24 @@ async fn list(
     if !user.can_view_project_secrets(project_id) {
         return Err(ApiError::Forbidden);
     }
-    let secrets = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT id, kind, label, username, version, updated_at FROM secrets
-         WHERE server_id = $1) rec",
+    let rows = sqlx::query_scalar(
+        "SELECT to_jsonb(rec) FROM (
+            SELECT id, kind, label, username, db_engine, database_name, host, port,
+                   file_name, note, passphrase, version, updated_at
+            FROM secrets WHERE server_id = $1
+         ) rec",
     )
     .bind(server)
     .fetch_all(&mut *db)
     .await?;
-    let mut secrets: Vec<SecretInfo> = state.cipher.decode_all("secrets", secrets)?;
+    let mut secrets: Vec<SecretInfo> = Vec::with_capacity(rows.len());
+    for row in rows {
+        let mut row = state.cipher.open_record("secrets", row)?;
+        // Even an empty passphrase has a nonempty ciphertext.
+        let passphrase = row["passphrase"].take();
+        row["has_passphrase"] = json!(passphrase.as_str().is_some_and(|s| !s.is_empty()));
+        secrets.push(serde_json::from_value(row).map_err(ApiError::internal)?);
+    }
     secrets.sort_by_key(|r| r.label.to_lowercase());
     Ok(Json(secrets))
 }
@@ -86,10 +107,67 @@ fn check_value(value: &str) -> ApiResult<()> {
     if value.is_empty() {
         return Err(ApiError::invalid("value", "Không được để trống."));
     }
-    if value.len() > 20_000 {
+    if value.len() > 65_536 {
         return Err(ApiError::invalid("value", "Nội dung quá dài."));
     }
     Ok(())
+}
+
+// On creation omitted fields default to empty strings. On PATCH they default to
+// None so older clients can edit a credential without erasing newer metadata.
+#[derive(Deserialize, TS)]
+struct SecretDetails<T: TS> {
+    #[serde(default)]
+    #[ts(optional, as = "Option<String>")]
+    db_engine: T,
+    #[serde(default)]
+    #[ts(optional, as = "Option<String>")]
+    database_name: T,
+    #[serde(default)]
+    #[ts(optional, as = "Option<String>")]
+    host: T,
+    #[serde(default)]
+    #[ts(optional, as = "Option<String>")]
+    port: T,
+    #[serde(default)]
+    #[ts(optional, as = "Option<String>")]
+    file_name: T,
+    #[serde(default)]
+    #[ts(optional, as = "Option<String>")]
+    note: T,
+}
+
+impl<T: TS + Into<Option<String>>> SecretDetails<T> {
+    fn seal(
+        self,
+        cipher: &Cipher,
+        id: Uuid,
+        label: &str,
+        username: &str,
+        passphrase: Option<&str>,
+    ) -> ApiResult<Value> {
+        let mut fields = json!({ "label": label, "username": username });
+        for (name, value, max) in [
+            ("db_engine", self.db_engine, 80),
+            ("database_name", self.database_name, 200),
+            ("host", self.host, 200),
+            ("port", self.port, 20),
+            ("file_name", self.file_name, 200),
+            ("note", self.note, 500),
+        ] {
+            if let Some(value) = value.into() {
+                fields[name] = Value::String(text(name, &value, 0, max)?);
+            }
+        }
+        if let Some(passphrase) = passphrase {
+            // Leading and trailing whitespace may be part of the passphrase.
+            if passphrase.chars().count() > 500 {
+                return Err(ApiError::invalid("passphrase", "Tối đa 500 ký tự."));
+            }
+            fields["passphrase"] = json!(passphrase);
+        }
+        cipher.seal_record("secrets", id, fields)
+    }
 }
 
 #[derive(Deserialize, TS)]
@@ -98,7 +176,12 @@ pub struct NewSecret {
     kind: SecretKind,
     label: String,
     username: String,
+    #[serde(flatten)]
+    details: SecretDetails<String>,
     value: String,
+    #[serde(default)]
+    #[ts(optional, as = "Option<String>")]
+    passphrase: String,
 }
 
 async fn create(
@@ -118,14 +201,16 @@ async fn create(
     }
     require_two_factor(&user)?;
     sqlx::query(
-        "INSERT INTO secrets (id, server_id, kind, label, username, value)
-         VALUES ($1, $2, $3, $4, $5, $6)",
+        "INSERT INTO secrets (id, server_id, kind, label, username, db_engine, database_name,
+                              host, port, file_name, note, passphrase, value)
+         SELECT $1, $2, $3, label, username, db_engine, database_name,
+                host, port, file_name, note, passphrase, $5
+         FROM jsonb_populate_record(NULL::secrets, $4)",
     )
     .bind(id)
     .bind(server)
     .bind(input.kind)
-    .bind(state.cipher.encrypt_text(&format!("secrets.label:{id}"), &label)?)
-    .bind(state.cipher.encrypt_text(&format!("secrets.username:{id}"), &username)?)
+    .bind(input.details.seal(&state.cipher, id, &label, &username, Some(&input.passphrase))?)
     .bind(state.cipher.encrypt(&context(id), input.value.as_bytes())?)
     .execute(&mut *tx)
     .await?;
@@ -150,10 +235,18 @@ async fn server_of(state: &AppState, user: &User, id: Uuid) -> ApiResult<(Uuid, 
 #[derive(Deserialize, TS)]
 #[ts(export, export_to = "types.ts")]
 pub struct SecretUpdate {
+    #[ts(optional = nullable)]
+    kind: Option<SecretKind>,
     label: String,
     username: String,
-    /// Keeps the current value when missing.
+    #[serde(flatten)]
+    details: SecretDetails<Option<String>>,
+    // Keeps the current value when missing.
+    #[ts(optional = nullable)]
     value: Option<String>,
+    // Omit to keep the current passphrase, or send an empty string to clear it.
+    #[ts(optional = nullable)]
+    passphrase: Option<String>,
     version: i32,
 }
 
@@ -179,14 +272,20 @@ async fn change(
     };
     let mut tx = state.db.begin().await?;
     let updated = sqlx::query(
-        "UPDATE secrets SET label = $3, username = $4, value = coalesce($5, value),
-                version = version + 1, updated_at = now()
-         WHERE id = $1 AND version = $2",
+        "UPDATE secrets s SET kind = coalesce($3, s.kind), label = d.label, username = d.username,
+                db_engine = coalesce(d.db_engine, s.db_engine),
+                database_name = coalesce(d.database_name, s.database_name),
+                host = coalesce(d.host, s.host), port = coalesce(d.port, s.port),
+                file_name = coalesce(d.file_name, s.file_name), note = coalesce(d.note, s.note),
+                passphrase = coalesce(d.passphrase, s.passphrase), value = coalesce($5, s.value),
+                version = s.version + 1, updated_at = now()
+         FROM jsonb_populate_record(NULL::secrets, $4) d
+         WHERE s.id = $1 AND s.version = $2",
     )
     .bind(id)
     .bind(input.version)
-    .bind(state.cipher.encrypt_text(&format!("secrets.label:{id}"), &label)?)
-    .bind(state.cipher.encrypt_text(&format!("secrets.username:{id}"), &username)?)
+    .bind(input.kind)
+    .bind(input.details.seal(&state.cipher, id, &label, &username, input.passphrase.as_deref())?)
     .bind(sealed)
     .execute(&mut *tx)
     .await?;
@@ -242,6 +341,8 @@ struct Code {
 #[ts(export, export_to = "types.ts")]
 pub struct RevealedSecret {
     value: String,
+    passphrase: String,
+    file_name: String,
 }
 
 async fn reveal(
@@ -259,11 +360,16 @@ async fn reveal(
     confirm_code(&state, &user, &input.code).await?;
 
     let mut tx = state.db.begin().await?;
-    let sealed: Vec<u8> = sqlx::query_scalar("SELECT value FROM secrets WHERE id = $1 FOR SHARE")
-        .bind(id)
-        .fetch_one(&mut *tx)
-        .await?;
+    let (sealed, raw_passphrase, raw_file_name): (Vec<u8>, String, String) =
+        sqlx::query_as("SELECT value, passphrase, file_name FROM secrets WHERE id = $1 FOR SHARE")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
     let value = state.cipher.decrypt(&context(id), &sealed)?;
+    let passphrase =
+        state.cipher.decrypt_text(&format!("secrets.passphrase:{id}"), &raw_passphrase)?;
+    let file_name =
+        state.cipher.decrypt_text(&format!("secrets.file_name:{id}"), &raw_file_name)?;
     // Committed before the value leaves the server: no viewing without a trace.
     let log_id: i64 =
         sqlx::query_scalar("SELECT nextval(pg_get_serial_sequence('secret_access_log','id'))")
@@ -288,7 +394,7 @@ async fn reveal(
     .await?;
     tx.commit().await?;
     let value = String::from_utf8(value).map_err(ApiError::internal)?;
-    Ok(Json(RevealedSecret { value }))
+    Ok(Json(RevealedSecret { value, passphrase, file_name }))
 }
 
 #[derive(Serialize, Deserialize, sqlx::FromRow, TS)]

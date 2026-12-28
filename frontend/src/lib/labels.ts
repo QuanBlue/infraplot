@@ -212,12 +212,18 @@ export const ROLE_PERMISSIONS: Record<Role, (permission: Permission) => boolean>
 const SECRET_KINDS_BY_LANG: Record<Lang, Record<SecretKind, string>> = {
   vi: {
     password: "Mật khẩu",
-    ssh_key: "Khóa SSH",
+    db_account: "Tài khoản DB",
+    ssh_key: "Khóa SSH / PEM",
+    api_key: "API Key / Token",
+    certificate: "Chứng chỉ / PEM",
     other: "Khác",
   },
   en: {
     password: "Password",
-    ssh_key: "SSH key",
+    db_account: "Database account",
+    ssh_key: "SSH / PEM key",
+    api_key: "API key / Token",
+    certificate: "Certificate / PEM",
     other: "Other",
   },
 };

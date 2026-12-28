@@ -32,7 +32,7 @@ Existing credential, certificate and TOTP ciphertext retains its original contex
 
 | Table | Text | JSONB | Binary | Blind indexes |
 |---|---|---|---|---|
-| `servers` | `name`, `vmid`, `os`, `access`, `note`, `bandwidth`, `vip_ip`, `elastic_ip`, `elastic_ip_id`, `zone` | — | — | `vmid_bidx` |
+| `servers` | `name`, `vmid`, `os`, `services`, `access`, `note`, `bandwidth`, `vip_ip`, `elastic_ip`, `elastic_ip_id`, `zone` | — | — | `vmid_bidx` |
 | `server_disks` | `disk_id`, `partition`, `note` | — | — | — |
 | `server_ports` | `service`, `allowed_from` | — | — | — |
 | `server_dependencies` | `note` | — | — | — |
@@ -58,7 +58,7 @@ Existing credential, certificate and TOTP ciphertext retains its original contex
 | `ip_addresses` | `mac`, `external_id`, `note` | — | — | — |
 | `internet_links` | `name`, `provider`, `public_ips`, `bandwidth`, `note` | — | — | `name_bidx` |
 | `alert_settings` | `smtp_host`, `smtp_from`, `smtp_to`, `webhook_url` | — | — | — |
-| `secrets` | `label`, `username` | — | `value` | — |
+| `secrets` | `label`, `username`, `db_engine`, `database_name`, `host`, `port`, `file_name`, `note`, `passphrase` | — | `value` | — |
 | `users` | `name`, `avatar_mime` | `avatar_crop` | `totp_secret`, `totp_pending`, `avatar_original`, `avatar_cropped` | — |
 | `sessions` | `ip`, `user_agent` | — | — | — |
 | `api_tokens` | `name` | — | — | — |

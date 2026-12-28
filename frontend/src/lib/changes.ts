@@ -16,6 +16,7 @@ const FIELDS_BY_LANG: Record<Lang, Record<string, string>> = {
     environment: "môi trường",
     status: "trạng thái",
     os: "hệ điều hành",
+    services: "Dịch vụ chạy",
     cpu: "CPU",
     ram_gb: "RAM",
     disk_gb: "ổ đĩa",
@@ -49,6 +50,7 @@ const FIELDS_BY_LANG: Record<Lang, Record<string, string>> = {
     environment: "environment",
     status: "status",
     os: "OS",
+    services: "Running services",
     cpu: "CPU",
     ram_gb: "RAM",
     disk_gb: "disk",
@@ -73,12 +75,15 @@ const FIELDS_BY_LANG: Record<Lang, Record<string, string>> = {
 
 const IGNORED = ["version", "updated_at", "created_at", "id", "reviewed_at"];
 
+export function auditFieldLabel(field: string, lang: Lang) {
+  return FIELDS_BY_LANG[lang][field] ?? field;
+}
+
 type Values = Record<string, unknown>;
 const isValues = (value: unknown): value is Values => typeof value === "object" && value !== null;
 
 /** What an entry of the history says after the person's name. */
 export function describe(entry: AuditEntry, lang: Lang = getLang()) {
-  const fields = FIELDS_BY_LANG[lang];
   const actions = actionLabels(lang);
   const entities = entityLabels(lang);
   const { before, after } = entry.detail;
@@ -91,7 +96,7 @@ export function describe(entry: AuditEntry, lang: Lang = getLang()) {
     isValues(before) && isValues(after)
       ? Object.keys(after)
           .filter((key) => !IGNORED.includes(key) && JSON.stringify(before[key]) !== JSON.stringify(after[key]))
-          .map((key) => fields[key] ?? key)
+          .map((key) => auditFieldLabel(key, lang))
       : [];
   const action = actions[entry.action] ?? entry.action;
   const self = ["login", "change_password", "export", "rotate_key"].includes(entry.action) || entry.action.endsWith("_two_factor");

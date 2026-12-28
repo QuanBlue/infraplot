@@ -23,10 +23,13 @@ Welcome to the official documentation for **InfraPlot** — a self-hosted infras
 ## Quick Start
 
 ```bash
-git clone https://github.com/QuanBlue/infraplot.git
-cd infraplot/deploy
+mkdir infraplot && cd infraplot
+for f in docker-compose.yml Caddyfile setup.sh restore.sh .example.env; do
+  curl -fsSLO "https://raw.githubusercontent.com/QuanBlue/infraplot/main/deploy/$f"
+done
+chmod +x setup.sh restore.sh
 ./setup.sh infraplot.example.internal
-docker compose up -d --build
+docker compose up -d
 ```
 
 Then open `https://infraplot.example.internal` to complete initial Super Admin onboarding and TOTP 2FA setup.

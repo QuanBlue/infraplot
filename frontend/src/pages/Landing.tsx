@@ -585,10 +585,12 @@ function Security() {
   );
 }
 
-const COMMANDS = `git clone ${SOURCE}.git
-cd infraplot/deploy
-./setup.sh infraplot.example.internal
-docker compose up -d --build`;
+const COMMANDS = `mkdir infraplot && cd infraplot
+for f in docker-compose.yml Caddyfile setup.sh restore.sh .example.env; do
+  curl -fsSLO "https://raw.githubusercontent.com/QuanBlue/infraplot/main/deploy/$f"
+done
+sh setup.sh infraplot.example.internal
+docker compose up -d`;
 
 function Install({ signedIn, staticSite }: { signedIn: boolean; staticSite: boolean }) {
   const t = useT();

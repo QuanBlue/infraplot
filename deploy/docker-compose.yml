@@ -2,8 +2,9 @@ name: infra-plot
 
 services:
   app:
-    image: infra-plot:${INFRAPLOT_VERSION:-latest}
-    build: ..
+    # Published by .github/workflows/publish.yml. To build from source instead, add
+    # docker-compose.build.yml.
+    image: ${INFRAPLOT_IMAGE:-ghcr.io/quanblue/infraplot}:${INFRAPLOT_VERSION:-latest}
     restart: unless-stopped
     depends_on:
       db:

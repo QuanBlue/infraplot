@@ -4,7 +4,7 @@
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
-export INFRAPLOT_VERSION=smoke-test
+export INFRAPLOT_IMAGE=infra-plot INFRAPLOT_VERSION=smoke-test
 
 # Usage: stack first|second command...
 stack() { (cd "$work/$1/deploy" && export COMPOSE_PROJECT_NAME="infraplot-smoke-$1" && shift && "$@"); }

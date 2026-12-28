@@ -15,20 +15,21 @@ InfraPlot ships as a **single Rust binary** with the compiled React frontend emb
 ## 1. Quick Start (Docker Compose)
 
 ```bash
-git clone https://github.com/QuanBlue/infraplot.git
-cd infraplot/deploy
+mkdir infraplot && cd infraplot
+for f in docker-compose.yml Caddyfile setup.sh restore.sh .example.env; do
+  curl -fsSLO "https://raw.githubusercontent.com/QuanBlue/infraplot/main/deploy/$f"
+done
+chmod +x setup.sh restore.sh
 ./setup.sh infraplot.example.internal
-docker compose up -d --build
+docker compose up -d
 ```
 
 `setup.sh` automatically generates:
-- `deploy/.env` with your hostname and database configuration
-- `deploy/secrets/` containing high-entropy cryptographic keys:
-  - `db_password` — PostgreSQL password
-  - `master_key` — 32-byte key for AES-256-GCM at-rest database encryption & credential vault
-  - `backup_key` — Passphrase for encrypted nightly backups
+- `.env` with your hostname and database password (all settings are listed in `.example.env`)
+- `secrets/infraplot.key` — 32-byte key for AES-256-GCM database encryption and the credential vault
+- `secrets/backup.key` — key for the encrypted nightly backups
 
-> **Important:** Back up `deploy/secrets/master_key` and `deploy/secrets/backup_key` in an offline password manager / HSM. Without `master_key`, encrypted PostgreSQL rows cannot be decrypted.
+> **Important:** Keep a copy of both keys away from the server. Without `infraplot.key`, encrypted data cannot be read; without `backup.key`, backups cannot be restored.
 
 ---
 
@@ -46,10 +47,7 @@ The default `deploy/docker-compose.yml` runs the `app` container with:
 ## 3. Upgrading
 
 ```bash
-cd infraplot
-git pull origin main
-cd deploy
-docker compose up -d --build app
+docker compose pull && docker compose up -d
 ```
 
 Database migrations (`backend/migrations/*.sql`) and idempotent encryption backfills run automatically on startup inside a transaction.
@@ -61,12 +59,11 @@ Database migrations (`backend/migrations/*.sql`) and idempotent encryption backf
 Nightly encrypted backups are stored in the mounted backup volume. To restore from an encrypted backup archive:
 
 ```bash
-cd infraplot/deploy
-./restore.sh /path/to/backup.enc
+./restore.sh /path/to/infraplot-....ipbak
 ```
 
-To verify your deployment end-to-end (including wrong-key rejection and restore verification), run:
+To verify your deployment end-to-end (including wrong-key rejection and restore verification), run this from a clone of the repository:
 
 ```bash
-./smoke-test.sh
+deploy/smoke-test.sh
 ```

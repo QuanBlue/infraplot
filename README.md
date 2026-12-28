@@ -110,11 +110,16 @@ Yes. Both Servers and PCs & Devices support Excel (`.xlsx`) and CSV bulk import 
 
 Requires **Docker Engine** and **Docker Compose v2**.
 
+No source code or build needed: the image is pulled from `ghcr.io/quanblue/infraplot`.
+
 ```bash
-git clone https://github.com/QuanBlue/infraplot.git
-cd infraplot/deploy
+mkdir infraplot && cd infraplot
+for f in docker-compose.yml Caddyfile setup.sh restore.sh .example.env; do
+  curl -fsSLO "https://raw.githubusercontent.com/QuanBlue/infraplot/main/deploy/$f"
+done
+chmod +x setup.sh restore.sh
 ./setup.sh infraplot.example.internal
-docker compose up -d --build
+docker compose up -d
 docker compose exec app infraplot create-admin --email you@example.com --name "Your Name"
 ```
 
@@ -127,13 +132,18 @@ docker compose exec app infraplot demo-data
 ```
 
 > [!IMPORTANT]
-> **Back up `deploy/secrets/` off-server.** One key decrypts nightly backup archives and the other (`master_key`) decrypts [at-rest PostgreSQL fields](docs/encryption.md). See [Deployment Guide](https://github.com/QuanBlue/infraplot/wiki/Deployment-Guide) and [docs/backup.md](docs/backup.md).
+> **Back up `secrets/` off-server.** One key decrypts nightly backup archives and the other (`master_key`) decrypts [at-rest PostgreSQL fields](docs/encryption.md). See [Deployment Guide](https://github.com/QuanBlue/infraplot/wiki/Deployment-Guide) and [docs/backup.md](docs/backup.md).
 
 ### Upgrade & Recovery
 
 ```bash
-git pull origin main
-cd deploy && docker compose up -d --build
+docker compose pull && docker compose up -d
+```
+
+To build from source instead, clone the repository and run in `deploy/`:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 ```
 
 Locked out of an account? Reset password and 2FA via CLI:
@@ -146,12 +156,13 @@ docker compose exec app infraplot recover --email you@example.com
 
 ## Configuration
 
-Set these in `deploy/.env`, then run `docker compose up -d`:
+Set these in `.env` (see [`deploy/.example.env`](deploy/.example.env)), then run `docker compose up -d`:
 
 | Variable | Default | Description |
 |---|---|---|
 | `INFRAPLOT_REQUIRE_2FA` | `staff` | 2FA policy: `optional`, `staff` (admins & IT), or `everyone` |
 | `INFRAPLOT_BACKUP_HOUR` | `19` | Nightly encrypted backup schedule (UTC hour) |
+| `INFRAPLOT_VERSION` | `latest` | Image tag to run |
 | `HTTP_PORT`, `HTTPS_PORT` | `80`, `443` | Published Caddy proxy ports |
 
 ---

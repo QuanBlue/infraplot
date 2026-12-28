@@ -917,6 +917,7 @@
     display: none;
   }
   .ip-cell {
+    position: relative;
     height: 28px;
     padding: 0;
     border: 1px solid var(--color-border-strong);
@@ -935,16 +936,61 @@
     border-color: var(--color-accent);
     color: var(--color-on-accent) !important;
   }
+  .ip-cell.is-inactive {
+    background: color-mix(in srgb, var(--color-warn) 18%, var(--color-surface));
+    border: 1.5px dashed var(--color-warn);
+    color: var(--color-warn) !important;
+    font-weight: 700 !important;
+  }
+  .ip-cell.is-inactive::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    width: 5px;
+    height: 5px;
+    border-radius: 999px;
+    background: var(--color-warn);
+  }
   .ip-cell.is-duplicate {
     border: 2px solid var(--color-error);
     color: var(--color-error) !important;
     font-weight: 600 !important;
   }
   .ip-cell.is-selected {
-    outline: 2px solid var(--color-accent);
-    outline-offset: 1px;
+    z-index: 4;
+    transform: scale(1.18);
+    outline: 0 !important;
+    font-weight: 700 !important;
+    box-shadow:
+      0 0 0 2px var(--color-surface),
+      0 0 0 4.5px #2563eb,
+      0 6px 14px -2px rgb(37 99 235 / 0.42);
+  }
+  .theme-dark .ip-cell.is-selected {
+    box-shadow:
+      0 0 0 2px var(--color-surface),
+      0 0 0 4.5px #60a5fa,
+      0 6px 16px -2px rgb(96 165 250 / 0.45);
+  }
+  .ip-cell.is-selected:not(.is-used):not(.is-mine):not(.is-inactive) {
+    background: color-mix(in srgb, #2563eb 12%, var(--color-surface));
+    border-color: #2563eb;
+    color: #1d4ed8 !important;
+  }
+  .theme-dark .ip-cell.is-selected:not(.is-used):not(.is-mine):not(.is-inactive) {
+    background: color-mix(in srgb, #60a5fa 20%, var(--color-surface));
+    border-color: #60a5fa;
+    color: #93c5fd !important;
+  }
+  .ip-cell.is-inactive.is-selected {
+    box-shadow:
+      0 0 0 2px var(--color-surface),
+      0 0 0 4.5px var(--color-warn),
+      0 6px 14px -2px rgb(217 119 6 / 0.42);
   }
   .ip-legend-swatch {
+    position: relative;
     display: inline-block;
     width: 14px;
     height: 14px;
@@ -954,6 +1000,20 @@
   .ip-legend-swatch--mine {
     background: var(--color-accent);
     border: 1px solid var(--color-accent);
+  }
+  .ip-legend-swatch--inactive {
+    background: color-mix(in srgb, var(--color-warn) 18%, var(--color-surface));
+    border: 1.5px dashed var(--color-warn);
+  }
+  .ip-legend-swatch--inactive::after {
+    content: "";
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    width: 4px;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--color-warn);
   }
   .ip-legend-swatch--used {
     background: var(--color-border);

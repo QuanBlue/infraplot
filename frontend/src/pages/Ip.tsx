@@ -3,7 +3,7 @@ import { api, exportReport } from "../api/client";
 import { type Saved, useInternetLinks, useIps, useNetworks, usePrefixes, useProjects, useRefresh } from "../api/queries";
 import type { InternetLink, IpRow, Network, Prefix } from "../api/types";
 import { Icon } from "../components/Icon";
-import { AssignEmployeeIpDialog, IpAddresses, IpTable, PrefixDialog, isProjectNetwork } from "../components/IpWidgets";
+import { AssignEmployeeIpDialog, IpAddresses, IpTable, PrefixDialog, isInactiveStaffIp, isProjectNetwork } from "../components/IpWidgets";
 import { RecordDialog } from "../components/RecordDialog";
 import { toast } from "../components/toast";
 import { ActionButton, Button, Empty, Field, Loaded, Pagination, Panel, SortTh, Status, usePagination, useSort } from "../components/ui";
@@ -34,6 +34,7 @@ export function Ip() {
   const [assigningStaff, setAssigningStaff] = useState(false);
   const [query, setQuery] = useState("");
   const [staffQuery, setStaffQuery] = useState("");
+  const [onlyInactiveStaff, setOnlyInactiveStaff] = useState(false);
 
   const officePrefixes = useMemo(() => (prefixes.data ?? []).filter((p) => !p.project_id), [prefixes.data]);
   const officeNetworks = useMemo(
@@ -85,11 +86,14 @@ export function Ip() {
   const current = sortedPrefixes.find((prefix) => prefix.id === chosen) ?? sortedPrefixes[0];
 
   // Office employee IPs
+  const allStaffIps = useMemo(() => (ips.data ?? []).filter((ip) => ip.used_by === "contact"), [ips.data]);
+  const inactiveStaffCount = useMemo(() => allStaffIps.filter(isInactiveStaffIp).length, [allStaffIps]);
   const staffIps = useMemo(() => {
-    const all = (ips.data ?? []).filter((ip) => ip.used_by === "contact");
-    if (!staffQuery.trim()) return all;
-    return all.filter((ip) => matches(staffQuery, ip.address, ip.network, ip.contact, ip.contact_code, ip.contact_department, ip.note));
-  }, [ips.data, staffQuery]);
+    let list = allStaffIps;
+    if (onlyInactiveStaff) list = list.filter(isInactiveStaffIp);
+    if (!staffQuery.trim()) return list;
+    return list.filter((ip) => matches(staffQuery, ip.address, ip.network, ip.contact, ip.contact_code, ip.contact_department, ip.note));
+  }, [allStaffIps, onlyInactiveStaff, staffQuery]);
 
   const { sorted: sortedStaffIps, sort: staffSort, toggle: toggleStaffSort } = useSort(
     staffIps,
@@ -146,8 +150,8 @@ export function Ip() {
           <p className="text-muted">
             {ips.data &&
               t(
-                `${number(staffIps.length)} IP nhân viên · ${officePrefixes.length} dải mạng văn phòng (dải IP riêng của từng dự án nằm trong Cài đặt dự án)`,
-                `${number(staffIps.length)} staff IPs · ${officePrefixes.length} office prefixes (project prefixes live inside Project Settings)`,
+                `${number(allStaffIps.length)} IP nhân viên${inactiveStaffCount ? ` (${inactiveStaffCount} đã nghỉ chưa thu hồi)` : ""} · ${officePrefixes.length} dải mạng văn phòng (dải IP riêng của từng dự án nằm trong Cài đặt dự án)`,
+                `${number(allStaffIps.length)} staff IPs${inactiveStaffCount ? ` (${inactiveStaffCount} inactive unreleased)` : ""} · ${officePrefixes.length} office prefixes (project prefixes live inside Project Settings)`,
               )}
           </p>
         </div>
@@ -204,7 +208,9 @@ export function Ip() {
                 </thead>
                 <tbody>
                   {sortedPrefixes.map((prefix) => {
-                    const count = used.get(prefix.id)?.length ?? 0;
+                    const prefixIps = used.get(prefix.id) ?? [];
+                    const count = prefixIps.length;
+                    const prefixInactive = prefixIps.filter(isInactiveStaffIp).length;
                     const usable = range(prefix.cidr)?.usable;
                     const share = usable ? count / usable : 0;
                     return (
@@ -234,7 +240,13 @@ export function Ip() {
                           </span>
                         </td>
                         <td className="tabular-nums">{usable !== undefined && number(usable - count)}</td>
-                        <td>{share >= FULL && <Status tone="warn">{t("Gần đầy", "Nearly full")}</Status>}</td>
+                        <td>
+                          {prefixInactive > 0 ? (
+                            <Status tone="warn">{t(`${prefixInactive} đã nghỉ`, `${prefixInactive} inactive`)}</Status>
+                          ) : share >= FULL ? (
+                            <Status tone="warn">{t("Gần đầy", "Nearly full")}</Status>
+                          ) : null}
+                        </td>
                       </tr>
                     );
                   })}
@@ -283,6 +295,19 @@ export function Ip() {
               {t("Tra cứu, lọc nhanh theo IP / mã NV / tên / phòng ban hoặc thu hồi IP tĩnh đã cấp cho nhân viên.", "Search and filter by IP, employee ID, name, or department, or release assigned staff IPs.")}
             </p>
           </div>
+          {inactiveStaffCount > 0 && (
+            <Button
+              small
+              active={onlyInactiveStaff}
+              onClick={() => {
+                setOnlyInactiveStaff((v) => !v);
+                staffPaged.setPage(0);
+              }}
+            >
+              <Icon name="warning" size={13} className="text-warn" />
+              {t(`Đã nghỉ · chưa thu hồi (${inactiveStaffCount})`, `Inactive · unreleased (${inactiveStaffCount})`)}
+            </Button>
+          )}
           <input
             className="input !w-[240px]"
             type="search"
@@ -301,41 +326,56 @@ export function Ip() {
               <table className="table min-w-[680px]">
                 <thead>
                   <tr>
-                    <SortTh col="address" sort={staffSort} onSort={toggleStaffSort} className="w-[16%]">IP</SortTh>
-                    <SortTh col="network" sort={staffSort} onSort={toggleStaffSort} className="w-[15%]">{t("Vùng mạng", "Network")}</SortTh>
-                    <SortTh col="code" sort={staffSort} onSort={toggleStaffSort} className="w-[12%]">{t("Mã NV", "Emp ID")}</SortTh>
-                    <SortTh col="contact" sort={staffSort} onSort={toggleStaffSort} className="w-[20%]">{t("Nhân viên", "Employee")}</SortTh>
-                    <SortTh col="department" sort={staffSort} onSort={toggleStaffSort} className="w-[16%]">{t("Phòng ban", "Department")}</SortTh>
+                    <SortTh col="address" sort={staffSort} onSort={toggleStaffSort} className="w-[15%]">IP</SortTh>
+                    <SortTh col="network" sort={staffSort} onSort={toggleStaffSort} className="w-[14%]">{t("Vùng mạng", "Network")}</SortTh>
+                    <SortTh col="code" sort={staffSort} onSort={toggleStaffSort} className="w-[11%]">{t("Mã NV", "Emp ID")}</SortTh>
+                    <SortTh col="contact" sort={staffSort} onSort={toggleStaffSort} className="w-[26%]">{t("Nhân viên", "Employee")}</SortTh>
+                    <SortTh col="department" sort={staffSort} onSort={toggleStaffSort} className="w-[14%]">{t("Phòng ban", "Department")}</SortTh>
                     <SortTh col="note" sort={staffSort} onSort={toggleStaffSort}>{t("Ghi chú", "Note")}</SortTh>
-                    {editable && <th className="w-[90px]" />}
+                    {editable && <th className="w-[96px]" />}
                   </tr>
                 </thead>
                 <tbody>
-                  {staffPaged.items.map((ip) => (
-                    <tr key={ip.id}>
-                      <th className="mono">{ip.address}</th>
-                      <td>{ip.network}</td>
-                      <td className="mono text-muted">{ip.contact_code || "—"}</td>
-                      <td className="font-medium">{ip.contact}</td>
-                      <td>{ip.contact_department || "—"}</td>
-                      <td>{ip.note}</td>
-                      {editable && (
-                        <td className="text-right">
-                          <ActionButton
-                            small
-                            variant="quiet"
-                            action={async () => {
-                              await api("DELETE", `/ips/${ip.id}`);
-                              await refresh();
-                              toast(t(`Đã thu hồi ${ip.address}`, `Released ${ip.address}`));
-                            }}
-                          >
-                            {t("Thu hồi", "Release")}
-                          </ActionButton>
+                  {staffPaged.items.map((ip) => {
+                    const inactive = isInactiveStaffIp(ip);
+                    return (
+                      <tr key={ip.id} className={inactive ? "bg-[color-mix(in_srgb,var(--color-warn)_7%,var(--color-surface))]" : ""}>
+                        <th className="mono">{ip.address}</th>
+                        <td>{ip.network}</td>
+                        <td className="mono text-muted">{ip.contact_code || "—"}</td>
+                        <td className="font-medium">
+                          <span className="inline-flex max-w-full items-center gap-1.5">
+                            <span className="truncate">{ip.contact}</span>
+                            {inactive && (
+                              <span
+                                className="inline-flex flex-none items-center gap-1 rounded border border-warn/40 bg-[color-mix(in_srgb,var(--color-warn)_14%,var(--color-surface))] px-1.5 py-0.5 text-[10.5px] font-semibold leading-none text-warn"
+                                title={t("Nhân viên đã nghỉ việc, IP chưa được thu hồi", "Employee is inactive, IP has not been released")}
+                              >
+                                {t("Đã nghỉ · chưa thu hồi", "Inactive · unreleased")}
+                              </span>
+                            )}
+                          </span>
                         </td>
-                      )}
-                    </tr>
-                  ))}
+                        <td>{ip.contact_department || "—"}</td>
+                        <td>{ip.note}</td>
+                        {editable && (
+                          <td className="text-right">
+                            <ActionButton
+                              small
+                              variant={inactive ? "danger" : "quiet"}
+                              action={async () => {
+                                await api("DELETE", `/ips/${ip.id}`);
+                                await refresh();
+                                toast(t(`Đã thu hồi ${ip.address}`, `Released ${ip.address}`));
+                              }}
+                            >
+                              {t("Thu hồi", "Release")}
+                            </ActionButton>
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

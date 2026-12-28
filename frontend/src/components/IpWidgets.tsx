@@ -31,6 +31,9 @@ export function isProjectNetwork(
   return false;
 }
 
+/** True when an IP is still assigned to a staff member marked inactive (resigned). */
+export const isInactiveStaffIp = (ip: IpRow) => ip.used_by === "contact" && ip.contact_active === false;
+
 export const ipUsedByLabel = (ip: IpRow, reserved: string) =>
   ip.server ?? ip.asset ?? (ip.contact ? (ip.contact_code ? `${ip.contact_code} · ${ip.contact}` : ip.contact) : reserved);
 
@@ -64,6 +67,7 @@ export function IpAddresses({
   const activeProject = highlightProjectId ?? scope;
   const mine = new Set((servers.data ?? []).filter((server) => activeProject && server.project_id === activeProject).map((server) => server.id));
   const ip = byAddress.get(selected);
+  const inactiveCount = ips.filter(isInactiveStaffIp).length;
   const drawn = size && size.usable <= MAX_CELLS ? Array.from({ length: size.usable }, (_, index) => format(size.first + index)) : null;
 
   return (
@@ -78,6 +82,11 @@ export function IpAddresses({
               gateway <span className="mono">{prefix.gateway}</span>
             </span>
           )}
+          {inactiveCount > 0 && (
+            <Status tone="warn">
+              {t(`${inactiveCount} người đã nghỉ chưa thu hồi IP`, `${inactiveCount} inactive staff unreleased`)}
+            </Status>
+          )}
           <span className="flex-1" />
           {editable && onEdit && (
             <Button small onClick={onEdit}>
@@ -91,6 +100,7 @@ export function IpAddresses({
               {drawn.map((address) => {
                 const taken = byAddress.get(address);
                 const gateway = address === prefix.gateway;
+                const inactiveStaff = !!taken && isInactiveStaffIp(taken);
                 const who = taken
                   ? taken.contact
                     ? taken.contact_code
@@ -100,17 +110,19 @@ export function IpAddresses({
                   : gateway
                     ? "Gateway"
                     : t("Còn trống", "Available");
-                const tip = `${address}\n${who}`;
-                const isMine = (taken?.server_id && mine.has(taken.server_id)) || (allowStaffAssign && taken?.used_by === "contact");
+                const tip = inactiveStaff
+                  ? `${address}\n${who}\n⚠ ${t("Đã nghỉ việc · Chưa thu hồi IP", "Inactive staff · IP not released")}`
+                  : `${address}\n${who}`;
+                const isMine = !inactiveStaff && ((taken?.server_id && mine.has(taken.server_id)) || (allowStaffAssign && taken?.used_by === "contact"));
                 return (
                   <button
                     key={address}
                     type="button"
                     className={`ip-cell mono ${taken || gateway ? "is-used" : ""} ${isMine ? "is-mine" : ""} ${
-                      address === selected ? "is-selected" : ""
-                    }`}
+                      inactiveStaff ? "is-inactive" : ""
+                    } ${address === selected ? "is-selected" : ""}`}
                     title={tip}
-                    aria-label={`${address} — ${who}`}
+                    aria-label={inactiveStaff ? `${address} — ${who} (${t("Đã nghỉ việc, chưa thu hồi IP", "Inactive staff, IP not released")})` : `${address} — ${who}`}
                     onClick={() => setSelected(address)}
                   >
                     {(parse(address) ?? 0) % 256}
@@ -122,7 +134,16 @@ export function IpAddresses({
               {(allowStaffAssign || activeProject) && (
                 <span className="inline-flex items-center gap-1.5">
                   <span className="ip-legend-swatch ip-legend-swatch--mine" aria-hidden="true" />
-                  <span>{allowStaffAssign ? t("IP nhân viên văn phòng", "Office staff IP") : t("Dự án này", "This project")}</span>
+                  <span>{allowStaffAssign ? t("IP nhân viên đang làm", "Active staff IP") : t("Dự án này", "This project")}</span>
+                </span>
+              )}
+              {(allowStaffAssign || inactiveCount > 0) && (
+                <span className="inline-flex items-center gap-1.5 font-medium text-warn">
+                  <span className="ip-legend-swatch ip-legend-swatch--inactive" aria-hidden="true" />
+                  <span>
+                    {t("Đã nghỉ việc · chưa thu hồi", "Inactive staff · unreleased")}
+                    {inactiveCount > 0 ? ` (${inactiveCount})` : ""}
+                  </span>
                 </span>
               )}
               <span className="inline-flex items-center gap-1.5">
@@ -156,13 +177,23 @@ export function IpAddresses({
               </div>
               {ip ? (
                 <>
-                  <Status tone={ip.used_by === "contact" ? "ok" : "off"}>
-                    {ip.used_by === "reserved"
-                      ? t("Đang giữ chỗ", "Reserved")
-                      : ip.used_by === "contact"
-                        ? t("Đã gán nhân viên", "Assigned to staff")
-                        : t("Đang dùng", "In use")}
+                  <Status tone={isInactiveStaffIp(ip) ? "warn" : ip.used_by === "contact" ? "ok" : "off"}>
+                    {isInactiveStaffIp(ip)
+                      ? t("Đã nghỉ việc · Chưa thu hồi IP", "Inactive staff · IP not released")
+                      : ip.used_by === "reserved"
+                        ? t("Đang giữ chỗ", "Reserved")
+                        : ip.used_by === "contact"
+                          ? t("Đã gán nhân viên", "Assigned to staff")
+                          : t("Đang dùng", "In use")}
                   </Status>
+                  {isInactiveStaffIp(ip) && (
+                    <div className="rounded-md border border-warn/35 bg-[color-mix(in_srgb,var(--color-warn)_10%,var(--color-surface))] px-3 py-2 text-[12px] leading-relaxed text-text">
+                      {t(
+                        "Nhân viên này đã nghỉ việc nhưng IP văn phòng vẫn chưa được thu hồi.",
+                        "This employee is marked inactive, but their office IP has not been released yet.",
+                      )}
+                    </div>
+                  )}
                   <div>
                     {ip.server && <Row label="Server">{ip.server}</Row>}
                     {ip.project && <Row label={t("Dự án", "Project")}>{ip.project}</Row>}
@@ -188,6 +219,7 @@ export function IpAddresses({
                   )}
                   {(ip.used_by === "reserved" || ip.used_by === "contact") && editable && (
                     <ActionButton
+                      variant={isInactiveStaffIp(ip) ? "danger" : undefined}
                       action={async () => {
                         await api("DELETE", `/ips/${ip.id}`);
                         await refresh();

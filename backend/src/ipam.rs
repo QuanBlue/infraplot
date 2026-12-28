@@ -378,6 +378,8 @@ pub struct IpRow {
     contact: Option<String>,
     contact_code: Option<String>,
     contact_department: Option<String>,
+    #[serde(default)]
+    contact_active: Option<bool>,
     mac: String,
     is_primary: bool,
     note: String,
@@ -386,9 +388,14 @@ pub struct IpRow {
 
 async fn list(user: User, State(state): State<AppState>) -> ApiResult<Json<Vec<IpRow>>> {
     user.require(Permission::NetworksView)?;
-    let rows = sqlx::query_scalar("SELECT to_jsonb(rec) FROM ip_rows rec ORDER BY sort_key")
-        .fetch_all(&state.db)
-        .await?;
+    let rows = sqlx::query_scalar(
+        "SELECT to_jsonb(rec) || jsonb_build_object('contact_active', c.active)
+         FROM ip_rows rec
+         LEFT JOIN contacts c ON c.id = rec.contact_id
+         ORDER BY rec.sort_key",
+    )
+    .fetch_all(&state.db)
+    .await?;
     let mut rows: Vec<IpRow> = state.cipher.decode_all("ip_addresses", rows)?;
     rows.sort_by_key(|r| r.network.clone());
     Ok(Json(rows))

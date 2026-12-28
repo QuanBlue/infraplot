@@ -170,7 +170,7 @@ export type IpRow = { id: string, network_id: string, network: string, address: 
 /**
  * `server`, `asset`, `contact` or `reserved`.
  */
-used_by: string, server_id: string | null, server: string | null, project: string | null, asset_id: string | null, asset: string | null, contact_id: string | null, contact: string | null, contact_code: string | null, contact_department: string | null, mac: string, is_primary: boolean, note: string, prefix: string | null, };
+used_by: string, server_id: string | null, server: string | null, project: string | null, asset_id: string | null, asset: string | null, contact_id: string | null, contact: string | null, contact_code: string | null, contact_department: string | null, contact_active: boolean | null, mac: string, is_primary: boolean, note: string, prefix: string | null, };
 
 export type ItemCheck = { result: CheckResult, note: string, };
 

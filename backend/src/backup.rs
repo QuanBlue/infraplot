@@ -548,7 +548,7 @@ pub struct BackupStatus {
 }
 
 async fn status(user: User, State(state): State<AppState>) -> ApiResult<Json<BackupStatus>> {
-    user.require_admin()?;
+    user.require_super_admin()?;
     let Some(config) = &state.backup else {
         let status =
             BackupStatus { configured: false, stale: true, second_copy: false, files: Vec::new() };
@@ -569,7 +569,7 @@ async fn status(user: User, State(state): State<AppState>) -> ApiResult<Json<Bac
 }
 
 async fn start(user: User, State(state): State<AppState>) -> ApiResult<StatusCode> {
-    user.require_admin()?;
+    user.require_super_admin()?;
     let config = state
         .backup
         .as_ref()

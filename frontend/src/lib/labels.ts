@@ -52,11 +52,13 @@ export const ASSET_STATUS = ASSET_STATUS_BY_LANG.vi;
 
 const ROLES_BY_LANG: Record<Lang, Record<Role, [string, string]>> = {
   vi: {
-    admin: ["Super Admin", "Toàn quyền quản lý ứng dụng, người dùng, sao lưu và tất cả dự án."],
+    superadmin: ["Super Admin", "Toàn quyền quản lý ứng dụng, người dùng, sao lưu và tất cả dự án."],
+    admin: ["Admin", "Quản lý mọi dự án, thiết bị và tài khoản Người dùng. Không vào được Hệ thống, không sửa nhóm quyền, không xem mật khẩu server."],
     user: ["Người dùng", "Quyền theo từng dự án được gán (Thành viên hoặc Admin dự án) và nhóm quyền bổ sung."],
   },
   en: {
-    admin: ["Super Admin", "Full access to application settings, users, backups, and all projects."],
+    superadmin: ["Super Admin", "Full access to application settings, users, backups, and all projects."],
+    admin: ["Admin", "Manages all projects, devices and User accounts. No access to System, permission group changes, or server secrets."],
     user: ["User", "Permissions based on assigned projects (Member or Project Admin) and additional permission groups."],
   },
 };
@@ -152,7 +154,8 @@ export const PERMISSIONS = PERMISSIONS_BY_LANG.vi;
 
 /** Mirrors `User::can` on the server, only to explain what each role includes. */
 export const ROLE_PERMISSIONS: Record<Role, (permission: Permission) => boolean> = {
-  admin: () => true,
+  superadmin: () => true,
+  admin: (permission) => !permission.startsWith("secrets."),
   user: () => false,
 };
 

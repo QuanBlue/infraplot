@@ -12,6 +12,7 @@ InfraPlot is built from the ground up for sensitive internal infrastructure data
 
 ## Role-Based Access Control (RBAC)
 - **Super Admin**: Full system administration, user management, backups, audit log inspection, and appearance customization.
+- **Admin**: Manages every project, device and ordinary user account. Cannot open system settings, backups or the audit log, change permission groups or other administrators, or read server credentials unless a permission group grants it.
 - **Project Admin**: Full management of servers, cloud networks, maps, domains, and members within assigned projects.
 - **Member**: Read-only access scoped strictly to assigned projects, with cross-project IDOR checks enforced on every resource handler.
 - **API Tokens**: Scoped read-only tokens with optional CIDR IP allowlists, per-token rate limiting, and instant revocation.

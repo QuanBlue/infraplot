@@ -13,7 +13,9 @@ export function useMe() {
   const hasProjectAdmin = adminProjects.length > 0;
   return {
     user: me.user,
-    isAdmin: me.user.role === "admin",
+    isSuperAdmin: me.user.role === "superadmin",
+    /** Admin or Super Admin. */
+    isAdmin: me.user.role !== "user",
     adminProjects,
     isProjectAdmin,
     hasProjectAdmin,

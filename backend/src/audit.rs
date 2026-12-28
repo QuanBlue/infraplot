@@ -94,7 +94,7 @@ async fn list(
     State(state): State<AppState>,
     Query(page): Query<Page>,
 ) -> ApiResult<Json<AuditPage>> {
-    user.require_admin()?;
+    user.require_super_admin()?;
     let mut entries: Vec<AuditEntry> = sqlx::query_as(
         "SELECT * FROM audit_log WHERE ($1::bigint IS NULL OR id < $1)
             AND ($3::text IS NULL OR entity = $3) AND ($4::text IS NULL OR entity_id = $4)

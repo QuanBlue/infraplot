@@ -699,7 +699,7 @@ function NewMapDialog({
 function Members({ id, selected, onClose }: { id: string; selected: ProjectMember[]; onClose: () => void }) {
   const { lang, t } = useI18n();
   const projectRoles = projectRoleLabels(lang);
-  const { isAdmin } = useMe();
+  const { isSuperAdmin } = useMe();
   const refresh = useRefresh();
   const [tab, setTab] = useState<"existing" | "create">("existing");
   const [roles, setRoles] = useState<Map<string, ProjectRole>>(() => new Map(selected.map((person) => [person.id, person.role])));
@@ -744,7 +744,7 @@ function Members({ id, selected, onClose }: { id: string; selected: ProjectMembe
       {tab === "existing" ? (
         <>
           <p className="text-muted">
-            {isAdmin
+            {isSuperAdmin
               ? t("Chọn thành viên và phân quyền Admin dự án hoặc Thành viên thường.", "Select members and assign Project Admin or Member roles.")
               : t("Bạn có thể thêm hoặc gỡ Thành viên thường. Chỉ Super Admin mới được đổi Admin dự án.", "You can add or remove Members. Only a Super Admin can change Project Admins.")}
           </p>
@@ -775,7 +775,7 @@ function Members({ id, selected, onClose }: { id: string; selected: ProjectMembe
                     .map((person) => {
                       const role = roles.get(person.id);
                       const checked = role !== undefined;
-                      const lockedAdmin = !isAdmin && initialAdmins.has(person.id);
+                      const lockedAdmin = !isSuperAdmin && initialAdmins.has(person.id);
                       return (
                         <div key={person.id} className="list-item !cursor-default">
                           <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
@@ -795,7 +795,7 @@ function Members({ id, selected, onClose }: { id: string; selected: ProjectMembe
                             <span className="truncate text-muted">{person.email}</span>
                           </label>
                           {checked &&
-                            (isAdmin ? (
+                            (isSuperAdmin ? (
                               <Dropdown
                                 compact
                                 className="!w-[132px]"

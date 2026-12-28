@@ -89,10 +89,27 @@ async fn set_projects(
 ) -> ApiResult<StatusCode> {
     user.require_admin()?;
     let mut tx = state.db.begin().await?;
-    let email: String = sqlx::query_scalar("SELECT email FROM users WHERE id = $1 FOR UPDATE")
-        .bind(id)
-        .fetch_one(&mut *tx)
-        .await?;
+    let (email, role): (String, Role) =
+        sqlx::query_as("SELECT email, role FROM users WHERE id = $1 FOR UPDATE")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+    user.require_manages(role)?;
+    // As in the project's member list, only a Super Admin removes Project Admins.
+    let removes_project_admin: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM project_members
+                        WHERE user_id = $1 AND role = 'admin' AND project_id <> ALL($2))",
+    )
+    .bind(id)
+    .bind(&input.project_ids)
+    .fetch_one(&mut *tx)
+    .await?;
+    if removes_project_admin && !user.is_super_admin() {
+        return Err(ApiError::invalid(
+            "project_ids",
+            "Chỉ Super Admin mới gỡ được Admin dự án khỏi dự án.",
+        ));
+    }
     sqlx::query("DELETE FROM project_members WHERE user_id = $1 AND project_id <> ALL($2)")
         .bind(id)
         .bind(&input.project_ids)
@@ -236,7 +253,7 @@ async fn create(
     State(state): State<AppState>,
     Body(input): Body<NewAccount>,
 ) -> ApiResult<(StatusCode, Json<AccountWithPassword>)> {
-    user.require_admin()?;
+    user.require_manages(input.role)?;
     let mut tx = state.db.begin().await?;
     let created = insert(&state.cipher, &mut tx, Some(&user), &input).await?;
     tx.commit().await?;
@@ -255,7 +272,7 @@ pub async fn create_first_admin(
         username: username.into(),
         email: email.into(),
         name: name.into(),
-        role: Role::Admin,
+        role: Role::SuperAdmin,
     };
     let mut tx = db.begin().await?;
     let created = insert(cipher, &mut tx, None, &input).await?;
@@ -279,7 +296,7 @@ async fn update(
     Path(id): Path<Uuid>,
     Body(input): Body<AccountUpdate>,
 ) -> ApiResult<Json<Account>> {
-    user.require_admin()?;
+    user.require_manages(input.role)?;
     let username = clean_username(&input.username)?;
     let name = text("name", &input.name, 1, 100)?;
     let mut tx = state.db.begin().await?;
@@ -295,6 +312,7 @@ async fn update(
     .bind(id)
     .fetch_one(&mut *tx)
     .await?;
+    user.require_manages(before.role)?;
     before.name = state.cipher.decrypt_text(&format!("users.name:{id}"), &before.name)?;
     if before.version != input.version {
         return Err(ApiError::Stale);
@@ -317,11 +335,11 @@ async fn update(
     .map_err(on_duplicate("username", USERNAME_TAKEN))?;
     account.name = state.cipher.decrypt_text(&format!("users.name:{id}"), &account.name)?;
     let admins: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM users WHERE role = 'admin' AND active")
+        sqlx::query_scalar("SELECT count(*) FROM users WHERE role = 'superadmin' AND active")
             .fetch_one(&mut *tx)
             .await?;
     if admins == 0 {
-        return Err(ApiError::invalid("role", "Hệ thống phải còn ít nhất một quản trị viên."));
+        return Err(ApiError::invalid("role", "Hệ thống phải còn ít nhất một Super Admin."));
     }
     if !account.active {
         sqlx::query("DELETE FROM sessions WHERE user_id = $1").bind(id).execute(&mut *tx).await?;
@@ -356,17 +374,18 @@ async fn remove(
     sqlx::query("SELECT pg_advisory_xact_lock(hashtext('infraplot.accounts'))")
         .execute(&mut *tx)
         .await?;
-    let (username, email, name): (String, String, String) =
-        sqlx::query_as("DELETE FROM users WHERE id = $1 RETURNING username, email, name")
+    let (username, email, name, role): (String, String, String, Role) =
+        sqlx::query_as("DELETE FROM users WHERE id = $1 RETURNING username, email, name, role")
             .bind(id)
             .fetch_one(&mut *tx)
             .await?;
+    user.require_manages(role)?;
     let admins: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM users WHERE role = 'admin' AND active")
+        sqlx::query_scalar("SELECT count(*) FROM users WHERE role = 'superadmin' AND active")
             .fetch_one(&mut *tx)
             .await?;
     if admins == 0 {
-        return Err(ApiError::invalid("id", "Hệ thống phải còn ít nhất một quản trị viên."));
+        return Err(ApiError::invalid("id", "Hệ thống phải còn ít nhất một Super Admin."));
     }
     let name = state.cipher.decrypt_text(&format!("users.name:{id}"), &name)?;
     let detail = json!({ "username": username, "email": email, "name": name });
@@ -401,6 +420,31 @@ async fn issue_password(
     Ok(AccountWithPassword { account, one_time_password: password })
 }
 
+/// Whoever resets an account can sign in as its owner. An admin may therefore only reset
+/// ordinary accounts that cannot reach server credentials the admin cannot reach.
+async fn require_may_reset(user: &User, db: &mut PgConnection, id: Uuid) -> ApiResult<()> {
+    let (role, sees_secrets): (Role, bool) = sqlx::query_as(
+        "SELECT role,
+                EXISTS (SELECT 1 FROM project_members WHERE user_id = users.id AND role = 'admin')
+                OR EXISTS (SELECT 1 FROM permission_groups g
+                           JOIN permission_group_members m ON m.group_id = g.id
+                           WHERE m.user_id = users.id
+                             AND g.permissions && ARRAY['secrets.view', 'secrets.edit'])
+         FROM users WHERE id = $1 FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_one(db)
+    .await?;
+    user.require_manages(role)?;
+    if sees_secrets && !user.can(Permission::SecretsEdit) {
+        return Err(ApiError::invalid(
+            "id",
+            "Người này xem được mật khẩu server, nên chỉ Super Admin mới đặt lại được.",
+        ));
+    }
+    Ok(())
+}
+
 async fn reset_password(
     user: User,
     State(state): State<AppState>,
@@ -408,6 +452,7 @@ async fn reset_password(
 ) -> ApiResult<Json<AccountWithPassword>> {
     user.require_admin()?;
     let mut tx = state.db.begin().await?;
+    require_may_reset(&user, &mut tx, id).await?;
     let account = issue_password(&state.cipher, &mut tx, Some(&user), id).await?;
     tx.commit().await?;
     Ok(Json(account))
@@ -421,6 +466,7 @@ async fn reset_two_factor(
 ) -> ApiResult<StatusCode> {
     user.require_admin()?;
     let mut tx = state.db.begin().await?;
+    require_may_reset(&user, &mut tx, id).await?;
     let email: String = sqlx::query_scalar("SELECT email FROM users WHERE id = $1 FOR UPDATE")
         .bind(id)
         .fetch_one(&mut *tx)

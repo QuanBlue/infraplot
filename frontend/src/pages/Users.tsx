@@ -253,7 +253,9 @@ function Accounts({ tabs, guardRef }: { tabs: React.ReactNode; guardRef: React.M
 function RoleField({ value, disabled, onChange }: { value: Role; disabled?: boolean; onChange?: (role: Role) => void }) {
   const { lang, t } = useI18n();
   const roleMap = roleLabels(lang);
+  const { isSuperAdmin } = useMe();
   const [role, setRole] = useState(value);
+  const choices = isSuperAdmin ? roles : roles.filter((key) => key === "user" || key === value);
   return (
     <SelectField
       label={t("Vai trò", "Role")}
@@ -266,7 +268,7 @@ function RoleField({ value, disabled, onChange }: { value: Role; disabled?: bool
       }}
       hint={disabled ? t("Bạn không thể tự đổi vai trò của mình.", "You cannot change your own role.") : roleMap[role][1]}
     >
-      {roles.map((key) => (
+      {choices.map((key) => (
         <option key={key} value={key}>
           {roleMap[key][0]}
         </option>
@@ -288,7 +290,7 @@ function AccountPanel({
 }) {
   const { lang, t } = useI18n();
   const roleMap = roleLabels(lang);
-  const { user } = useMe();
+  const { user, isSuperAdmin } = useMe();
   const refresh = useRefresh();
   const projects = useProjects();
   const groups = useGroups();
@@ -302,6 +304,7 @@ function AccountPanel({
   const [error, setError] = useState<unknown>(null);
 
   const me = account.id === user.id;
+  const manages = isSuperAdmin || account.role === "user";
   const own = groups.data?.filter((group) => group.user_ids.includes(account.id)) ?? [];
   const projectsChanged = [...chosen].sort().join() !== [...account.project_ids].sort().join();
   const dirty = editing && (name !== account.name || username !== account.username || role !== account.role || (!seesAll(role) && projectsChanged));
@@ -433,12 +436,16 @@ function AccountPanel({
           </form>
         ) : (
           <>
-            <div className="cluster">
-              <Button onClick={() => setEditing(true)}>
-                <Icon name="edit" size={14} />
-                {t("Chỉnh sửa", "Edit")}
-              </Button>
-            </div>
+            {manages ? (
+              <div className="cluster">
+                <Button onClick={() => setEditing(true)}>
+                  <Icon name="edit" size={14} />
+                  {t("Chỉnh sửa", "Edit")}
+                </Button>
+              </div>
+            ) : (
+              <p className="text-muted">{t("Chỉ Super Admin mới sửa được tài khoản này.", "Only a Super Admin can change this account.")}</p>
+            )}
             <div>
               <Row label={t("Tên đăng nhập", "Username")}>{account.username}</Row>
               <Row label="Email">{account.email}</Row>
@@ -449,7 +456,7 @@ function AccountPanel({
               <Row label={t("Tạo ngày", "Created")}>{date(account.created_at)}</Row>
               <Row label={t("Đăng nhập cuối", "Last sign-in")}>{account.last_login_at ? dateTime(account.last_login_at) : t("Chưa có", "Never")}</Row>
             </div>
-            {!me && (
+            {!me && manages && (
               <div className="flex flex-col items-start gap-2 border-t border-border pt-3.5">
                 <ActionButton
                   ask={t("Cấp mật khẩu mới dùng một lần? Người này bị đăng xuất khỏi mọi thiết bị.", "Issue a new one-time password? This user will be signed out of all devices.")}
@@ -514,6 +521,7 @@ function Groups({ tabs }: { tabs: React.ReactNode }) {
   const { lang, t } = useI18n();
   const roleMap = roleLabels(lang);
   const perms = permissionGroups(lang);
+  const { isSuperAdmin } = useMe();
   const groups = useGroups();
   const [editing, setEditing] = useState<GroupRow | "new" | null>(null);
   const list = groups.data ?? [];
@@ -526,9 +534,11 @@ function Groups({ tabs }: { tabs: React.ReactNode }) {
             {t("Mỗi người có một vai trò. Cần thêm quyền thì cho người đó vào một nhóm, không cần đổi vai trò.", "Every user has a base role. To grant extra permissions, add them to a group without changing their role.")}
           </p>
         </div>
-        <Button variant="primary" onClick={() => setEditing("new")}>
-          {t("Thêm nhóm quyền", "Add permission group")}
-        </Button>
+        {isSuperAdmin && (
+          <Button variant="primary" onClick={() => setEditing("new")}>
+            {t("Thêm nhóm quyền", "Add permission group")}
+          </Button>
+        )}
       </div>
       {tabs}
       <Loaded query={groups}>
@@ -545,9 +555,13 @@ function Groups({ tabs }: { tabs: React.ReactNode }) {
                   ))}
                   {list.map((group) => (
                     <th key={group.id}>
-                      <button type="button" className="link text-left" onClick={() => setEditing(group)}>
-                        {group.name}
-                      </button>
+                      {isSuperAdmin ? (
+                        <button type="button" className="link text-left" onClick={() => setEditing(group)}>
+                          {group.name}
+                        </button>
+                      ) : (
+                        group.name
+                      )}
                       <span className="block font-normal text-muted">{t(`nhóm, ${group.user_ids.length} người`, `group, ${group.user_ids.length} members`)}</span>
                     </th>
                   ))}
@@ -581,7 +595,7 @@ function Groups({ tabs }: { tabs: React.ReactNode }) {
       </Loaded>
       <p className="max-w-[720px] text-muted">
         {t(
-          "Người chỉ xem được một số dự án thì các quyền trong nhóm cũng chỉ áp dụng cho những dự án đó. Mật khẩu server không nằm trong vai trò nào ngoài Quản trị, nên phải cấp riêng và mỗi lần xem đều được ghi lại.",
+          "Người chỉ xem được một số dự án thì các quyền trong nhóm cũng chỉ áp dụng cho những dự án đó. Mật khẩu server không nằm trong vai trò nào ngoài Super Admin, nên phải cấp riêng và mỗi lần xem đều được ghi lại.",
           "If a user only has access to specific projects, group permissions apply only to those projects. Server secrets are only included in Super Admin by default, must be granted explicitly, and every view is logged.",
         )}
       </p>
@@ -640,7 +654,7 @@ function GroupDialog({ group, onClose }: { group: GroupRow | null; onClose: () =
           <legend className="pb-1 font-semibold">{t("Người trong nhóm", "Group members")}</legend>
           <div className="grid max-h-44 grid-cols-[repeat(auto-fill,minmax(220px,1fr))] overflow-auto rounded-[3px] border border-border px-2.5 py-1">
             {accounts.data
-              ?.filter((account) => account.role !== "admin" && (account.active || members.includes(account.id)))
+              ?.filter((account) => account.role !== "superadmin" && (account.active || members.includes(account.id)))
               .map((account) => (
                 <label key={account.id} className="flex min-w-0 cursor-pointer items-center gap-2 py-1" title={account.email}>
                   <input type="checkbox" checked={members.includes(account.id)} onChange={() => setMembers(toggle(members, account.id))} />

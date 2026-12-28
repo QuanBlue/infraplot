@@ -18,7 +18,7 @@ use ts_rs::TS;
 
 use crate::{
     AppState, audit,
-    auth::{Role, User},
+    auth::User,
     error::{ApiError, ApiResult, Body, text},
 };
 
@@ -58,9 +58,7 @@ pub struct AlertSettingsInput {
 }
 
 async fn get_settings(user: User, State(state): State<AppState>) -> ApiResult<Json<AlertSettings>> {
-    if user.role != Role::Admin {
-        return Err(ApiError::Forbidden);
-    }
+    user.require_super_admin()?;
     let row: AlertSettings = sqlx::query_as(
         "SELECT enabled, warn_days, smtp_enabled, smtp_host, smtp_port, smtp_from, smtp_to,
                 webhook_enabled, webhook_url, updated_at
@@ -126,9 +124,7 @@ async fn save_settings(
     State(state): State<AppState>,
     Body(input): Body<AlertSettingsInput>,
 ) -> ApiResult<Json<AlertSettings>> {
-    if user.role != Role::Admin {
-        return Err(ApiError::Forbidden);
-    }
+    user.require_super_admin()?;
     if !(1..=180).contains(&input.warn_days) {
         return Err(ApiError::invalid("warn_days", "Số ngày cảnh báo từ 1 đến 180."));
     }
@@ -201,9 +197,7 @@ pub struct AlertTestResult {
 }
 
 async fn test_alert(user: User, State(state): State<AppState>) -> ApiResult<Json<AlertTestResult>> {
-    if user.role != Role::Admin {
-        return Err(ApiError::Forbidden);
-    }
+    user.require_super_admin()?;
     let settings: AlertSettings = sqlx::query_as(
         "SELECT enabled, warn_days, smtp_enabled, smtp_host, smtp_port, smtp_from, smtp_to,
                 webhook_enabled, webhook_url, updated_at

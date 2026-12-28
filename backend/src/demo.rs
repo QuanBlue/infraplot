@@ -222,7 +222,7 @@ pub async fn load(cipher: &Cipher, db: &PgPool) -> ApiResult<()> {
         username: "demo".into(),
         email: "demo@example.com".into(),
         name: "Demo".into(),
-        role: Role::Admin,
+        role: Role::SuperAdmin,
         must_change_password: false,
         two_factor: false,
         avatar_version: 0,

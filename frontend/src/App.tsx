@@ -124,7 +124,7 @@ export function App() {
           <Route path="lists" element={<Screen of={Lists} need={["servers.edit", "assets.edit"]} />} />
           <Route path="profile" element={<Screen of={Profile} />} />
           <Route path="users" element={<Screen of={Users} need="admin" />} />
-          <Route path="system" element={<Screen of={System} need="admin" />} />
+          <Route path="system" element={<Screen of={System} need="superadmin" />} />
           <Route path="*" element={<Home />} />
         </Route>
       </Routes>
@@ -141,10 +141,10 @@ function Starting() {
 }
 
 /** `need` names who may open the screen: administrators, or anyone with one of the permissions. */
-function Screen({ of: Page, need }: { of: ComponentType; need?: "admin" | "ipam" | Permission[] }) {
+function Screen({ of: Page, need }: { of: ComponentType; need?: "admin" | "superadmin" | "ipam" | Permission[] }) {
   const t = useT();
-  const { can, isAdmin, canViewIpam } = useMe();
-  const allowed = !need || (need === "admin" ? isAdmin : need === "ipam" ? canViewIpam() : need.some(can));
+  const { can, isAdmin, isSuperAdmin, canViewIpam } = useMe();
+  const allowed = !need || (need === "admin" ? isAdmin : need === "superadmin" ? isSuperAdmin : need === "ipam" ? canViewIpam() : need.some(can));
   if (!allowed) {
     return (
       <section className="panel flex-1">

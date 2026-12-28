@@ -60,6 +60,9 @@ pub fn avatar_upload_routes() -> Router<AppState> {
 #[sqlx(type_name = "text", rename_all = "lowercase")]
 #[ts(export, export_to = "types.ts")]
 pub enum Role {
+    /// Full access, including the system settings, backups and permission groups.
+    SuperAdmin,
+    /// Every project and ordinary accounts, but no server credentials.
     Admin,
     User,
 }
@@ -160,7 +163,11 @@ pub struct User {
 
 impl User {
     pub fn can(&self, permission: Permission) -> bool {
-        let from_role = matches!(self.role, Role::Admin);
+        let from_role = match self.role {
+            Role::SuperAdmin => true,
+            Role::Admin => !matches!(permission, Permission::SecretsView | Permission::SecretsEdit),
+            Role::User => false,
+        };
         from_role
             || self.granted.iter().any(|name| name == permission.name())
             || permission.included_in().iter().any(|wider| self.can(*wider))
@@ -179,11 +186,22 @@ impl User {
     }
 
     pub fn is_super_admin(&self) -> bool {
-        self.role == Role::Admin
+        self.role == Role::SuperAdmin
     }
 
+    pub fn require_super_admin(&self) -> ApiResult<()> {
+        if self.is_super_admin() { Ok(()) } else { Err(ApiError::Forbidden) }
+    }
+
+    /// Administrators of either level.
     pub fn require_admin(&self) -> ApiResult<()> {
-        if self.role == Role::Admin { Ok(()) } else { Err(ApiError::Forbidden) }
+        if self.role == Role::User { Err(ApiError::Forbidden) } else { Ok(()) }
+    }
+
+    /// Whether this user may create, change or delete an account with `role`.
+    pub fn require_manages(&self, role: Role) -> ApiResult<()> {
+        self.require_admin()?;
+        if role == Role::User { Ok(()) } else { self.require_super_admin() }
     }
 
     pub fn is_project_admin(&self, project_id: Uuid) -> bool {
@@ -224,7 +242,7 @@ impl User {
 
     /// Accounts that can change or reveal more than their own things.
     fn is_staff(&self) -> bool {
-        self.role == Role::Admin || !self.granted.is_empty() || !self.admin_projects.is_empty()
+        self.role != Role::User || !self.granted.is_empty() || !self.admin_projects.is_empty()
     }
 }
 
@@ -955,7 +973,7 @@ async fn update_appearance(
     State(state): State<AppState>,
     Body(input): Body<AppearanceUpdate>,
 ) -> ApiResult<Json<AppAppearance>> {
-    user.require_admin()?;
+    user.require_super_admin()?;
     let color = input.theme_color.trim().to_lowercase();
     if !valid_theme_color(&color) {
         return Err(ApiError::invalid("theme_color", "Màu chủ đề không hợp lệ."));
@@ -1000,7 +1018,7 @@ async fn put_app_icon(
     State(state): State<AppState>,
     bytes: Bytes,
 ) -> ApiResult<Json<AppAppearance>> {
-    user.require_admin()?;
+    user.require_super_admin()?;
     if bytes.is_empty() || bytes.len() > MAX_APP_ICON {
         return Err(ApiError::invalid("icon", "Icon ứng dụng tối đa 1 MB."));
     }
@@ -1034,7 +1052,7 @@ async fn delete_app_icon(
     user: User,
     State(state): State<AppState>,
 ) -> ApiResult<Json<AppAppearance>> {
-    user.require_admin()?;
+    user.require_super_admin()?;
     let mut tx = state.db.begin().await?;
     let settings: AppAppearance = sqlx::query_as(
         "UPDATE app_settings

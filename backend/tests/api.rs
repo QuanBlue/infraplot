@@ -155,8 +155,8 @@ async fn every_route_enforces_its_role(db: PgPool) {
     let app = App::new(db, TwoFactorPolicy::Optional);
     let admin = app.admin().await;
     let project = app.project(&admin, "P").await;
-    let mut cookies = vec![("admin", admin.clone())];
-    for role in ["it", "project", "hr", "employee"] {
+    let mut cookies = vec![("superadmin", admin.clone())];
+    for role in ["admin", "it", "project", "hr", "employee"] {
         let (_, cookie) = app.account(&admin, &format!("{role}@example.com"), role).await;
         cookies.push((role, cookie));
     }
@@ -168,28 +168,33 @@ async fn every_route_enforces_its_role(db: PgPool) {
     let project_path = format!("/projects/{}", id(&project));
     let member_path = format!("{project_path}/members");
     let routes: [(&str, &str, Value, &[&str]); 12] = [
-        ("GET", "/users", Value::Null, &["admin"]),
+        ("GET", "/users", Value::Null, &["superadmin", "admin"]),
         (
             "POST",
             "/users",
             json!({ "username": "bad", "email": "bad", "name": "x", "role": "user" }),
-            &["admin"],
+            &["superadmin", "admin"],
         ),
-        ("PATCH", user, account, &["admin"]),
-        ("DELETE", user, Value::Null, &["admin"]),
-        ("POST", &format!("{user}/reset-password"), Value::Null, &["admin"]),
-        ("POST", &format!("{user}/reset-2fa"), Value::Null, &["admin"]),
-        ("GET", "/audit", Value::Null, &["admin"]),
-        ("GET", "/directory", Value::Null, &["admin", "it"]),
+        ("PATCH", user, account, &["superadmin", "admin"]),
+        ("DELETE", user, Value::Null, &["superadmin", "admin"]),
+        ("POST", &format!("{user}/reset-password"), Value::Null, &["superadmin", "admin"]),
+        ("POST", &format!("{user}/reset-2fa"), Value::Null, &["superadmin", "admin"]),
+        ("GET", "/audit", Value::Null, &["superadmin"]),
+        ("GET", "/directory", Value::Null, &["superadmin", "admin", "it"]),
         (
             "POST",
             "/projects",
             json!({ "code": "", "name": "", "description": "" }),
-            &["admin", "it"],
+            &["superadmin", "admin", "it"],
         ),
-        ("PATCH", &project_path, update, &["admin", "it"]),
-        ("PUT", &member_path, json!({ "members": [] }), &["admin", "it"]),
-        ("GET", "/projects", Value::Null, &["admin", "it", "project", "hr", "employee"]),
+        ("PATCH", &project_path, update, &["superadmin", "admin", "it"]),
+        ("PUT", &member_path, json!({ "members": [] }), &["superadmin", "admin", "it"]),
+        (
+            "GET",
+            "/projects",
+            Value::Null,
+            &["superadmin", "admin", "it", "project", "hr", "employee"],
+        ),
     ];
     for (method, path, body, allowed) in routes {
         app.call("", method, path, body.clone()).await.expect(StatusCode::UNAUTHORIZED);
@@ -291,7 +296,7 @@ async fn locking_an_account_ends_its_sessions(db: PgPool) {
 async fn two_admins_cannot_remove_each_other(db: PgPool) {
     let app = App::new(db, TwoFactorPolicy::Optional);
     let first = app.admin().await;
-    let (second_id, second) = app.account(&first, "two@example.com", "admin").await;
+    let (second_id, second) = app.account(&first, "two@example.com", "superadmin").await;
     let first_id =
         app.get(&first, "/auth/me").await.body["user"]["id"].as_str().unwrap().to_owned();
     let demote = |username: &str| json!({ "username": username, "name": "x", "role": "user", "active": true, "version": 1 });
@@ -300,7 +305,7 @@ async fn two_admins_cannot_remove_each_other(db: PgPool) {
         app.call(&first, "PATCH", &path_a, demote("two")),
         app.call(&second, "PATCH", &path_b, demote("boss")),
     );
-    let admins: i64 = sqlx::query_scalar("SELECT count(*) FROM users WHERE role = 'admin'")
+    let admins: i64 = sqlx::query_scalar("SELECT count(*) FROM users WHERE role = 'superadmin'")
         .fetch_one(&app.db)
         .await
         .unwrap();
@@ -473,7 +478,7 @@ async fn deleting_an_account_removes_its_access_but_not_its_history(db: PgPool) 
 async fn an_administrator_always_remains(db: PgPool) {
     let app = App::new(db, TwoFactorPolicy::Optional);
     let first = app.admin().await;
-    let (second_id, second) = app.account(&first, "two@example.com", "admin").await;
+    let (second_id, second) = app.account(&first, "two@example.com", "superadmin").await;
     let first_id =
         app.get(&first, "/auth/me").await.body["user"]["id"].as_str().unwrap().to_owned();
     let (path_a, path_b) = (format!("/users/{second_id}"), format!("/users/{first_id}"));
@@ -484,9 +489,82 @@ async fn an_administrator_always_remains(db: PgPool) {
         app.call(&first, "DELETE", &path_a, Value::Null),
         app.call(&second, "DELETE", &path_b, Value::Null),
     );
-    let admins: i64 = sqlx::query_scalar("SELECT count(*) FROM users WHERE role = 'admin'")
+    let admins: i64 = sqlx::query_scalar("SELECT count(*) FROM users WHERE role = 'superadmin'")
         .fetch_one(&app.db)
         .await
         .unwrap();
     assert_eq!(admins, 1);
+}
+
+#[sqlx::test]
+async fn an_admin_manages_only_ordinary_accounts(db: PgPool) {
+    let app = App::new(db, TwoFactorPolicy::Optional);
+    let boss = app.admin().await;
+    let (admin_id, admin) = app.account(&boss, "admin@example.com", "admin").await;
+    let (peer_id, _) = app.account(&boss, "peer@example.com", "admin").await;
+    let (dev_id, _) = app.account(&boss, "dev@example.com", "user").await;
+    let boss_id = app.get(&boss, "/auth/me").await.body["user"]["id"].as_str().unwrap().to_owned();
+    let change = |username: &str, role: &str| json!({ "username": username, "name": "x", "role": role, "active": true, "version": 1 });
+
+    for (id, name) in [(&boss_id, "boss"), (&peer_id, "peer"), (&admin_id, "admin")] {
+        let path = format!("/users/{id}");
+        for (method, path, body) in [
+            ("PATCH", path.clone(), change(name, "user")),
+            ("PUT", format!("{path}/projects"), json!({ "project_ids": [] })),
+            ("POST", format!("{path}/reset-password"), Value::Null),
+            ("POST", format!("{path}/reset-2fa"), Value::Null),
+        ] {
+            app.call(&admin, method, &path, body).await.expect(StatusCode::FORBIDDEN);
+        }
+        if id != &admin_id {
+            app.call(&admin, "DELETE", &path, Value::Null).await.expect(StatusCode::FORBIDDEN);
+        }
+    }
+    // Nobody is raised above an ordinary user.
+    let dev = format!("/users/{dev_id}");
+    for role in ["admin", "superadmin"] {
+        app.call(&admin, "PATCH", &dev, change("dev", role)).await.expect(StatusCode::FORBIDDEN);
+        let input =
+            json!({ "username": "new", "email": "new@example.com", "name": "x", "role": role });
+        app.call(&admin, "POST", "/users", input).await.expect(StatusCode::FORBIDDEN);
+    }
+
+    // Resetting someone who reads server credentials would hand those to the admin.
+    let project = app.project(&boss, "P").await;
+    let members = format!("/projects/{}/members", project["id"].as_str().unwrap());
+    let lead = json!({ "members": [{ "user_id": dev_id, "role": "admin" }] });
+    app.call(&boss, "PUT", &members, lead).await.expect(StatusCode::NO_CONTENT);
+    let reset = format!("{dev}/reset-password");
+    let projects = format!("{dev}/projects");
+    let none = json!({ "project_ids": [] });
+    for (method, path, body) in [
+        ("POST", &reset, Value::Null),
+        ("POST", &format!("{dev}/reset-2fa"), Value::Null),
+        ("PUT", &projects, none.clone()),
+    ] {
+        app.call(&admin, method, path, body)
+            .await
+            .expect_error(StatusCode::UNPROCESSABLE_ENTITY, "invalid");
+    }
+    app.call(&boss, "PUT", &projects, none).await.expect(StatusCode::NO_CONTENT);
+    let group = json!({ "name": "Secrets", "permissions": ["secrets.view"] });
+    let group = app.call(&boss, "POST", "/groups", group).await.expect(StatusCode::CREATED);
+    let group = format!("/groups/{}/members", group["id"].as_str().unwrap());
+    let join = json!({ "user_ids": [dev_id] });
+    app.call(&boss, "PUT", &group, join).await.expect(StatusCode::NO_CONTENT);
+    app.call(&admin, "POST", &reset, Value::Null)
+        .await
+        .expect_error(StatusCode::UNPROCESSABLE_ENTITY, "invalid");
+    let leave = json!({ "user_ids": [] });
+    app.call(&boss, "PUT", &group, leave).await.expect(StatusCode::NO_CONTENT);
+
+    app.call(&admin, "POST", &reset, Value::Null).await.expect(StatusCode::OK);
+    app.call(&admin, "PATCH", &dev, change("dev", "user")).await.expect(StatusCode::OK);
+    app.call(&admin, "DELETE", &dev, Value::Null).await.expect(StatusCode::NO_CONTENT);
+    for path in ["/backups", "/audit"] {
+        app.get(&admin, path).await.expect(StatusCode::FORBIDDEN);
+    }
+    app.call(&admin, "PATCH", "/settings/appearance", json!({ "theme_color": "blue" }))
+        .await
+        .expect(StatusCode::FORBIDDEN);
 }

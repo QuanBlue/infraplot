@@ -17,7 +17,7 @@ type MenuGroup = { label: string; items: Item[] };
 
 function useMenuGroups(): MenuGroup[] {
   const t = useT();
-  const { can, isAdmin, canViewIpam } = useMe();
+  const { can, isAdmin, isSuperAdmin, canViewIpam } = useMe();
   const projects = useProjects();
   const seesProjects = can("projects.view") || !!projects.data?.length;
   const lists = can("servers.edit") || can("assets.edit");
@@ -46,12 +46,8 @@ function useMenuGroups(): MenuGroup[] {
       items: [
         ...(seesProjects || can("assets.view") ? ([["/reports", t("Báo cáo", "Reports"), t("Báo cáo", "Reports"), "report"]] as Item[]) : []),
         ...(lists ? ([["/lists", t("Danh mục", "Catalogs"), t("Danh mục", "Catalogs"), "list"]] as Item[]) : []),
-        ...(isAdmin
-          ? ([
-              ["/users", t("Người dùng", "Users"), t("Người dùng", "Users"), "user"],
-              ["/system", t("Hệ thống", "System"), t("Hệ thống", "System"), "gear"],
-            ] as Item[])
-          : []),
+        ...(isAdmin ? ([["/users", t("Người dùng", "Users"), t("Người dùng", "Users"), "user"]] as Item[]) : []),
+        ...(isSuperAdmin ? ([["/system", t("Hệ thống", "System"), t("Hệ thống", "System"), "gear"]] as Item[]) : []),
       ],
     },
   ];

@@ -45,7 +45,7 @@ impl Resource for Group {
         user.require_admin()
     }
     fn may_edit(user: &User) -> ApiResult<()> {
-        user.require_admin()
+        user.require_super_admin()
     }
     fn clean(&mut self) -> ApiResult<()> {
         self.name = text("name", &self.name, 1, 100)?;
@@ -59,7 +59,7 @@ async fn set_members(
     Path(id): Path<Uuid>,
     Body(input): Body<MemberList>,
 ) -> ApiResult<StatusCode> {
-    user.require_admin()?;
+    user.require_super_admin()?;
     let mut tx = state.db.begin().await?;
     let name: String =
         sqlx::query_scalar("SELECT name FROM permission_groups WHERE id = $1 FOR UPDATE")

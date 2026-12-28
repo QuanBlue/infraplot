@@ -333,7 +333,7 @@ status: AssetStatus, note: string, version: number, };
 
 export type RevealedSecret = { value: string, };
 
-export type Role = "admin" | "user";
+export type Role = "superadmin" | "admin" | "user";
 
 export type SavedAsset = { id: string, };
 

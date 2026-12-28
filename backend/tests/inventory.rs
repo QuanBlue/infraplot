@@ -445,8 +445,8 @@ async fn writes_need_the_matching_permission(db: PgPool) {
     let s = Setup::new(db).await;
     let server = s.add_server("web", "10.0.0.5").await;
     let none = "00000000-0000-0000-0000-000000000000";
-    let mut cookies = vec![("admin", s.admin.clone())];
-    for role in ["it", "project", "hr", "employee"] {
+    let mut cookies = vec![("superadmin", s.admin.clone())];
+    for role in ["admin", "it", "project", "hr", "employee"] {
         let (uid, cookie) = s.app.account(&s.admin, &format!("{role}@example.com"), role).await;
         // Make the server visible so these probes test edit rights, not a hidden record's 404.
         s.app
@@ -460,8 +460,8 @@ async fn writes_need_the_matching_permission(db: PgPool) {
             .expect(StatusCode::NO_CONTENT);
         cookies.push((role, cookie));
     }
-    let infra: &[&str] = &["admin", "it"];
-    let assets: &[&str] = &["admin", "it", "hr"];
+    let infra: &[&str] = &["superadmin", "admin", "it"];
+    let assets: &[&str] = &["superadmin", "admin", "it", "hr"];
     let asset = json!({ "tag": "", "type_id": none, "model": "", "serial": "", "status": "in_stock", "location_id": null, "purchased_on": null, "price": null, "supplier": "", "warranty_until": null, "note": "" });
     let import = json!({ "csv": "name\n", "create_missing": false, "commit": false });
     let definition =
@@ -510,14 +510,19 @@ async fn writes_need_the_matching_permission(db: PgPool) {
             json!({ "name": "", "definition": definition }),
             assets,
         ),
-        ("POST", "/groups".into(), json!({ "name": "", "permissions": [] }), &["admin"]),
-        ("PUT", format!("/groups/{none}/members"), json!({ "user_ids": [] }), &["admin"]),
-        ("GET", "/backups".into(), Value::Null, &["admin"]),
-        ("POST", "/backups".into(), Value::Null, &["admin"]),
-        ("GET", format!("/servers/{server}/secrets"), Value::Null, &["admin"]),
-        ("GET", format!("/servers/{server}/secret-log"), Value::Null, &["admin"]),
-        ("POST", format!("/servers/{server}/secrets"), secret, &["admin"]),
-        ("POST", format!("/secrets/{secret_id}/reveal"), json!({ "code": "000000" }), &["admin"]),
+        ("POST", "/groups".into(), json!({ "name": "", "permissions": [] }), &["superadmin"]),
+        ("PUT", format!("/groups/{none}/members"), json!({ "user_ids": [] }), &["superadmin"]),
+        ("GET", "/backups".into(), Value::Null, &["superadmin"]),
+        ("POST", "/backups".into(), Value::Null, &["superadmin"]),
+        ("GET", format!("/servers/{server}/secrets"), Value::Null, &["superadmin"]),
+        ("GET", format!("/servers/{server}/secret-log"), Value::Null, &["superadmin"]),
+        ("POST", format!("/servers/{server}/secrets"), secret, &["superadmin"]),
+        (
+            "POST",
+            format!("/secrets/{secret_id}/reveal"),
+            json!({ "code": "000000" }),
+            &["superadmin"],
+        ),
     ];
     for (method, path, body, allowed) in routes {
         s.app.call("", method, &path, body.clone()).await.expect(StatusCode::UNAUTHORIZED);

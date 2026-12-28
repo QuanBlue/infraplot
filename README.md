@@ -57,7 +57,7 @@ Lightweight NetBox & Snipe-IT alternative. Zero per-seat pricing. Zero telemetry
 **Security, Encryption & Administration**
 
 - **At-Rest PostgreSQL Encryption**: 128 encrypted columns across 36 tables (`AES-256-GCM` + per-row AAD + 17 HKDF blind indexes). See [docs/encryption.md](docs/encryption.md) and the [Architecture & Encryption Wiki](https://github.com/QuanBlue/infraplot/wiki/Architecture-and-Encryption).
-- **Auth & Per-Project RBAC**: Argon2id passwords, RFC 6238 TOTP 2FA with single-use recovery codes, Super Admin / Project Admin / Member roles, and IP-restricted read-only API tokens.
+- **Auth & Per-Project RBAC**: Argon2id passwords, RFC 6238 TOTP 2FA with single-use recovery codes, Super Admin / Admin / Project Admin / Member roles, and IP-restricted read-only API tokens.
 - **Immutable Audit Log & Nightly Backups**: Append-only before/after audit trail, SSRF-protected alert webhooks, and automated encrypted nightly backups verified after writing.
 - **Custom Reports & Appearance**: Column-picker report builder with multi-condition filters (`Filter rows where`) and saved Excel/CSV templates, plus 18 theme presets and custom brand icon upload.
 

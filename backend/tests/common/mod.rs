@@ -109,6 +109,7 @@ impl App {
     pub async fn account(&self, admin: &str, email: &str, role: &str) -> (String, String) {
         // Since migration 0003 these test profiles are permission groups on user accounts.
         let (account_role, permissions): (&str, &[&str]) = match role {
+            "superadmin" => ("superadmin", &[]),
             "admin" => ("admin", &[]),
             "it" => (
                 "user",

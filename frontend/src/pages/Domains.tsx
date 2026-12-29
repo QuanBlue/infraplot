@@ -234,40 +234,40 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
             filtered.length ? (
               <>
                 <div className="table-scroll scroll-hover max-[860px]:max-h-[65dvh] max-[860px]:flex-auto max-[860px]:overflow-auto">
-                  <table className={isDomainTab ? (embedded ? "table min-w-[1040px]" : "table min-w-[1140px]") : (embedded ? "table min-w-[780px]" : "table min-w-[890px]")}>
+                  <table className={isDomainTab ? (embedded ? "table min-w-[1020px]" : "table min-w-[1120px]") : (embedded ? "table min-w-[780px]" : "table min-w-[890px]")}>
                     <thead>
                       <tr>
-                        <SortTh col="name" sort={sort} onSort={toggleSort} className="min-w-[220px]">
+                        <SortTh col="name" sort={sort} onSort={toggleSort} className={isDomainTab ? (embedded ? "w-[22%]" : "w-[20%]") : "w-[28%]"}>
                           {isDomainTab ? t("Tên miền", "Domain") : t("Tên chứng chỉ / Bản quyền", "Name")}
                         </SortTh>
                         {isDomainTab && (
-                          <SortTh col="port" sort={sort} onSort={toggleSort} className="w-[74px]">Port</SortTh>
+                          <SortTh col="port" sort={sort} onSort={toggleSort} className="w-[70px]">Port</SortTh>
                         )}
                         {!embedded && (
                           <SortTh col="project" sort={sort} onSort={toggleSort} className="w-[106px]">{t("Dự án", "Project")}</SortTh>
                         )}
                         {isDomainTab && (
-                          <SortTh col="record_type" sort={sort} onSort={toggleSort} className="w-[70px]">
+                          <SortTh col="record_type" sort={sort} onSort={toggleSort} className="w-[84px]">
                             {t("Bản ghi", "Record")}
                           </SortTh>
                         )}
-                        <SortTh col="target" sort={sort} onSort={toggleSort} className="w-[148px]">
+                        <SortTh col="target" sort={sort} onSort={toggleSort} className="w-[138px]">
                           {isDomainTab ? t("Trỏ tới / Giá trị", "Target / Value") : t("Server / Trỏ tới", "Target / Server")}
                         </SortTh>
-                        <SortTh col="provider" sort={sort} onSort={toggleSort} className="w-[116px]">
+                        <SortTh col="provider" sort={sort} onSort={toggleSort} className="w-[104px]">
                           {t("Nhà cung cấp", "Provider")}
                         </SortTh>
                         {isDomainTab && (
                           <>
-                            <SortTh col="proxied" sort={sort} onSort={toggleSort} className="w-[92px]">Proxy</SortTh>
-                            <SortTh col="zero_trust" sort={sort} onSort={toggleSort} className="w-[112px]">Zero Trust</SortTh>
+                            <SortTh col="proxied" sort={sort} onSort={toggleSort} className="w-[88px]">Proxy</SortTh>
+                            <SortTh col="zero_trust" sort={sort} onSort={toggleSort} className="w-[96px]">Zero Trust</SortTh>
                           </>
                         )}
-                        <SortTh col="note" sort={sort} onSort={toggleSort} className="min-w-[160px]">
+                        <SortTh col="note" sort={sort} onSort={toggleSort}>
                           {t("Ghi chú", "Note")}
                         </SortTh>
-                        <SortTh col="expires_on" sort={sort} onSort={toggleSort} className="w-[112px]">{t("Hết hạn", "Expires")}</SortTh>
-                        <SortTh col="file_count" sort={sort} onSort={toggleSort} className="w-[58px]">Cert</SortTh>
+                        <SortTh col="expires_on" sort={sort} onSort={toggleSort} className="w-[100px]">{t("Hết hạn", "Expires")}</SortTh>
+                        <SortTh col="file_count" sort={sort} onSort={toggleSort} className="w-[74px]">Cert</SortTh>
                       </tr>
                     </thead>
                     <tbody>
@@ -317,9 +317,12 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
                               </td>
                               <td>
                                 {item.zero_trust && isCloudflareDomain(item) ? (
-                                  <span className="tag gap-1 rounded-full border-accent/25 bg-accent-soft font-medium text-accent">
+                                  <span
+                                    className="tag gap-1 rounded-full border-accent/25 bg-accent-soft font-medium text-accent"
+                                    title="Cloudflare Zero Trust"
+                                  >
                                     <Icon name="shield" size={12} />
-                                    Zero Trust
+                                    {t("Bật", "On")}
                                   </span>
                                 ) : <span className="text-muted">—</span>}
                               </td>

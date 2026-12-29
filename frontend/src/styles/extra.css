@@ -107,8 +107,10 @@
   /*
    * Global Table Scrollbar Rule:
    * 1. Never reserve a dead right gutter when there is no overflow (`scrollbar-gutter: auto`).
-   * 2. Scrollbar must NEVER climb into `<thead>` (`margin-top: var(--table-row-height)` on track).
+   * 2. Scrollbar must NEVER climb into `<thead>` (`margin-top: 34px` on vertical track = thead th height).
    * 3. Sleek minimal thumb only (no OS arrow buttons).
+   * Note: Do NOT set standard `scrollbar-width` / `scrollbar-color` on WebKit/Chromium browsers,
+   * because Chromium 121+ disables `::-webkit-scrollbar*` (including `margin-top`) whenever they are set.
    */
   .table-scroll {
     flex: 1 1 0;
@@ -116,9 +118,33 @@
     overflow: auto;
     scrollbar-gutter: auto;
   }
+  .table-scroll::-webkit-scrollbar,
+  .sheet-table::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  .table-scroll::-webkit-scrollbar-button,
+  .sheet-table::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
+  }
   .table-scroll::-webkit-scrollbar-track,
   .sheet-table::-webkit-scrollbar-track {
-    margin-top: var(--table-row-height);
+    background: transparent;
+  }
+  .table-scroll::-webkit-scrollbar-track:vertical,
+  .sheet-table::-webkit-scrollbar-track:vertical {
+    margin-top: 34px;
+  }
+  .table-scroll::-webkit-scrollbar-thumb,
+  .sheet-table::-webkit-scrollbar-thumb {
+    background: color-mix(in srgb, var(--color-text-muted) 28%, transparent);
+    border-radius: 999px;
+  }
+  .table-scroll::-webkit-scrollbar-thumb:hover,
+  .sheet-table::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in srgb, var(--color-text-muted) 56%, transparent);
   }
   .table-scroll .table thead th {
     position: sticky;
@@ -796,11 +822,15 @@
   /* Sleek overlay-style scrollbar: hidden by default, appears smoothly on hover without dead right gutter */
   .scroll-hover {
     scrollbar-gutter: auto;
-    scrollbar-width: thin;
-    scrollbar-color: transparent transparent;
   }
-  .scroll-hover:hover {
-    scrollbar-color: var(--color-border-strong) transparent;
+  @supports not selector(::-webkit-scrollbar) {
+    .scroll-hover {
+      scrollbar-width: thin;
+      scrollbar-color: transparent transparent;
+    }
+    .scroll-hover:hover {
+      scrollbar-color: var(--color-border-strong) transparent;
+    }
   }
   .scroll-hover::-webkit-scrollbar {
     width: 6px;
@@ -2663,11 +2693,17 @@
       flex: 1 1 0;
       min-height: 0;
       overflow-y: auto;
-      scrollbar-width: thin;
-      scrollbar-color: transparent transparent;
     }
-    .proj-shell--detail .proj-subnav-pane > .profile-card > .profile-card__body:hover {
-      scrollbar-color: var(--color-border-strong) transparent;
+    .proj-shell--detail .proj-subnav-pane > .profile-card > .profile-card__body::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    .proj-shell--detail .proj-subnav-pane > .profile-card > .profile-card__body::-webkit-scrollbar-thumb {
+      background: transparent;
+      border-radius: 999px;
+    }
+    .proj-shell--detail .proj-subnav-pane > .profile-card > .profile-card__body:hover::-webkit-scrollbar-thumb {
+      background: color-mix(in srgb, var(--color-text-muted) 32%, transparent);
     }
     .subnav.self-start {
       min-height: 0;

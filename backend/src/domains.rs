@@ -74,6 +74,8 @@ pub struct DomainRow {
     pub proxied: bool,
     #[serde(default)]
     pub zero_trust: bool,
+    #[serde(default)]
+    pub port: Option<i32>,
     pub target: String,
     pub provider: String,
     pub expires_on: Option<NaiveDate>,
@@ -106,6 +108,8 @@ pub struct DomainInput {
     #[serde(default)]
     pub zero_trust: bool,
     #[serde(default)]
+    pub port: Option<i32>,
+    #[serde(default)]
     pub target: String,
     #[serde(default)]
     pub provider: String,
@@ -123,7 +127,7 @@ pub struct DomainInput {
 const TABLE: Table = table!(
     "domain",
     "domains",
-    "kind, name, project_id, server_id, record_type, proxied, zero_trust, target, provider, expires_on, auto_renew, cost, currency, note",
+    "kind, name, project_id, server_id, record_type, proxied, zero_trust, port, target, provider, expires_on, auto_renew, cost, currency, note",
     "",
     ("name", "Tên miền / chứng chỉ này đã tồn tại.")
 );
@@ -132,10 +136,37 @@ fn is_cloudflare(provider: &str) -> bool {
     provider.to_ascii_lowercase().contains("cloudflare")
 }
 
+fn split_host_port(raw: &str) -> (&str, Option<&str>) {
+    if let Some((host, port)) = raw.rsplit_once(':')
+        && !host.is_empty()
+        && !host.contains(':')
+        && !port.is_empty()
+        && port.bytes().all(|b| b.is_ascii_digit())
+    {
+        return (host, Some(port));
+    }
+    (raw, None)
+}
+
 fn clean_input(input: &mut DomainInput) -> ApiResult<()> {
     input.name = text("name", &input.name, 1, 200)?;
     input.provider = text("provider", &input.provider, 0, 200)?;
     if input.kind == DomainKind::Domain {
+        if input.port.is_none() {
+            let (host, maybe_port) = split_host_port(&input.name);
+            if let Some(port_str) = maybe_port {
+                let parsed: i32 = port_str.parse().map_err(|_| {
+                    ApiError::invalid("port", "Cổng phải nằm trong khoảng 1–65535.")
+                })?;
+                input.port = Some(parsed);
+                input.name = host.to_string();
+            }
+        }
+        if let Some(port) = input.port
+            && !(1..=65535).contains(&port)
+        {
+            return Err(ApiError::invalid("port", "Cổng phải nằm trong khoảng 1–65535."));
+        }
         input.name = ipam::check_hostname("name", &input.name, true)?;
         input.record_type = input.record_type.trim().to_ascii_uppercase();
         if !is_cloudflare(&input.provider) {
@@ -145,6 +176,7 @@ fn clean_input(input: &mut DomainInput) -> ApiResult<()> {
         input.record_type.clear();
         input.proxied = false;
         input.zero_trust = false;
+        input.port = None;
     }
     input.target = match input.record_type.as_str() {
         "" | "A" | "AAAA" | "CNAME" => {
@@ -227,7 +259,7 @@ async fn list(user: User, State(state): State<AppState>) -> ApiResult<Json<Vec<D
     .fetch_all(&state.db)
     .await?;
     let mut rows: Vec<DomainRow> = state.cipher.decode_all("domains", rows)?;
-    rows.sort_by_key(|r| (r.expires_on.is_none(), r.expires_on, r.name.to_lowercase()));
+    rows.sort_by_key(|r| (r.expires_on.is_none(), r.expires_on, r.name.to_lowercase(), r.port));
     Ok(Json(rows))
 }
 
@@ -522,7 +554,7 @@ async fn export_xlsx(
     .fetch_all(&state.db)
     .await?;
     let mut rows: Vec<DomainRow> = state.cipher.decode_all("domains", rows)?;
-    rows.sort_by_key(|r| (r.expires_on.is_none(), r.expires_on, r.name.to_lowercase()));
+    rows.sort_by_key(|r| (r.expires_on.is_none(), r.expires_on, r.name.to_lowercase(), r.port));
 
     let mut book = Workbook::new();
     let sheet = book.add_worksheet();
@@ -535,6 +567,7 @@ async fn export_xlsx(
         "STT",
         "Loại",
         "Tên miền / Chứng chỉ / License",
+        "Port",
         "Dự án",
         "Server",
         "Trỏ tới / Giá trị",
@@ -564,23 +597,26 @@ async fn export_xlsx(
         sheet.write_number(row, 0, (i + 1) as f64)?;
         sheet.write_string(row, 1, kind)?;
         sheet.write_string(row, 2, safe_spreadsheet_cell(&r.name))?;
-        sheet.write_string(row, 3, safe_spreadsheet_cell(r.project.as_deref().unwrap_or("")))?;
-        sheet.write_string(row, 4, safe_spreadsheet_cell(r.server.as_deref().unwrap_or("")))?;
-        sheet.write_string(row, 5, safe_spreadsheet_cell(&r.target))?;
-        sheet.write_string(row, 6, safe_spreadsheet_cell(&r.provider))?;
-        sheet.write_string(row, 7, r.expires_on.map(|d| d.to_string()).unwrap_or_default())?;
-        sheet.write_string(row, 8, if r.auto_renew { "Có" } else { "Không" })?;
-        if let Some(cost) = r.cost {
-            sheet.write_number(row, 9, cost as f64)?;
+        if let Some(port) = r.port {
+            sheet.write_number(row, 3, port as f64)?;
         }
-        sheet.write_string(row, 10, safe_spreadsheet_cell(&r.currency))?;
-        sheet.write_number(row, 11, r.file_count as f64)?;
-        sheet.write_string(row, 12, safe_spreadsheet_cell(&r.note))?;
+        sheet.write_string(row, 4, safe_spreadsheet_cell(r.project.as_deref().unwrap_or("")))?;
+        sheet.write_string(row, 5, safe_spreadsheet_cell(r.server.as_deref().unwrap_or("")))?;
+        sheet.write_string(row, 6, safe_spreadsheet_cell(&r.target))?;
+        sheet.write_string(row, 7, safe_spreadsheet_cell(&r.provider))?;
+        sheet.write_string(row, 8, r.expires_on.map(|d| d.to_string()).unwrap_or_default())?;
+        sheet.write_string(row, 9, if r.auto_renew { "Có" } else { "Không" })?;
+        if let Some(cost) = r.cost {
+            sheet.write_number(row, 10, cost as f64)?;
+        }
+        sheet.write_string(row, 11, safe_spreadsheet_cell(&r.currency))?;
+        sheet.write_number(row, 12, r.file_count as f64)?;
+        sheet.write_string(row, 13, safe_spreadsheet_cell(&r.note))?;
         if r.kind == DomainKind::Domain {
-            sheet.write_string(row, 13, safe_spreadsheet_cell(&r.record_type))?;
-            sheet.write_string(row, 14, if r.proxied { "Proxied" } else { "DNS only" })?;
+            sheet.write_string(row, 14, safe_spreadsheet_cell(&r.record_type))?;
+            sheet.write_string(row, 15, if r.proxied { "Proxied" } else { "DNS only" })?;
             if is_cloudflare(&r.provider) {
-                sheet.write_string(row, 15, if r.zero_trust { "Có" } else { "Không" })?;
+                sheet.write_string(row, 16, if r.zero_trust { "Có" } else { "Không" })?;
             }
         }
     }
@@ -695,10 +731,35 @@ mod tests {
             input.record_type = "TXT".into();
             input.proxied = true;
             input.zero_trust = true;
+            input.port = Some(8443);
             clean_input(&mut input).unwrap();
             assert!(input.record_type.is_empty());
             assert!(!input.proxied);
             assert!(!input.zero_trust);
+            assert!(input.port.is_none());
+        }
+    }
+
+    #[test]
+    fn domain_ports_are_validated_and_split_from_name() {
+        let mut input = domain();
+        input.port = Some(8443);
+        clean_input(&mut input).unwrap();
+        assert_eq!(input.port, Some(8443));
+
+        let mut split = domain();
+        split.name = "vinamilk.dmsone.vn:9090".into();
+        clean_input(&mut split).unwrap();
+        assert_eq!(split.name, "vinamilk.dmsone.vn");
+        assert_eq!(split.port, Some(9090));
+
+        for bad in [0, -1, 65536] {
+            let mut invalid = domain();
+            invalid.port = Some(bad);
+            assert!(matches!(
+                clean_input(&mut invalid),
+                Err(ApiError::Invalid { field: "port", .. })
+            ));
         }
     }
 }

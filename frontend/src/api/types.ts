@@ -104,11 +104,11 @@ export type DiskKind = "local" | "hdd" | "ssd" | "san" | "ceph" | "nas" | "nvme"
 
 export type DomainFile = { id: string, domain_id: string, name: string, kind: string, size: number, uploaded_by: string, created_at: string, };
 
-export type DomainInput = { kind: DomainKind, name: string, project_id: string | null, server_id: string | null, record_type: string, proxied: boolean, zero_trust: boolean, target: string, provider: string, expires_on: string | null, auto_renew: boolean, cost: number | null, currency: string, note: string, };
+export type DomainInput = { kind: DomainKind, name: string, project_id: string | null, server_id: string | null, record_type: string, proxied: boolean, zero_trust: boolean, port: number | null, target: string, provider: string, expires_on: string | null, auto_renew: boolean, cost: number | null, currency: string, note: string, };
 
 export type DomainKind = "domain" | "ssl" | "license";
 
-export type DomainRow = { id: string, kind: DomainKind, name: string, project_id: string | null, project: string | null, project_name: string | null, server_id: string | null, server: string | null, record_type: string, proxied: boolean, zero_trust: boolean, target: string, provider: string, expires_on: string | null, auto_renew: boolean, cost: number | null, currency: string, note: string, file_count: number, version: number, created_at: string, updated_at: string, };
+export type DomainRow = { id: string, kind: DomainKind, name: string, project_id: string | null, project: string | null, project_name: string | null, server_id: string | null, server: string | null, record_type: string, proxied: boolean, zero_trust: boolean, port: number | null, target: string, provider: string, expires_on: string | null, auto_renew: boolean, cost: number | null, currency: string, note: string, file_count: number, version: number, created_at: string, updated_at: string, };
 
 export type Environment = "production" | "staging" | "development" | "test" | "dr";
 

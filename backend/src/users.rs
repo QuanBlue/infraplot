@@ -41,6 +41,7 @@ pub struct Account {
     pub active: bool,
     pub must_change_password: bool,
     pub two_factor: bool,
+    pub receive_emails: bool,
     pub version: i32,
     pub created_at: DateTime<Utc>,
     pub last_login_at: Option<DateTime<Utc>>,
@@ -59,7 +60,7 @@ async fn list(user: User, State(state): State<AppState>) -> ApiResult<Json<Vec<A
     user.require_admin()?;
     let mut accounts: Vec<AccountRow> = sqlx::query_as(
         "SELECT id, username, email, name, role, active, must_change_password,
-                totp_secret IS NOT NULL AS two_factor, version, created_at, last_login_at,
+                totp_secret IS NOT NULL AS two_factor, receive_emails, version, created_at, last_login_at,
                 ARRAY(SELECT project_id FROM project_members WHERE user_id = id) AS project_ids
          FROM users",
     )
@@ -213,7 +214,7 @@ pub(crate) async fn insert(
         "INSERT INTO users (id, email, name, role, password_hash, username)
          VALUES ($1, $2, $3, $4, $5, $6)
          RETURNING id, username, email, name, role, active, must_change_password,
-                   totp_secret IS NOT NULL AS two_factor, version, created_at, last_login_at",
+                   totp_secret IS NOT NULL AS two_factor, receive_emails, version, created_at, last_login_at",
     )
     .bind(id)
     .bind(email)
@@ -279,6 +280,8 @@ pub struct AccountUpdate {
     name: String,
     role: Role,
     active: bool,
+    #[serde(default)]
+    receive_emails: Option<bool>,
     version: i32,
 }
 
@@ -298,7 +301,7 @@ async fn update(
         .await?;
     let mut before: Account = sqlx::query_as(
         "SELECT id, username, email, name, role, active, must_change_password,
-                totp_secret IS NOT NULL AS two_factor, version, created_at, last_login_at
+                totp_secret IS NOT NULL AS two_factor, receive_emails, version, created_at, last_login_at
          FROM users WHERE id = $1 FOR UPDATE",
     )
     .bind(id)
@@ -310,18 +313,20 @@ async fn update(
         return Err(ApiError::Stale);
     }
 
+    let receive_emails = input.receive_emails.unwrap_or(before.receive_emails);
     let mut account: Account = sqlx::query_as(
-        "UPDATE users SET name = $2, role = $3, active = $4, username = $5,
+        "UPDATE users SET name = $2, role = $3, active = $4, username = $5, receive_emails = $6,
                 version = version + 1, updated_at = now()
          WHERE id = $1
          RETURNING id, username, email, name, role, active, must_change_password,
-                   totp_secret IS NOT NULL AS two_factor, version, created_at, last_login_at",
+                   totp_secret IS NOT NULL AS two_factor, receive_emails, version, created_at, last_login_at",
     )
     .bind(id)
     .bind(state.cipher.encrypt_text(&format!("users.name:{id}"), &name)?)
     .bind(input.role)
     .bind(input.active)
     .bind(username)
+    .bind(receive_emails)
     .fetch_one(&mut *tx)
     .await
     .map_err(on_duplicate("username", USERNAME_TAKEN))?;
@@ -399,7 +404,7 @@ pub(crate) async fn issue_password(
         "UPDATE users SET password_hash = $2, must_change_password = true, updated_at = now()
          WHERE id = $1
          RETURNING id, username, email, name, role, active, must_change_password,
-                   totp_secret IS NOT NULL AS two_factor, version, created_at, last_login_at",
+                   totp_secret IS NOT NULL AS two_factor, receive_emails, version, created_at, last_login_at",
     )
     .bind(id)
     .bind(hash)

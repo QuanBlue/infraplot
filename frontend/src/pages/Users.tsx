@@ -1,6 +1,6 @@
 import { AccountDelivery, RequestInbox, useInbox } from "../components/AccountMail";
 import { ProfileHover } from "../components/ProfileCard";
-import { KeyRound, Lock, ShieldOff, Trash2, Unlock } from "lucide-react";
+import { Bell, BellOff, KeyRound, Lock, ShieldOff, Trash2, Unlock } from "lucide-react";
 import { useRef, useState } from "react";
 import { api } from "../api/client";
 import { type Saved, useAccounts, useGroups, useProjects, useRefresh } from "../api/queries";
@@ -287,6 +287,7 @@ function AccountPanel({
   const [name, setName] = useState(account.name);
   const [username, setUsername] = useState(account.username);
   const [role, setRole] = useState(account.role);
+  const [receiveEmails, setReceiveEmails] = useState(account.receive_emails);
   const [chosen, setChosen] = useState(account.project_ids);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -311,15 +312,30 @@ function AccountPanel({
   const manages = isSuperAdmin || account.role === "user";
   const own = groups.data?.filter((group) => group.user_ids.includes(account.id)) ?? [];
   const projectsChanged = can("projects.edit") && [...chosen].sort().join() !== [...account.project_ids].sort().join();
-  const dirty = editing && (name !== account.name || username !== account.username || role !== account.role || (!seesAll(role) && projectsChanged));
+  const dirty =
+    editing &&
+    (name !== account.name ||
+      username !== account.username ||
+      role !== account.role ||
+      receiveEmails !== account.receive_emails ||
+      (!seesAll(role) && projectsChanged));
 
-  const update = (change: Partial<Pick<AccountRow, "username" | "name" | "role" | "active">>) =>
-    api("PATCH", `/users/${account.id}`, { username: account.username, name: account.name, role: account.role, active: account.active, version: account.version, ...change });
+  const update = (change: Partial<Pick<AccountRow, "username" | "name" | "role" | "active" | "receive_emails">>) =>
+    api("PATCH", `/users/${account.id}`, {
+      username: account.username,
+      name: account.name,
+      role: account.role,
+      active: account.active,
+      receive_emails: account.receive_emails,
+      version: account.version,
+      ...change,
+    });
 
   const resetDraft = () => {
     setName(account.name);
     setUsername(account.username);
     setRole(account.role);
+    setReceiveEmails(account.receive_emails);
     setChosen(account.project_ids);
     setError(null);
     setEditing(false);
@@ -333,7 +349,7 @@ function AccountPanel({
     }
     setSaving(true);
     try {
-      await update({ username: username.trim(), name: name.trim(), role });
+      await update({ username: username.trim(), name: name.trim(), role, receive_emails: receiveEmails });
       if (!seesAll(role) && projectsChanged) {
         await api("PUT", `/users/${account.id}/projects`, { project_ids: chosen });
       }
@@ -410,6 +426,23 @@ function AccountPanel({
               />
             </div>
             <RoleField value={role} disabled={me} onChange={setRole} />
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-[7px] border border-border px-3 py-2.5">
+              <input
+                type="checkbox"
+                className="checkbox mt-0.5"
+                checked={receiveEmails}
+                onChange={(event) => setReceiveEmails(event.target.checked)}
+              />
+              <span className="flex flex-col gap-0.5">
+                <span className="font-medium">{t("Nhận email thông báo", "Receive notification emails")}</span>
+                <span className="text-muted text-[12px]">
+                  {t(
+                    "Tắt nếu quản trị viên/người dùng không muốn nhận email thông báo tự động. Mã OTP và đặt lại mật khẩu vẫn gửi bình thường.",
+                    "Turn off to silence automated notification emails. Login OTPs and password resets are still sent.",
+                  )}
+                </span>
+              </span>
+            </label>
             {seesAll(role) ? (
               <p className="text-muted">{t("Vai trò này xem được mọi dự án.", "This role can view all projects.")}</p>
             ) : can("projects.edit") && (
@@ -448,6 +481,24 @@ function AccountPanel({
                   <Icon name="edit" size={14} />
                   {t("Chỉnh sửa", "Edit")}
                 </Button>
+                <Button
+                  disabled={acting}
+                  onClick={() => {
+                    const next = !account.receive_emails;
+                    void runAccountAction(async () => {
+                      await update({ receive_emails: next });
+                      await refresh();
+                      toast(
+                        next
+                          ? t(`Đã bật nhận email cho ${account.name}`, `Enabled emails for ${account.name}`)
+                          : t(`Đã tắt nhận email cho ${account.name}`, `Muted emails for ${account.name}`),
+                      );
+                    });
+                  }}
+                >
+                  {account.receive_emails ? <BellOff size={14} /> : <Bell size={14} />}
+                  {account.receive_emails ? t("Tắt email", "Mute emails") : t("Bật email", "Enable emails")}
+                </Button>
               </div>
             ) : (
               <p className="text-muted">{t("Chỉ Super Admin mới sửa được tài khoản này.", "Only a Super Admin can change this account.")}</p>
@@ -459,6 +510,11 @@ function AccountPanel({
               <Row label={t("Dự án", "Projects")}>{projectNames}</Row>
               <Row label={t("Nhóm quyền", "Permission groups")}>{own.map((group) => group.name).join(", ")}</Row>
               <Row label={t("Hai lớp", "2FA")}>{account.two_factor ? t("Đã bật", "Enabled") : t("Chưa bật", "Off")}</Row>
+              <Row label={t("Email thông báo", "Email alerts")}>
+                <Status tone={account.receive_emails ? "ok" : "off"}>
+                  {account.receive_emails ? t("Đang nhận", "Receiving") : t("Đã tắt", "Muted")}
+                </Status>
+              </Row>
               <Row label={t("Tạo ngày", "Created")}>{date(account.created_at)}</Row>
               <Row label={t("Đăng nhập cuối", "Last sign-in")}>{account.last_login_at ? dateTime(account.last_login_at) : t("Chưa có", "Never")}</Row>
             </div>

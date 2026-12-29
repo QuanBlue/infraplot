@@ -88,8 +88,6 @@ export function App() {
     return (
       <Suspense fallback={<Starting />}>
         <Routes>
-          <Route path="/" element={<Landing />} />
-          <Route path="/about" element={<Landing />} />
           <Route path="/landing" element={<Landing />} />
           <Route path="*" element={<Login />} />
         </Routes>

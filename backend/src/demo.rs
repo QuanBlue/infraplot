@@ -227,6 +227,7 @@ pub async fn load(cipher: &Cipher, db: &PgPool) -> ApiResult<()> {
         role: Role::SuperAdmin,
         must_change_password: false,
         two_factor: false,
+        receive_emails: true,
         avatar_version: 0,
         granted: Vec::new(),
         owner_projects: Vec::new(),

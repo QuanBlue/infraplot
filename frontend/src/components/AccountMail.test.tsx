@@ -32,10 +32,18 @@ test("login request is sent to review, email challenge is opt-in and keeps app c
   const find = (name: RegExp) => Array.from(box.querySelectorAll("button")).find((el) => name.test(el.textContent ?? ""))!;
   try {
     render(<Login />);
-    act(() => find(/Forgot password|Quên mật khẩu/).click());
-    const form = box.querySelector("dialog form") as HTMLFormElement;
-    form.querySelector<HTMLInputElement>("[name=username]")!.value = "example";
-    form.querySelector<HTMLInputElement>("[name=email]")!.value = "example@example.org";
+    act(() => find(/Contact an administrator|Liên hệ quản trị viên/).click());
+    const form = box.querySelector("form") as HTMLFormElement;
+    const setVal = (sel: string, val: string) => {
+      const el = form.querySelector<HTMLInputElement>(sel)!;
+      const proto = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      proto.call(el, val);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    act(() => {
+      setVal("[name=username]", "example");
+      setVal("[name=email]", "example@example.org");
+    });
     await act(async () => form.requestSubmit());
     expect(fetcher.mock.calls[0]?.[0]).toBe("/api/v1/auth/requests");
     expect(JSON.parse(String(fetcher.mock.calls[0]?.[1].body))).toMatchObject({
@@ -48,12 +56,12 @@ test("login request is sent to review, email challenge is opt-in and keeps app c
       await new Promise((r) => setTimeout(r, 30));
     });
     expect(fetcher.mock.calls.at(-1)?.[1].method).toBe("GET");
-    await act(async () => find(/Send code by email|Nhận mã qua email/).click());
+    await act(async () => find(/Send code via email|Gửi mã qua email/).click());
     expect(fetcher.mock.calls.at(-1)?.[0]).toBe("/api/v1/auth/2fa/email");
     expect(fetcher.mock.calls.at(-1)?.[1].method).toBe("POST");
-    expect(find(/Resend code|Gửi lại mã/).disabled).toBe(true);
-    act(() => find(/Use authenticator code|Dùng mã trong ứng dụng/).click());
-    expect(find(/Use recovery code|Dùng mã khôi phục/)).toBeTruthy();
+    expect(find(/Resend|Gửi lại/).disabled).toBe(true);
+    act(() => find(/Use authenticator app code|Dùng mã ứng dụng xác thực/).click());
+    expect(find(/Use a recovery code|Dùng mã khôi phục/)).toBeTruthy();
     const result = {
       account: { name: "Example", email: "example@example.org", username: "example" },
       email_sent: true,

@@ -222,6 +222,27 @@ export function Profile() {
                     </Button>
                   )}
                 </div>
+                <div className="profile-row">
+                  <div>
+                    <b>{t("Nhận email thông báo", "Notification emails")}</b>
+                    <p className="text-muted">
+                      {t(
+                        "Tắt nếu bạn không muốn nhận email thông báo tự động (yêu cầu tài khoản, dự án, lỗ hổng, thiết bị, nhắc hạn). Mã OTP và đặt lại mật khẩu vẫn được gửi.",
+                        "Turn off to mute automated notifications (account requests, projects, vulnerabilities, devices, reminders). Login OTPs and password resets are still sent.",
+                      )}
+                    </p>
+                  </div>
+                  <ActionButton
+                    action={async () => {
+                      const next = !user.receive_emails;
+                      await api("PATCH", "/auth/profile", { name: user.name, receive_emails: next });
+                      await reload();
+                      toast(next ? t("Đã bật nhận email thông báo", "Notification emails enabled") : t("Đã tắt email thông báo", "Notification emails muted"));
+                    }}
+                  >
+                    {user.receive_emails ? t("Tắt thông báo", "Mute emails") : t("Bật thông báo", "Enable emails")}
+                  </ActionButton>
+                </div>
               </div>
 
               <div className="border-t border-border pt-4">

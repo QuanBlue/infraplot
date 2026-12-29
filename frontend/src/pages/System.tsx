@@ -138,15 +138,30 @@ function AppearanceSettings() {
   const [pendingIconFile, setPendingIconFile] = useState<File | null>(null);
   const [pendingIconUrl, setPendingIconUrl] = useState<string | null>(null);
   const [pendingResetIcon, setPendingResetIcon] = useState(false);
+  const [loginTagline, setLoginTagline] = useState(current.login_tagline);
+  const [loginHeadline, setLoginHeadline] = useState(current.login_headline);
+  const [loginSubheading, setLoginSubheading] = useState(current.login_subheading);
+  const [loginFooter, setLoginFooter] = useState(current.login_footer);
+  const [loginNotice, setLoginNotice] = useState(current.login_notice);
+  const [pendingLoginFile, setPendingLoginFile] = useState<File | null>(null);
+  const [pendingLoginUrl, setPendingLoginUrl] = useState<string | null>(null);
+  const [pendingResetLoginImg, setPendingResetLoginImg] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const loginImgRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     return () => {
       if (pendingIconUrl) URL.revokeObjectURL(pendingIconUrl);
     };
   }, [pendingIconUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (pendingLoginUrl) URL.revokeObjectURL(pendingLoginUrl);
+    };
+  }, [pendingLoginUrl]);
 
   const presetLabel = (id: string, fallback: string) =>
     ({
@@ -172,8 +187,36 @@ function AppearanceSettings() {
 
   const isValidHex = /^#[0-9a-fA-F]{6}$/.test(customHex);
   const colorChanged = draftColor !== current.theme_color;
+  const loginTextChanged =
+    loginTagline !== current.login_tagline ||
+    loginHeadline !== current.login_headline ||
+    loginSubheading !== current.login_subheading ||
+    loginFooter !== current.login_footer ||
+    loginNotice !== current.login_notice;
   const iconChanged = pendingIconFile !== null || (pendingResetIcon && current.icon_version > 0);
-  const isDirty = colorChanged || iconChanged;
+  const loginImgChanged = pendingLoginFile !== null || (pendingResetLoginImg && current.login_image_version > 0);
+  const isDirty = colorChanged || loginTextChanged || iconChanged || loginImgChanged;
+
+  const chooseLoginImage = (file: File | undefined) => {
+    if (!file) return;
+    setError(null);
+    if (file.size > 5 * 1024 * 1024) {
+      setError(t("Ảnh trang đăng nhập tối đa 5 MB.", "Login image must be at most 5 MB."));
+      return;
+    }
+    if (pendingLoginUrl) URL.revokeObjectURL(pendingLoginUrl);
+    setPendingLoginFile(file);
+    setPendingLoginUrl(URL.createObjectURL(file));
+    setPendingResetLoginImg(false);
+  };
+
+  const markResetLoginImage = () => {
+    setError(null);
+    if (pendingLoginUrl) URL.revokeObjectURL(pendingLoginUrl);
+    setPendingLoginFile(null);
+    setPendingLoginUrl(null);
+    setPendingResetLoginImg(true);
+  };
 
   const chooseIconFile = (file: File | undefined) => {
     if (!file) return;
@@ -200,10 +243,19 @@ function AppearanceSettings() {
     setError(null);
     setDraftColor(current.theme_color);
     setCustomHex(current.theme_color.startsWith("#") ? current.theme_color : "#4f46e5");
+    setLoginTagline(current.login_tagline);
+    setLoginHeadline(current.login_headline);
+    setLoginSubheading(current.login_subheading);
+    setLoginFooter(current.login_footer);
+    setLoginNotice(current.login_notice);
     if (pendingIconUrl) URL.revokeObjectURL(pendingIconUrl);
+    if (pendingLoginUrl) URL.revokeObjectURL(pendingLoginUrl);
     setPendingIconFile(null);
     setPendingIconUrl(null);
     setPendingResetIcon(false);
+    setPendingLoginFile(null);
+    setPendingLoginUrl(null);
+    setPendingResetLoginImg(false);
   };
 
   const saveAll = async () => {
@@ -212,8 +264,15 @@ function AppearanceSettings() {
     setError(null);
     try {
       let latest = current;
-      if (colorChanged) {
-        latest = await api<AppAppearance>("PATCH", "/settings/appearance", { theme_color: draftColor });
+      if (colorChanged || loginTextChanged) {
+        latest = await api<AppAppearance>("PATCH", "/settings/appearance", {
+          theme_color: draftColor,
+          login_tagline: loginTagline,
+          login_headline: loginHeadline,
+          login_subheading: loginSubheading,
+          login_footer: loginFooter,
+          login_notice: loginNotice,
+        });
       }
       if (pendingIconFile) {
         const res = await fetch("/api/v1/settings/icon", { method: "PUT", credentials: "same-origin", body: pendingIconFile });
@@ -228,12 +287,34 @@ function AppearanceSettings() {
       } else if (pendingResetIcon && current.icon_version > 0) {
         latest = await api<AppAppearance>("DELETE", "/settings/icon");
       }
+      if (pendingLoginFile) {
+        const res = await fetch("/api/v1/settings/login-image", { method: "PUT", credentials: "same-origin", body: pendingLoginFile });
+        if (!res.ok) {
+          const errBody = (await res.json().catch(() => null)) as { message?: string } | null;
+          throw new Error(
+            errBody?.message ||
+              t("Chỉ hỗ trợ ảnh PNG, JPG hoặc WebP (tối đa 5 MB).", "Only PNG, JPG, or WebP images (up to 5 MB) are supported."),
+          );
+        }
+        latest = (await res.json()) as AppAppearance;
+      } else if (pendingResetLoginImg && current.login_image_version > 0) {
+        latest = await api<AppAppearance>("DELETE", "/settings/login-image");
+      }
       applyAppearance(latest);
       if (pendingIconUrl) URL.revokeObjectURL(pendingIconUrl);
+      if (pendingLoginUrl) URL.revokeObjectURL(pendingLoginUrl);
       setPendingIconFile(null);
       setPendingIconUrl(null);
       setPendingResetIcon(false);
+      setPendingLoginFile(null);
+      setPendingLoginUrl(null);
+      setPendingResetLoginImg(false);
       setDraftColor(latest.theme_color);
+      setLoginTagline(latest.login_tagline);
+      setLoginHeadline(latest.login_headline);
+      setLoginSubheading(latest.login_subheading);
+      setLoginFooter(latest.login_footer);
+      setLoginNotice(latest.login_notice);
       toast(t("Đã lưu cài đặt giao diện", "Appearance settings saved"));
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : t("Không lưu được cài đặt giao diện.", "Failed to save appearance settings."));
@@ -402,6 +483,131 @@ function AppearanceSettings() {
                   </Button>
                 </div>
               </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Card 3: 2-Panel Login Screen Customization */}
+        <section className="profile-card">
+          <div className="profile-card__head">
+            <div>
+              <h2>{t("Trang đăng nhập (2 panel)", "Login page (2-panel)")}</h2>
+              <p>
+                {t(
+                  "Tùy chỉnh ảnh minh họa, nội dung giới thiệu ở panel trái và khung thông báo/liên hệ ở chân thẻ đăng nhập bên phải.",
+                  "Customize the showcase image and copy on the left panel, plus the announcement notice at the bottom of the sign-in card.",
+                )}
+              </p>
+            </div>
+            {(pendingLoginUrl || (current.login_image_version > 0 && !pendingResetLoginImg)) && (
+              <Button small variant="quiet" disabled={busy} onClick={markResetLoginImage}>
+                <Icon name="restore" size={13} />
+                {t("Gỡ ảnh", "Remove image")}
+              </Button>
+            )}
+          </div>
+          <div className="profile-card__body !gap-3.5">
+            <input
+              ref={loginImgRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              className="sr-only"
+              onChange={(event) => {
+                chooseLoginImage(event.target.files?.[0]);
+                event.target.value = "";
+              }}
+            />
+            <div className="flex flex-wrap items-center gap-4">
+              <div className="flex h-20 w-36 flex-none items-center justify-center overflow-hidden rounded-[10px] border border-border bg-subtle">
+                {pendingLoginUrl ? (
+                  <img src={pendingLoginUrl} alt="" className="h-full w-full object-cover" />
+                ) : current.login_image_version > 0 && !pendingResetLoginImg ? (
+                  <img src={`/api/v1/settings/login-image?v=${current.login_image_version}`} alt="" className="h-full w-full object-cover" />
+                ) : (
+                  <span className="px-2 text-center text-[11px] text-muted">{t("Sơ đồ mặc định", "Default preview")}</span>
+                )}
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="font-medium text-text">{t("Ảnh panel trái", "Left showcase photo")}</div>
+                <p className="mt-0.5 text-[12.5px] text-muted">
+                  {pendingLoginFile
+                    ? t(`Đã chọn: ${pendingLoginFile.name} (bấm Lưu thay đổi để áp dụng)`, `Selected: ${pendingLoginFile.name} (click Save changes to apply)`)
+                    : pendingResetLoginImg
+                      ? t("Sẽ dùng lại khung sơ đồ mặc định khi bấm Lưu thay đổi.", "Default topology preview will be restored on Save.")
+                      : t("Hỗ trợ ảnh ngang 16:9 (PNG, JPG, WebP tối đa 5 MB). Để trống để dùng khung sơ đồ mặc định.", "Landscape 16:9 PNG, JPG, or WebP up to 5 MB. Leave empty for the default topology preview.")}
+                </p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <Button small disabled={busy} onClick={() => loginImgRef.current?.click()}>
+                    <Icon name="upload" size={13} />
+                    {t("Chọn ảnh", "Choose photo")}
+                  </Button>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="form-field">
+                <label htmlFor="lp-tagline">{t("Dòng giới thiệu ngắn (Tagline)", "Tagline")}</label>
+                <input
+                  id="lp-tagline"
+                  className="input"
+                  value={loginTagline}
+                  maxLength={120}
+                  disabled={busy}
+                  placeholder={t("Không gian quản trị hạ tầng tập trung", "Centralized infrastructure workspace")}
+                  onChange={(e) => setLoginTagline(e.target.value)}
+                />
+              </div>
+              <div className="form-field">
+                <label htmlFor="lp-headline">{t("Tiêu đề chính (Headline)", "Headline")}</label>
+                <input
+                  id="lp-headline"
+                  className="input"
+                  value={loginHeadline}
+                  maxLength={160}
+                  disabled={busy}
+                  placeholder={t("Vẽ rõ hạ tầng. Nắm chắc từng server.", "Map your infrastructure. Know every server.")}
+                  onChange={(e) => setLoginHeadline(e.target.value)}
+                />
+              </div>
+            </div>
+            <div className="form-field">
+              <label htmlFor="lp-subheading">{t("Mô tả ngắn (Subheading)", "Subheading")}</label>
+              <textarea
+                id="lp-subheading"
+                rows={2}
+                className="input !h-auto py-2"
+                value={loginSubheading}
+                maxLength={360}
+                disabled={busy}
+                placeholder={t("Một không gian duy nhất cho dự án, server, sơ đồ mạng…", "One clean workspace for projects, servers, topology maps…")}
+                onChange={(e) => setLoginSubheading(e.target.value)}
+              />
+            </div>
+            <div className="form-field">
+              <label htmlFor="lp-footer">{t("Dòng chân trang panel trái", "Left panel footer")}</label>
+              <input
+                id="lp-footer"
+                className="input"
+                value={loginFooter}
+                maxLength={160}
+                disabled={busy}
+                placeholder={t("Dành cho các đội ngũ vận hành đề cao sự rõ ràng và bảo mật.", "Made for focused ops teams that value clarity and security.")}
+                onChange={(e) => setLoginFooter(e.target.value)}
+              />
+            </div>
+            <div className="form-field">
+              <label htmlFor="lp-notice">{t("Thông báo dưới khung đăng nhập (panel phải)", "Sign-in card announcement notice")}</label>
+              <textarea
+                id="lp-notice"
+                rows={2}
+                className="input !h-auto py-2"
+                value={loginNotice}
+                maxLength={500}
+                disabled={busy}
+                placeholder={t("Ví dụ: Cấp/Reset tài khoản liên hệ Team DevOps · admin@example.com", "e.g. For account/reset support contact DevOps · admin@example.com")}
+                onChange={(e) => setLoginNotice(e.target.value)}
+              />
             </div>
           </div>
         </section>

@@ -41,17 +41,20 @@ pub fn routes() -> Router<AppState> {
         .route("/users/{id}/avatar", get(get_avatar))
         .route("/settings/appearance", get(get_appearance).patch(update_appearance))
         .route("/settings/icon", get(get_app_icon).delete(delete_app_icon))
+        .route("/settings/login-image", get(get_login_image).delete(delete_login_image))
 }
 
 const MAX_AVATAR_ORIGINAL: usize = 5 * 1024 * 1024;
 const MAX_AVATAR_CROPPED: usize = 512 * 1024;
 const MAX_APP_ICON: usize = 1024 * 1024;
+const MAX_LOGIN_IMAGE: usize = 5 * 1024 * 1024;
 
 pub fn avatar_upload_routes() -> Router<AppState> {
     Router::new()
         .route("/auth/avatar/original", put(put_avatar_original))
         .route("/auth/avatar/cropped", put(put_avatar_cropped))
         .route("/settings/icon", put(put_app_icon))
+        .route("/settings/login-image", put(put_login_image))
         .layer(DefaultBodyLimit::max(MAX_AVATAR_ORIGINAL + 64 * 1024))
 }
 
@@ -165,6 +168,8 @@ pub struct User {
     pub must_change_password: bool,
     /// Whether two-factor authentication is on.
     pub two_factor: bool,
+    /// Whether the user receives automated notification emails.
+    pub receive_emails: bool,
     /// Incremented whenever the avatar changes, for cache busting (0 = no avatar).
     pub avatar_version: i32,
     /// Permissions from groups, on top of the role.
@@ -368,7 +373,7 @@ impl FromRequestParts<AppState> for PendingUser {
         }
         let Row { mut user, verified } = sqlx::query_as(
             "SELECT u.id, u.username, u.email, u.name, u.role, u.must_change_password,
-                    u.totp_secret IS NOT NULL AS two_factor, u.avatar_version, s.verified,
+                    u.totp_secret IS NOT NULL AS two_factor, u.receive_emails, u.avatar_version, s.verified,
                     ARRAY(SELECT DISTINCT unnest(g.permissions) FROM permission_groups g
                           JOIN permission_group_members m ON m.group_id = g.id
                           WHERE m.user_id = u.id) AS granted,
@@ -613,7 +618,7 @@ async fn login(
     // Re-check under a lock: the account may have been locked or reset while hashing.
     let mut user: User = sqlx::query_as(
         "SELECT id, username, email, name, role, must_change_password,
-                totp_secret IS NOT NULL AS two_factor, avatar_version,
+                totp_secret IS NOT NULL AS two_factor, receive_emails, avatar_version,
                 ARRAY(SELECT DISTINCT unnest(g.permissions) FROM permission_groups g
                           JOIN permission_group_members m ON m.group_id = g.id
                           WHERE m.user_id = users.id) AS granted,
@@ -730,6 +735,8 @@ async fn end_session(
 #[derive(Deserialize)]
 struct ProfileUpdate {
     name: String,
+    #[serde(default)]
+    receive_emails: Option<bool>,
 }
 
 async fn update_profile(
@@ -738,12 +745,16 @@ async fn update_profile(
     Body(input): Body<ProfileUpdate>,
 ) -> ApiResult<StatusCode> {
     let name = crate::error::text("name", &input.name, 1, 100)?;
+    let receive_emails = input.receive_emails.unwrap_or(user.receive_emails);
     let mut tx = state.db.begin().await?;
-    sqlx::query("UPDATE users SET name = $2, updated_at = now() WHERE id = $1")
-        .bind(user.id)
-        .bind(state.cipher.encrypt_text(&format!("users.name:{}", user.id), &name)?)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "UPDATE users SET name = $2, receive_emails = $3, updated_at = now() WHERE id = $1",
+    )
+    .bind(user.id)
+    .bind(state.cipher.encrypt_text(&format!("users.name:{}", user.id), &name)?)
+    .bind(receive_emails)
+    .execute(&mut *tx)
+    .await?;
     audit::record(
         &state.cipher,
         &mut tx,
@@ -751,7 +762,7 @@ async fn update_profile(
         "update",
         "user",
         user.id,
-        json!({ "name": name }),
+        json!({ "name": name, "receive_emails": receive_emails }),
     )
     .await?;
     tx.commit().await?;
@@ -993,13 +1004,22 @@ async fn delete_avatar(user: User, State(state): State<AppState>) -> ApiResult<S
 pub struct AppAppearance {
     pub theme_color: String,
     pub icon_version: i32,
+    pub login_tagline: String,
+    pub login_headline: String,
+    pub login_subheading: String,
+    pub login_footer: String,
+    pub login_notice: String,
+    pub login_image_version: i32,
 }
 
 async fn get_appearance(State(state): State<AppState>) -> ApiResult<Json<AppAppearance>> {
-    let settings: AppAppearance =
-        sqlx::query_as("SELECT theme_color, icon_version FROM app_settings WHERE id = 1")
-            .fetch_one(&state.db)
-            .await?;
+    let settings: AppAppearance = sqlx::query_as(
+        "SELECT theme_color, icon_version, login_tagline, login_headline, login_subheading,
+                login_footer, login_notice, login_image_version
+         FROM app_settings WHERE id = 1",
+    )
+    .fetch_one(&state.db)
+    .await?;
     Ok(Json(settings))
 }
 
@@ -1007,6 +1027,16 @@ async fn get_appearance(State(state): State<AppState>) -> ApiResult<Json<AppAppe
 #[ts(export, export_to = "types.ts")]
 pub struct AppearanceUpdate {
     theme_color: String,
+    #[serde(default)]
+    login_tagline: Option<String>,
+    #[serde(default)]
+    login_headline: Option<String>,
+    #[serde(default)]
+    login_subheading: Option<String>,
+    #[serde(default)]
+    login_footer: Option<String>,
+    #[serde(default)]
+    login_notice: Option<String>,
 }
 
 fn valid_theme_color(value: &str) -> bool {
@@ -1045,12 +1075,37 @@ async fn update_appearance(
     if !valid_theme_color(&color) {
         return Err(ApiError::invalid("theme_color", "Màu chủ đề không hợp lệ."));
     }
+    let clean = |field: &'static str, v: Option<String>, max: usize| -> ApiResult<Option<String>> {
+        match v {
+            Some(s) => Ok(Some(crate::error::text(field, &s, 0, max)?)),
+            None => Ok(None),
+        }
+    };
+    let tagline = clean("login_tagline", input.login_tagline, 120)?;
+    let headline = clean("login_headline", input.login_headline, 160)?;
+    let subheading = clean("login_subheading", input.login_subheading, 360)?;
+    let footer = clean("login_footer", input.login_footer, 160)?;
+    let notice = clean("login_notice", input.login_notice, 500)?;
     let mut tx = state.db.begin().await?;
     let settings: AppAppearance = sqlx::query_as(
-        "UPDATE app_settings SET theme_color = $1, updated_at = now()
-         WHERE id = 1 RETURNING theme_color, icon_version",
+        "UPDATE app_settings
+         SET theme_color = $1,
+             login_tagline = COALESCE($2, login_tagline),
+             login_headline = COALESCE($3, login_headline),
+             login_subheading = COALESCE($4, login_subheading),
+             login_footer = COALESCE($5, login_footer),
+             login_notice = COALESCE($6, login_notice),
+             updated_at = now()
+         WHERE id = 1
+         RETURNING theme_color, icon_version, login_tagline, login_headline, login_subheading,
+                   login_footer, login_notice, login_image_version",
     )
     .bind(&color)
+    .bind(tagline)
+    .bind(headline)
+    .bind(subheading)
+    .bind(footer)
+    .bind(notice)
     .fetch_one(&mut *tx)
     .await?;
     audit::record(
@@ -1095,7 +1150,9 @@ async fn put_app_icon(
     let settings: AppAppearance = sqlx::query_as(
         "UPDATE app_settings
          SET icon_data = $1, icon_mime = $2, icon_version = icon_version + 1, updated_at = now()
-         WHERE id = 1 RETURNING theme_color, icon_version",
+         WHERE id = 1
+         RETURNING theme_color, icon_version, login_tagline, login_headline, login_subheading,
+                   login_footer, login_notice, login_image_version",
     )
     .bind(bytes.as_ref())
     .bind(mime)
@@ -1124,12 +1181,95 @@ async fn delete_app_icon(
     let settings: AppAppearance = sqlx::query_as(
         "UPDATE app_settings
          SET icon_data = NULL, icon_mime = NULL, icon_version = 0, updated_at = now()
-         WHERE id = 1 RETURNING theme_color, icon_version",
+         WHERE id = 1
+         RETURNING theme_color, icon_version, login_tagline, login_headline, login_subheading,
+                   login_footer, login_notice, login_image_version",
     )
     .fetch_one(&mut *tx)
     .await?;
     audit::record(&state.cipher, &mut tx, Some(&user), "delete", "system", "app_icon", json!({}))
         .await?;
+    tx.commit().await?;
+    Ok(Json(settings))
+}
+
+async fn get_login_image(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
+    let row: (Option<Vec<u8>>, Option<String>) =
+        sqlx::query_as("SELECT login_image_data, login_image_mime FROM app_settings WHERE id = 1")
+            .fetch_one(&state.db)
+            .await?;
+    let bytes = row.0.ok_or(ApiError::NotFound)?;
+    let mime = row.1.unwrap_or_else(|| "image/png".into());
+    Ok((
+        [(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "public, max-age=86400".into())],
+        bytes,
+    ))
+}
+
+async fn put_login_image(
+    user: User,
+    State(state): State<AppState>,
+    bytes: Bytes,
+) -> ApiResult<Json<AppAppearance>> {
+    user.require_super_admin()?;
+    if bytes.is_empty() || bytes.len() > MAX_LOGIN_IMAGE {
+        return Err(ApiError::invalid("login_image", "Ảnh trang đăng nhập tối đa 5 MB."));
+    }
+    let mime = detect_image_mime(&bytes, false)
+        .ok_or_else(|| ApiError::invalid("login_image", "Chỉ hỗ trợ ảnh PNG, JPG hoặc WebP."))?;
+    let mut tx = state.db.begin().await?;
+    let settings: AppAppearance = sqlx::query_as(
+        "UPDATE app_settings
+         SET login_image_data = $1, login_image_mime = $2,
+             login_image_version = login_image_version + 1, updated_at = now()
+         WHERE id = 1
+         RETURNING theme_color, icon_version, login_tagline, login_headline, login_subheading,
+                   login_footer, login_notice, login_image_version",
+    )
+    .bind(bytes.as_ref())
+    .bind(mime)
+    .fetch_one(&mut *tx)
+    .await?;
+    audit::record(
+        &state.cipher,
+        &mut tx,
+        Some(&user),
+        "update",
+        "system",
+        "login_image",
+        json!({ "mime": mime }),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(settings))
+}
+
+async fn delete_login_image(
+    user: User,
+    State(state): State<AppState>,
+) -> ApiResult<Json<AppAppearance>> {
+    user.require_super_admin()?;
+    let mut tx = state.db.begin().await?;
+    let settings: AppAppearance = sqlx::query_as(
+        "UPDATE app_settings
+         SET login_image_data = NULL, login_image_mime = NULL,
+             login_image_version = 0, updated_at = now()
+         WHERE id = 1
+         RETURNING theme_color, icon_version, login_tagline, login_headline, login_subheading,
+                   login_footer, login_notice, login_image_version",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    audit::record(
+        &state.cipher,
+        &mut tx,
+        Some(&user),
+        "delete",
+        "system",
+        "login_image",
+        json!({}),
+    )
+    .await?;
     tx.commit().await?;
     Ok(Json(settings))
 }

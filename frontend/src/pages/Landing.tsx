@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useState } from "react";
 import { Link } from "react-router";
 import { Icon, type IconName, Logo } from "../components/Icon";
 import { LangSwitch, Status } from "../components/ui";
@@ -12,19 +12,8 @@ import "../styles/landing.css";
 const SOURCE = "https://github.com/QuanBlue/infraplot";
 const WIKI = `${SOURCE}/wiki`;
 const RELEASES = `${SOURCE}/releases/latest`;
-const still = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-function useSeen<T extends Element>() {
-  const ref = useRef<T>(null);
-  const [seen, setSeen] = useState(false);
-  useEffect(() => {
-    if (!ref.current || seen) return;
-    const watch = new IntersectionObserver(([entry]) => entry?.isIntersecting && setSeen(true), { threshold: 0.15 });
-    watch.observe(ref.current);
-    return () => watch.disconnect();
-  }, [seen]);
-  return [ref, seen] as const;
-}
+type PreviewTab = "servers" | "map" | "office" | "vulns";
 
 export function Landing({ staticSite = false }: { staticSite?: boolean } = {}) {
   const t = useT();
@@ -39,18 +28,22 @@ export function Landing({ staticSite = false }: { staticSite?: boolean } = {}) {
 
   return (
     <div className="lp">
-      {/* Sticky Minimal Navbar */}
+      {/* App-matched Topbar */}
       <header className="lp-nav">
         <div className="lp-container lp-nav__inner">
-          <Link to="/" className="lp-brand">
+          <a href="#top" className="lp-brand">
             <Logo size={22} />
-            <span>InfraPlot</span>
-          </Link>
+            <span className="lp-brand__word">
+              <strong>INFRA</strong>
+              <span>PLOT</span>
+            </span>
+          </a>
           <nav className="lp-nav__links" aria-label={t("Điều hướng", "Navigation")}>
+            <a href="#workspace">{t("Giao diện", "Workspace")}</a>
             <a href="#features">{t("Tính năng", "Features")}</a>
-            <a href="#map">{t("Server Map", "Server Map")}</a>
+            <a href="#rbac">{t("Phân quyền", "RBAC")}</a>
             <a href="#security">{t("Bảo mật", "Security")}</a>
-            <a href="#install">{t("Tự cài đặt", "Self-host")}</a>
+            <a href="#install">{t("Triển khai", "Self-host")}</a>
             <a href={WIKI} target="_blank" rel="noreferrer">
               Wiki
             </a>
@@ -67,7 +60,7 @@ export function Landing({ staticSite = false }: { staticSite?: boolean } = {}) {
             </button>
             {staticSite ? (
               <a className="lp-btn lp-btn--primary" href={RELEASES} target="_blank" rel="noreferrer">
-                {t("Tải bản phát hành", "Latest release")}
+                {t("Bản mới nhất", "Latest release")}
                 <Icon name="right" size={14} />
               </a>
             ) : (
@@ -80,13 +73,16 @@ export function Landing({ staticSite = false }: { staticSite?: boolean } = {}) {
         </div>
       </header>
 
-      {/* Centered Hero */}
-      <section className="lp-hero">
-        <div className="lp-hero__grid" aria-hidden="true" />
+      {/* Hero + Interactive App Shell Showcase */}
+      <section id="top" className="lp-hero">
+        <div className="lp-hero__dots" aria-hidden="true" />
         <div className="lp-container lp-hero__content">
-          <span className="lp-badge">
-            <span className="lp-badge__dot" />
-            {t("Self-hosted · Một binary Rust & PostgreSQL · Mã nguồn mở", "Self-hosted · Single Rust binary & PostgreSQL · Open Source")}
+          <span className="lp-pill">
+            <span className="lp-pill__dot" />
+            {t(
+              "Self-hosted · Một binary Rust & PostgreSQL · Mã hóa toàn bộ DB",
+              "Self-hosted · Single Rust binary & PostgreSQL · Full DB encryption",
+            )}
           </span>
           <h1 className="lp-hero__title">
             {t("Vẽ rõ hạ tầng.", "Map your infrastructure.")}
@@ -95,8 +91,8 @@ export function Landing({ staticSite = false }: { staticSite?: boolean } = {}) {
           </h1>
           <p className="lp-hero__sub">
             {t(
-              "Một không gian duy nhất quản lý server, Cloud & VPC, Security Group, tên miền/SSL, IP văn phòng, thiết bị IT và tự động sinh sơ đồ hạ tầng theo dự án — mã hóa toàn bộ dữ liệu PostgreSQL ở lớp ứng dụng.",
-              "One clean workspace for servers, Cloud VPCs & Security Groups, domains & SSL, office IPAM, IT assets, and auto-generated topology maps — with full application-layer AES-256-GCM PostgreSQL encryption.",
+              "Không gian làm việc gọn gàng để quản lý dự án, server, Cloud VPC & Security Group, sơ đồ mạng, lỗ hổng ATTT, IP văn phòng và thiết bị IT — phân quyền theo vai trò và bảo vệ bằng mã hóa AES-256-GCM.",
+              "A crisp operational workspace for projects, servers, Cloud VPCs & Security Groups, topology maps, vulnerabilities, office IPAM and IT assets — with scoped RBAC and AES-256-GCM at-rest encryption.",
             )}
           </p>
           <div className="lp-hero__cta">
@@ -104,7 +100,7 @@ export function Landing({ staticSite = false }: { staticSite?: boolean } = {}) {
               <>
                 <a className="lp-btn lp-btn--primary lp-btn--lg" href="#install">
                   {t("Triển khai với Docker", "Deploy with Docker")}
-                  <Icon name="right" size={16} />
+                  <Icon name="right" size={15} />
                 </a>
                 <a className="lp-btn lp-btn--outline lp-btn--lg" href={RELEASES} target="_blank" rel="noreferrer">
                   {t("Xem bản Release", "View releases")}
@@ -114,7 +110,7 @@ export function Landing({ staticSite = false }: { staticSite?: boolean } = {}) {
               <>
                 <Link className="lp-btn lp-btn--primary lp-btn--lg" to={signedIn ? "/overview" : "/login"}>
                   {signedIn ? t("Mở InfraPlot", "Open InfraPlot") : t("Đăng nhập ứng dụng", "Sign in to app")}
-                  <Icon name="right" size={16} />
+                  <Icon name="right" size={15} />
                 </Link>
                 <a className="lp-btn lp-btn--outline lp-btn--lg" href="#install">
                   {t("Triển khai với Docker", "Deploy with Docker")}
@@ -125,37 +121,42 @@ export function Landing({ staticSite = false }: { staticSite?: boolean } = {}) {
               GitHub
             </a>
           </div>
-          <div className="lp-stats">
+
+          <div className="lp-metrics">
             <div>
-              <b>1 binary</b>
+              <b className="mono">1 binary</b>
               <span>{t("Rust + React nhúng sẵn", "Rust + embedded React")}</span>
             </div>
             <div>
-              <b>Cloud & Map</b>
-              <span>{t("VPC, SG & tự sinh sơ đồ", "VPC, SGs & auto-gen maps")}</span>
+              <b className="mono">AES-256-GCM</b>
+              <span>{t("Mã hóa từng dòng DB & sao lưu", "Per-row DB encryption & backups")}</span>
             </div>
             <div>
-              <b>RBAC + 2FA</b>
-              <span>{t("Phân quyền dự án & TOTP", "Project RBAC & TOTP")}</span>
+              <b className="mono">Scoped RBAC</b>
+              <span>{t("Admin Dự án · Văn phòng · Owner · BO", "Project · Office Admin · Owner · BO")}</span>
             </div>
             <div>
-              <b>AES-256-GCM</b>
-              <span>{t("Mã hóa toàn bộ DB & sao lưu", "Encrypted DB at rest & backups")}</span>
+              <b className="mono">2FA + Email</b>
+              <span>{t("TOTP, Email OTP & thông báo tự động", "TOTP, Email OTP & event alerts")}</span>
             </div>
+          </div>
+
+          <div id="workspace" className="lp-shell-wrap">
+            <AppShellPreview />
           </div>
         </div>
       </section>
 
-      {/* Bento Features Section */}
+      {/* Interactive Bento Capabilities */}
       <section id="features" className="lp-section">
         <div className="lp-container">
           <div className="lp-section__head">
-            <span className="lp-eyebrow">{t("Tính năng cốt lõi", "Core capabilities")}</span>
-            <h2>{t("Mọi thứ nhóm vận hành cần, không thừa một nút bấm", "Everything an ops team needs, zero bloat")}</h2>
+            <span className="lp-eyebrow">{t("Trải nghiệm vận hành hằng ngày", "Built for daily operations")}</span>
+            <h2>{t("Mọi thứ nhóm hạ tầng & IT văn phòng cần trong một giao diện", "Everything ops & office IT teams need in one workspace")}</h2>
             <p>
               {t(
-                "Thiết kế tối giản cho tốc độ nhập liệu và tra cứu hằng ngày. Thử tương tác trực tiếp ngay bên dưới.",
-                "Minimalist by design for fast daily lookups and updates. Try the live previews below.",
+                "Đồng nhất thiết kế với ứng dụng thực tế — tối giản, rõ ràng, tra cứu tức thì. Thử tương tác ngay bên dưới.",
+                "True to the application itself — crisp surfaces, high contrast, zero clutter. Try the live widgets below.",
               )}
             </p>
           </div>
@@ -163,10 +164,17 @@ export function Landing({ staticSite = false }: { staticSite?: boolean } = {}) {
           <div className="lp-bento">
             <article className="lp-card lp-card--wide">
               <div className="lp-card__head">
-                <span className="lp-card__icon"><Icon name="search" size={16} /></span>
+                <span className="lp-card__icon">
+                  <Icon name="search" size={15} />
+                </span>
                 <div>
-                  <h3>{t("Tìm kiếm tức thì (⌘K)", "Instant global search (⌘K)")}</h3>
-                  <p>{t("Tìm theo tên server, IP, VMID, dự án hoặc người phụ trách. Gõ thử vào ô dưới đây.", "Find by hostname, IP, VMID, project, or owner. Try typing below.")}</p>
+                  <h3>{t("Tìm kiếm toàn cục tức thì (⌘K)", "Instant global search (⌘K)")}</h3>
+                  <p>
+                    {t(
+                      "Tra cứu theo tên server, IP, VMID, dự án, thiết bị hoặc người phụ trách.",
+                      "Find any server, IP, VMID, project, device, or owner in milliseconds.",
+                    )}
+                  </p>
                 </div>
               </div>
               <SearchSample />
@@ -174,497 +182,599 @@ export function Landing({ staticSite = false }: { staticSite?: boolean } = {}) {
 
             <article className="lp-card">
               <div className="lp-card__head">
-                <span className="lp-card__icon"><Icon name="globe" size={16} /></span>
+                <span className="lp-card__icon">
+                  <Icon name="globe" size={15} />
+                </span>
                 <div>
-                  <h3>{t("IPAM trực quan", "Visual IPAM")}</h3>
-                  <p>{t("Nhìn là thấy IP trống. Database từ chối cấp trùng địa chỉ.", "Spot open slots at a glance. Duplicate IPs are rejected at the DB level.")}</p>
+                  <h3>{t("IPAM văn phòng trực quan", "Visual office IPAM")}</h3>
+                  <p>
+                    {t(
+                      "Nhìn lưới IP biết ngay ô trống, đang dùng hay nhân sự đã nghỉ chưa thu hồi.",
+                      "Spot free, allocated, and inactive-staff unreleased IPs at a glance.",
+                    )}
+                  </p>
                 </div>
               </div>
-              <IpSample />
-            </article>
-
-            <article className="lp-card">
-              <div className="lp-card__head">
-                <span className="lp-card__icon"><Icon name="warning" size={16} /></span>
-                <div>
-                  <h3>{t("Cảnh báo việc cần xử lý", "Proactive triage")}</h3>
-                  <p>{t("Tự động gom server quá hạn rà soát, thiếu port hoặc owner đã nghỉ.", "Automatically flags overdue reviews, undeclared ports, and inactive owners.")}</p>
-                </div>
-              </div>
-              <div className="lp-sample-list">
-                <div className="lp-sample-row">
-                  <div>
-                    <b>pay-db-01</b>
-                    <span className="mono lp-muted block text-xs">10.20.14.21</span>
-                  </div>
-                  <Status tone="warn">{t("Quá hạn rà soát", "Review overdue")}</Status>
-                </div>
-                <div className="lp-sample-row">
-                  <div>
-                    <b>wms-app-02</b>
-                    <span className="mono lp-muted block text-xs">10.20.20.42</span>
-                  </div>
-                  <Status tone="warn">{t("Chưa khai báo port", "No ports")}</Status>
-                </div>
-                <div className="lp-sample-row">
-                  <div>
-                    <b>portal-web-01</b>
-                    <span className="mono lp-muted block text-xs">10.20.20.21</span>
-                  </div>
-                  <Status tone="ok">{t("Đang chạy", "Active")}</Status>
-                </div>
-              </div>
-            </article>
-
-            <article className="lp-card">
-              <div className="lp-card__head">
-                <span className="lp-card__icon"><Icon name="server" size={16} /></span>
-                <div>
-                  <h3>{t("Nhập liệu nhanh gọn", "Fast server entry")}</h3>
-                  <p>{t("Một trang duy nhất, giữ lại dự án, owner và BO khi thêm tiếp server mới.", "Single-page form that remembers project, owner, and BO between entries.")}</p>
-                </div>
-              </div>
-              <FormSample />
-            </article>
-
-            <article className="lp-card">
-              <div className="lp-card__head">
-                <span className="lp-card__icon"><Icon name="report" size={16} /></span>
-                <div>
-                  <h3>{t("Báo cáo & Tài sản IT", "Reports & IT Assets")}</h3>
-                  <p>{t("Chọn cột, lọc, lưu mẫu xuất Excel/CSV. Theo dõi bàn giao thiết bị và tem QR.", "Pick columns, save Excel/CSV templates, track device handovers and QR labels.")}</p>
-                </div>
-              </div>
-              <div className="lp-sample-list">
-                <div className="lp-sample-row">
-                  <span>{t("Server theo dự án", "Servers by project")}</span>
-                  <span className="lp-tag">Excel</span>
-                </div>
-                <div className="lp-sample-row">
-                  <span>{t("Thiết bị theo phòng ban", "Devices by department")}</span>
-                  <span className="lp-tag">CSV</span>
-                </div>
-                <div className="lp-sample-row">
-                  <span>{t("Tem QR kiểm kê tài sản", "QR inventory labels")}</span>
-                  <span className="lp-tag">A4 Print</span>
-                </div>
-              </div>
+              <IpamSample />
             </article>
           </div>
         </div>
       </section>
 
-      {/* Interactive Server Map Showcase */}
-      <MapSection />
+      {/* Scoped RBAC Matrix */}
+      <section id="rbac" className="lp-section lp-section--tinted">
+        <div className="lp-container">
+          <div className="lp-section__head">
+            <span className="lp-eyebrow">{t("Phân quyền thực tế cho doanh nghiệp", "Enterprise-ready RBAC")}</span>
+            <h2>{t("Tách bạch Dự án & Văn phòng IT, rõ quyền tới từng Owner và BO", "Clean separation between Projects & Office IT")}</h2>
+            <p>
+              {t(
+                "Không còn cảnh một tài khoản admin thấy toàn bộ dữ liệu nhạy cảm. Mỗi vai trò chỉ thấy và sửa đúng phạm vi phụ trách.",
+                "Every role sees and edits only what it owns — from Super Admin and scoped admins down to project Owners and Infra/App BOs.",
+              )}
+            </p>
+          </div>
+          <RbacShowcase />
+        </div>
+      </section>
 
-      {/* Security & RBAC Section */}
-      <Security />
+      {/* Security & Hardening */}
+      <section id="security" className="lp-section">
+        <div className="lp-container">
+          <div className="lp-section__head">
+            <span className="lp-eyebrow">{t("An toàn & mã hóa mặc định", "Security by design")}</span>
+            <h2>{t("Bảo vệ dữ liệu hạ tầng nhạy cảm từ lớp ứng dụng", "Built from the ground up for sensitive infrastructure data")}</h2>
+          </div>
+          <SecurityGrid />
+        </div>
+      </section>
 
-      {/* Self-Host Install Section */}
-      <Install signedIn={signedIn} staticSite={staticSite} />
+      {/* Self-host Docker Quickstart */}
+      <section id="install" className="lp-section lp-section--tinted">
+        <div className="lp-container">
+          <InstallPanel />
+        </div>
+      </section>
 
-      {/* Minimal Footer */}
       <footer className="lp-footer">
         <div className="lp-container lp-footer__inner">
-          <span className="lp-brand">
+          <div className="lp-brand">
             <Logo size={18} />
-            <span>InfraPlot</span>
-          </span>
-          <span className="lp-muted">
-            {t("Phần mềm mã nguồn mở theo giấy phép Apache 2.0.", "Open-source software under the Apache 2.0 license.")}{" "}
-            <a className="lp-link" href={SOURCE} target="_blank" rel="noreferrer">
+            <span className="lp-brand__word">
+              <strong>INFRA</strong>
+              <span>PLOT</span>
+            </span>
+          </div>
+          <p className="lp-muted">
+            {t("Mã nguồn mở · Apache-2.0 · Tự vận hành bằng Docker", "Open Source · Apache-2.0 · Self-hosted with Docker")}
+          </p>
+          <div className="lp-footer__links">
+            <a href={SOURCE} target="_blank" rel="noreferrer">
               GitHub
             </a>
-            {" · "}
-            <a className="lp-link" href={WIKI} target="_blank" rel="noreferrer">
+            <a href={WIKI} target="_blank" rel="noreferrer">
               Wiki
             </a>
-          </span>
+            <a href={RELEASES} target="_blank" rel="noreferrer">
+              Releases
+            </a>
+          </div>
         </div>
       </footer>
     </div>
   );
 }
 
-const SAMPLES: Record<Lang, readonly (readonly [string, string, string, string])[]> = {
-  vi: [
-    ["portal-web-01", "10.20.20.21", "Cổng khách hàng", "Trần Thu Hà"],
-    ["portal-db-01", "10.20.30.11", "Cổng khách hàng", "Trần Thu Hà"],
-    ["wms-app-01", "10.20.20.41", "Kho vận", "Đỗ Khánh Linh"],
-    ["wms-db-01", "10.20.30.14", "Kho vận", "Đỗ Khánh Linh"],
-    ["pay-app-01", "10.20.20.52", "Thanh toán", "Vũ Đức Mạnh"],
-  ],
-  en: [
-    ["portal-web-01", "10.20.20.21", "Customer Portal", "Alex Rivera"],
-    ["portal-db-01", "10.20.30.11", "Customer Portal", "Alex Rivera"],
-    ["wms-app-01", "10.20.20.41", "Warehouse", "Jordan Lee"],
-    ["wms-db-01", "10.20.30.14", "Warehouse", "Jordan Lee"],
-    ["pay-app-01", "10.20.20.52", "Payments", "Sam Patel"],
-  ],
-};
-const WORDS: Record<Lang, string[]> = {
-  vi: ["10.20.30", "kho van", "tran thu", "app-01"],
-  en: ["10.20.30", "warehouse", "rivera", "app-01"],
-};
+function AppShellPreview() {
+  const t = useT();
+  const [tab, setTab] = useState<PreviewTab>("servers");
+  const nav: [PreviewTab, IconName, string][] = [
+    ["servers", "folder", t("Dự án & Server", "Projects & Servers")],
+    ["map", "map", t("Sơ đồ hạ tầng", "Server Map")],
+    ["office", "screen", t("Văn phòng IT", "Office IT")],
+    ["vulns", "shield", t("Lỗ hổng ATTT", "Vulnerabilities")],
+  ];
 
-function SearchSample() {
-  const { lang, t } = useI18n();
-  const [text, setText] = useState(() => (still() ? "app" : ""));
-  const [own, setOwn] = useState(still);
-  useEffect(() => {
-    if (own) return;
-    const words = WORDS[lang];
-    let word = 0;
-    let size = 0;
-    let pause = 0;
-    let step = 1;
-    const timer = setInterval(() => {
-      if (document.hidden || pause-- > 0) return;
-      const full = words[word % words.length] ?? "";
-      size += step;
-      setText(full.slice(0, size));
-      if (size === full.length) {
-        step = -1;
-        pause = 22;
-      } else if (size === 0) {
-        step = 1;
-        word += 1;
-        pause = 5;
-      }
-    }, 85);
-    return () => clearInterval(timer);
-  }, [own, lang]);
-  const found = SAMPLES[lang].filter((row) => matches(text, ...row)).slice(0, 3);
   return (
-    <div className="lp-search-box">
-      <label className="lp-search-input">
-        <Icon name="search" size={15} />
-        <input
-          type="search"
-          aria-label={t("Thử tìm server mẫu", "Try searching sample servers")}
-          placeholder={t("Gõ tên, IP hoặc dự án...", "Type name, IP, or project...")}
-          value={text}
-          onFocus={() => {
-            if (!own) setText("");
-            setOwn(true);
-          }}
-          onChange={(event) => setText(event.target.value)}
-        />
-        <span className="lp-kbd">⌘K</span>
-      </label>
-      <div className="lp-sample-list">
-        {found.map(([name, ip, project]) => (
-          <div key={name} className="lp-sample-row lp-in">
-            <span className="flex min-w-0 items-center gap-2 truncate">
-              <Icon name="server" size={14} className="text-muted" />
-              <b>{name}</b>
-              <span className="lp-muted truncate">{project}</span>
-            </span>
-            <span className="mono lp-muted">{ip}</span>
-          </div>
+    <div className="lp-shell" aria-label={t("Xem trước giao diện InfraPlot", "InfraPlot interface preview")}>
+      <aside className="lp-shell__side">
+        <div className="lp-shell__brand">
+          <Logo size={17} />
+          <span>
+            <strong>INFRA</strong>PLOT
+          </span>
+        </div>
+        <div className="lp-shell__group">{t("Phân hệ", "Modules")}</div>
+        {nav.map(([key, icon, label]) => (
+          <button
+            key={key}
+            type="button"
+            className={`lp-shell__nav ${tab === key ? "is-active" : ""}`}
+            onClick={() => setTab(key)}
+          >
+            <Icon name={icon} size={14} />
+            <span>{label}</span>
+          </button>
         ))}
-        {!found.length && <p className="py-2 text-center text-muted">{t("Không có server mẫu nào khớp.", "No sample servers match.")}</p>}
+        <div className="lp-shell__foot">
+          <span className="lp-shell__avatar">QA</span>
+          <div>
+            <b>quannt39</b>
+            <span>Super Admin</span>
+          </div>
+        </div>
+      </aside>
+
+      <div className="lp-shell__main">
+        <div className="lp-shell__topbar">
+          <span className="lp-shell__crumb">
+            {nav.find(([k]) => k === tab)?.[2]}
+          </span>
+          <span className="lp-shell__search">
+            <Icon name="search" size={12} />
+            <span>{t("Tìm tên, IP, VMID, owner…", "Search name, IP, VMID, owner…")}</span>
+            <kbd className="mono">⌘K</kbd>
+          </span>
+        </div>
+
+        <div className="lp-shell__body">
+          {tab === "servers" && (
+            <div className="lp-table-wrap">
+              <div className="lp-mini-kpis">
+                <div>
+                  <span>{t("Dự án", "Projects")}</span>
+                  <b>16</b>
+                </div>
+                <div>
+                  <span>Servers</span>
+                  <b>105</b>
+                </div>
+                <div>
+                  <span>{t("Sắp hết SSL", "SSL expiring")}</span>
+                  <b className="text-warn">2</b>
+                </div>
+              </div>
+              <table className="lp-mini-table">
+                <thead>
+                  <tr>
+                    <th>Server</th>
+                    <th>IP</th>
+                    <th>{t("Môi trường", "Env")}</th>
+                    <th>Owner / BO</th>
+                    <th>{t("Trạng thái", "Status")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td className="mono font-medium">edge-lb-01</td>
+                    <td className="mono">10.20.0.10</td>
+                    <td>Production</td>
+                    <td>quannt39</td>
+                    <td>
+                      <Status tone="ok">{t("Đang chạy", "Active")}</Status>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="mono font-medium">core-api-01</td>
+                    <td className="mono">10.20.10.21</td>
+                    <td>Production</td>
+                    <td>tuannv112</td>
+                    <td>
+                      <Status tone="ok">{t("Đang chạy", "Active")}</Status>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="mono font-medium">pg-primary-01</td>
+                    <td className="mono">10.20.30.11</td>
+                    <td>Production</td>
+                    <td>phuongpt16</td>
+                    <td>
+                      <Status tone="warn">{t("Bảo trì", "Maintenance")}</Status>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {tab === "map" && (
+            <div className="lp-map-canvas">
+              <div className="lp-map-zone">
+                <span className="lp-map-zone__label mono">VPC-Production · 10.20.0.0/16</span>
+                <div className="lp-map-grid">
+                  <div className="lp-map-node">
+                    <span className="lp-map-node__dot is-ok" />
+                    <div>
+                      <b>edge-lb-01</b>
+                      <span className="mono">10.20.0.10 · :443</span>
+                    </div>
+                  </div>
+                  <div className="lp-map-arrow mono">→ :8080</div>
+                  <div className="lp-map-node">
+                    <span className="lp-map-node__dot is-ok" />
+                    <div>
+                      <b>core-api-01</b>
+                      <span className="mono">10.20.10.21 · 8 vCPU</span>
+                    </div>
+                  </div>
+                  <div className="lp-map-arrow mono">→ :5432</div>
+                  <div className="lp-map-node">
+                    <span className="lp-map-node__dot is-ok" />
+                    <div>
+                      <b>pg-primary-01</b>
+                      <span className="mono">10.20.30.11 · 32 GB</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <p className="lp-muted text-[12px]">
+                {t(
+                  "Tự động dựng sơ đồ từ danh sách server, VPC, Security Group và quan hệ phụ thuộc; xuất PNG/SVG độ phân giải cao.",
+                  "Auto-generated from servers, VPCs, Security Groups and dependencies; exports crisp PNG/SVG diagrams.",
+                )}
+              </p>
+            </div>
+          )}
+
+          {tab === "office" && (
+            <div className="lp-table-wrap">
+              <div className="lp-mini-kpis">
+                <div>
+                  <span>{t("Thiết bị đang dùng", "Assigned devices")}</span>
+                  <b>40</b>
+                </div>
+                <div>
+                  <span>{t("IP văn phòng", "Office IPs")}</span>
+                  <b>184 / 254</b>
+                </div>
+                <div>
+                  <span>{t("Nghỉ việc chưa thu hồi IP", "Inactive unreleased")}</span>
+                  <b className="text-warn">1</b>
+                </div>
+              </div>
+              <table className="lp-mini-table">
+                <thead>
+                  <tr>
+                    <th>{t("Mã TS", "Tag")}</th>
+                    <th>{t("Thiết bị", "Device")}</th>
+                    <th>{t("Người giữ", "Holder")}</th>
+                    <th>{t("Trạng thái", "Status")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td className="mono font-medium">IT-LT-042</td>
+                    <td>ThinkPad X1 Carbon Gen 12</td>
+                    <td>thanghb</td>
+                    <td>
+                      <Status tone="ok">{t("Đang dùng", "In use")}</Status>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="mono font-medium">IT-MN-118</td>
+                    <td>Dell UltraSharp U2724D</td>
+                    <td>tuantv54</td>
+                    <td>
+                      <Status tone="ok">{t("Đang dùng", "In use")}</Status>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="mono font-medium">IT-LT-019</td>
+                    <td>MacBook Pro 14 M3</td>
+                    <td>—</td>
+                    <td>
+                      <Status tone="off">{t("Trong kho", "In stock")}</Status>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {tab === "vulns" && (
+            <div className="lp-table-wrap">
+              <div className="lp-mini-kpis">
+                <div>
+                  <span>{t("Nghiêm trọng / Cao", "Critical / High")}</span>
+                  <b className="text-error">3</b>
+                </div>
+                <div>
+                  <span>{t("Đang xử lý", "In progress")}</span>
+                  <b>7</b>
+                </div>
+                <div>
+                  <span>{t("Đã xác minh", "Verified")}</span>
+                  <b className="text-ok">24</b>
+                </div>
+              </div>
+              <table className="lp-mini-table">
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>{t("Lỗ hổng", "Finding")}</th>
+                    <th>{t("Mức độ", "Severity")}</th>
+                    <th>{t("Trạng thái", "Status")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td className="mono font-medium">CORE-V-014</td>
+                    <td>TLS 1.0/1.1 enabled on edge proxy</td>
+                    <td>
+                      <Status tone="error">{t("Cao", "High")}</Status>
+                    </td>
+                    <td>
+                      <Status tone="warn">{t("Đang xử lý", "In progress")}</Status>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="mono font-medium">PAY-V-008</td>
+                    <td>Outdated OpenSSH on bastion</td>
+                    <td>
+                      <Status tone="warn">{t("Trung bình", "Medium")}</Status>
+                    </td>
+                    <td>
+                      <Status tone="ok">{t("Đã xác minh", "Verified")}</Status>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
 }
 
-function FormSample() {
-  const t = useT();
-  const [count, setCount] = useState(1);
-  const [ref, seen] = useSeen<HTMLDivElement>();
-  useEffect(() => {
-    if (!seen || still()) return;
-    const timer = setInterval(() => !document.hidden && setCount((value) => (value % 3) + 1), 2600);
-    return () => clearInterval(timer);
-  }, [seen]);
-  return (
-    <div ref={ref} className="lp-sample-list">
-      <div className="lp-sample-row">
-        <span className="lp-muted">{t("Dự án", "Project")}</span>
-        <span>{t("Cổng khách hàng", "Customer Portal")}</span>
-      </div>
-      <div className="lp-sample-row">
-        <span className="lp-muted">Owner</span>
-        <span>{t("Trần Thu Hà", "Alex Rivera")}</span>
-      </div>
-      <div className="lp-sample-row">
-        <span className="lp-muted">{t("Tên, IP", "Name, IP")}</span>
-        <span key={count} className="mono lp-in font-medium">
-          portal-app-0{count} · 10.20.20.{23 + count}
-        </span>
-      </div>
-    </div>
-  );
-}
-
-const TAKEN = new Set([0, 1, 2, 4, 5, 6, 7, 9, 11, 12, 13, 14, 16, 17, 20, 22, 23, 24, 27, 28, 30, 31, 33, 34]);
-
-function IpSample() {
-  const t = useT();
-  const [ref, seen] = useSeen<HTMLDivElement>();
-  const [mine, setMine] = useState<number | null>(null);
-  const free = Array.from({ length: 36 }, (_, index) => index).filter((index) => !TAKEN.has(index));
-  const pick = mine ?? free[0] ?? 0;
-  return (
-    <div ref={ref}>
-      <div className={`lp-ips ${seen ? "is-seen" : ""}`}>
-        {Array.from({ length: 36 }, (_, index) => {
-          const taken = TAKEN.has(index);
-          return (
-            <button
-              key={index}
-              type="button"
-              disabled={taken}
-              style={{ "--i": index } as React.CSSProperties}
-              className={`${taken ? "is-used" : ""} ${index === pick ? "is-mine" : ""}`}
-              aria-label={`10.20.20.${40 + index}, ${taken ? t("đang dùng", "in use") : t("còn trống", "available")}`}
-              onClick={() => setMine(index)}
-            />
-          );
-        })}
-      </div>
-      <div className="flex items-center justify-between gap-2 pt-3 text-xs">
-        <span className="lp-muted">{t("10.20.20.0/24 · chọn ô trống", "10.20.20.0/24 · pick a free slot")}</span>
-        <span key={pick} className="mono lp-in font-semibold">
-          10.20.20.{40 + pick}
-        </span>
-      </div>
-    </div>
-  );
-}
-
-type Block = [id: string, x: number, y: number, name: string, detail: string, icon: IconName, notes: string];
-const BLOCKS: Record<Lang, Block[]> = {
-  vi: [
-    ["net", 20, 190, "Internet", "2 đường", "globe", "Đường chính và đường dự phòng, kèm IP public và số liên hệ khi mất mạng."],
-    ["fw", 190, 190, "Firewall", "203.0.113.10", "shield", "Chỉ mở 443 từ ngoài vào. Quản trị đi qua VPN."],
-    ["lb", 360, 190, "Load balancer", "10.20.10.5", "balance", "Chia tải cho hai web server, tự bỏ server hỏng."],
-    ["web1", 550, 100, "portal-web-01", "10.20.20.21", "server", "Web server của Cổng khách hàng. Owner: Trần Thu Hà."],
-    ["web2", 550, 280, "portal-web-02", "10.20.20.22", "server", "Bản song song của portal-web-01."],
-    ["db", 750, 190, "portal-db-01", "10.20.30.11", "database", "PostgreSQL. Chỉ hai web server được kết nối."],
-  ],
-  en: [
-    ["net", 20, 190, "Internet", "2 links", "globe", "Primary and backup links, with public IPs and ISP support contacts."],
-    ["fw", 190, 190, "Firewall", "203.0.113.10", "shield", "Only port 443 open externally. Administration goes through VPN."],
-    ["lb", 360, 190, "Load balancer", "10.20.10.5", "balance", "Balances traffic across both web servers and drops unhealthy nodes."],
-    ["web1", 550, 100, "portal-web-01", "10.20.20.21", "server", "Web server for Customer Portal. Owner: Alex Rivera."],
-    ["web2", 550, 280, "portal-web-02", "10.20.20.22", "server", "Active replica of portal-web-01."],
-    ["db", 750, 190, "portal-db-01", "10.20.30.11", "database", "PostgreSQL. Accessible only from the two web servers."],
-  ],
-};
-const LINES: [path: string, label: string, x: number, y: number][] = [
-  ["M160 216H190", "", 0, 0],
-  ["M330 216H360", "443", 345, 204],
-  ["M500 216H525V126H550", "8080", 527, 116],
-  ["M500 216H525V306H550", "8080", 527, 324],
-  ["M690 126H725V216H750", "5432", 728, 116],
-  ["M690 306H725V216", "5432", 728, 324],
+const SAMPLE_ITEMS = [
+  { name: "core-api-01", meta: "10.20.10.21 · Production · VM-401", owner: "quannt39", kind: "Server" },
+  { name: "pg-primary-01", meta: "10.20.30.11 · Production · VM-405", owner: "tuannv112", kind: "Server" },
+  { name: "api.infraplot.internal", meta: "SSL · expires in 42 days", owner: "phuongpt16", kind: "Domain" },
+  { name: "IT-LT-042", meta: "ThinkPad X1 Carbon · 10.10.2.42", owner: "thanghb", kind: "Asset" },
 ];
 
-function MapSection() {
-  const { lang, t } = useI18n();
-  const [ref, seen] = useSeen<HTMLElement>();
-  const [chosen, setChosen] = useState("lb");
-  const blocks = BLOCKS[lang];
-  const block = blocks.find(([id]) => id === chosen);
+function SearchSample() {
+  const t = useT();
+  const [query, setQuery] = useState("");
+  const hits = SAMPLE_ITEMS.filter((item) => matches(query, item.name, item.meta, item.owner, item.kind));
   return (
-    <section id="map" ref={ref} className="lp-section lp-section--tinted">
-      <div className="lp-container">
-        <div className="lp-section__head">
-          <span className="lp-eyebrow">Server Map</span>
-          <h2>{t("Sơ đồ hạ tầng nối trực tiếp với dữ liệu thật", "Live diagrams linked to real inventory")}</h2>
-          <p>
-            {t(
-              "Kéo server, database, cache, object storage vào vùng vẽ. Khi IP hay trạng thái đổi, sơ đồ tự cập nhật. Mỗi lần lưu tạo một phiên bản lịch sử và xuất PNG/PDF.",
-              "Drag servers, databases, caches, and object storage onto the canvas. When an IP or status changes, diagrams update automatically with full version history and PNG/PDF export.",
-            )}
-          </p>
-        </div>
-        <div className="lp-map-frame">
-          <div className="overflow-x-auto">
-            <svg
-              className={`lp-map ${seen ? "is-seen" : ""}`}
-              viewBox="0 0 910 390"
-              role="group"
-              aria-label={t("Sơ đồ mẫu của dự án Cổng khách hàng", "Sample diagram for Customer Portal project")}
-            >
-              <g className="lp-zones">
-                <rect x="345" y="20" width="170" height="350" rx="8" />
-                <text x="357" y="42">DMZ 10.20.10.0/24</text>
-                <rect x="535" y="20" width="170" height="350" rx="8" />
-                <text x="547" y="42">LAN 10.20.20.0/24</text>
-                <rect x="735" y="20" width="170" height="350" rx="8" />
-                <text x="747" y="42">DB 10.20.30.0/24</text>
-              </g>
-              {LINES.map(([path, label, x, y], index) => (
-                <g key={path} style={{ "--i": index } as React.CSSProperties}>
-                  <path className="lp-line" d={path} pathLength={1} />
-                  {label && (
-                    <text className="lp-port" x={x} y={y}>
-                      {label}
-                    </text>
-                  )}
-                </g>
-              ))}
-              {seen &&
-                !still() &&
-                ["M160 216H525V126H725V216H750", "M160 216H525V306H725V216H750"].map((path, index) => (
-                  <circle key={path} r="3.5" className="lp-packet">
-                    <animateMotion dur="4.4s" begin={`${1.6 + index * 2.2}s`} repeatCount="indefinite" path={path} />
-                  </circle>
-                ))}
-              {blocks.map(([id, x, y, name, detail, icon], index) => (
-                <g key={id} style={{ "--i": index } as React.CSSProperties} className={`lp-block ${chosen === id ? "is-active" : ""}`}>
-                  <foreignObject x={x} y={y} width="144" height="54">
-                    <button type="button" aria-pressed={chosen === id} onClick={() => setChosen(id)} onMouseEnter={() => setChosen(id)}>
-                      <Icon name={icon} size={15} />
-                      <span>
-                        <b>{name}</b>
-                        <span className="mono">{detail}</span>
-                      </span>
-                    </button>
-                  </foreignObject>
-                </g>
-              ))}
-            </svg>
-          </div>
-          <div className="lp-map-caption">
-            <span className="lp-tag">{block?.[3]}</span>
-            <p key={chosen} className="lp-in" aria-live="polite">
-              {block?.[6]}
-            </p>
-          </div>
-        </div>
+    <div className="lp-widget">
+      <div className="lp-search-input">
+        <Icon name="search" size={14} />
+        <input
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder={t("Thử gõ: 10.20, SSL, quannt39, ThinkPad…", "Try typing: 10.20, SSL, quannt39, ThinkPad…")}
+          aria-label={t("Thử tìm kiếm", "Try searching")}
+        />
+        {query && (
+          <button type="button" onClick={() => setQuery("")}>
+            {t("Xóa", "Clear")}
+          </button>
+        )}
       </div>
-    </section>
+      <div className="lp-search-list">
+        {hits.map((item) => (
+          <div key={item.name} className="lp-search-row">
+            <div>
+              <b className="mono">{item.name}</b>
+              <span className="lp-muted">{item.meta}</span>
+            </div>
+            <span className="lp-tag">{item.kind}</span>
+          </div>
+        ))}
+        {!hits.length && <p className="lp-muted py-3 text-center text-[13px]">{t("Không có kết quả khớp.", "No matching items.")}</p>}
+      </div>
+    </div>
   );
 }
 
-const SAFETY: Record<Lang, [IconName, string, string][]> = {
+const IP_SLOTS: { ip: string; state: "used" | "free" | "warn"; holder: string }[] = [
+  { ip: ".10", state: "used", holder: "edge-lb-01" },
+  { ip: ".11", state: "used", holder: "core-api-01" },
+  { ip: ".12", state: "free", holder: "" },
+  { ip: ".13", state: "used", holder: "thanghb (PC)" },
+  { ip: ".14", state: "warn", holder: "nv_cu (Inactive)" },
+  { ip: ".15", state: "free", holder: "" },
+  { ip: ".16", state: "used", holder: "pg-primary-01" },
+  { ip: ".17", state: "free", holder: "" },
+];
+
+function IpamSample() {
+  const t = useT();
+  const [selected, setSelected] = useState(IP_SLOTS[4]!);
+  return (
+    <div className="lp-widget">
+      <div className="lp-ip-grid">
+        {IP_SLOTS.map((slot) => (
+          <button
+            key={slot.ip}
+            type="button"
+            onClick={() => setSelected(slot)}
+            className={`lp-ip-cell is-${slot.state} ${selected.ip === slot.ip ? "is-selected" : ""}`}
+          >
+            <span className="mono">{slot.ip}</span>
+          </button>
+        ))}
+      </div>
+      <div className="lp-ip-info">
+        <span className="mono font-medium">10.10.2{selected.ip}</span>
+        <span className="lp-muted">
+          {selected.state === "free"
+            ? t("Còn trống — sẵn sàng cấp phát", "Available — ready to assign")
+            : selected.state === "warn"
+              ? t(`${selected.holder} · Nhân sự đã nghỉ chưa thu hồi IP`, `${selected.holder} · Inactive staff, unreleased IP`)
+              : selected.holder}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function RbacShowcase() {
+  const { lang } = useI18n();
+  const roles =
+    lang === "vi"
+      ? [
+          {
+            badge: "Global",
+            name: "Super Admin",
+            desc: "Toàn quyền hệ thống, cấu hình SMTP/Email, sao lưu, nhật ký audit và quản lý tất cả vai trò.",
+          },
+          {
+            badge: "Global",
+            name: "Admin Dự án",
+            desc: "Quản lý toàn bộ dự án, server, sơ đồ, lỗ hổng ATTT, gán Owner dự án. Không mặc định xem mật khẩu server.",
+          },
+          {
+            badge: "Global",
+            name: "Admin Văn phòng IT",
+            desc: "Chuyên quản lý thiết bị PC/tài sản, kiểm kê, IP văn phòng và danh mục văn phòng. Tách biệt dữ liệu dự án.",
+          },
+          {
+            badge: "Project",
+            name: "Owner",
+            desc: "Toàn quyền cập nhật, lưu trữ, quản lý thành viên/BO, server, sơ đồ, lỗ hổng và secrets trong dự án được giao.",
+          },
+          {
+            badge: "Project",
+            name: "BO Hạ tầng & BO Ứng dụng",
+            desc: "Chỉnh sửa server, sơ đồ mạng, Cloud VPC, Firewall, Domain/SSL, lỗ hổng ATTT và secrets trong dự án.",
+          },
+          {
+            badge: "Project",
+            name: "Thành viên",
+            desc: "Chỉ xem dữ liệu dự án được gán, xuất báo cáo và cập nhật tiến độ lỗ hổng được phân công.",
+          },
+        ]
+      : [
+          {
+            badge: "Global",
+            name: "Super Admin",
+            desc: "Full system administration, SMTP mailboxes, backups, audit logs, and all global roles.",
+          },
+          {
+            badge: "Global",
+            name: "Project Admin",
+            desc: "Manages all projects, servers, maps, vulnerabilities and project Owners. No default access to server secrets.",
+          },
+          {
+            badge: "Global",
+            name: "Office IT Admin",
+            desc: "Dedicated to IT assets, inventories, office IPAM and office catalogs. Isolated from project data.",
+          },
+          {
+            badge: "Project",
+            name: "Owner",
+            desc: "Full update and archive control, member/BO management, servers, maps, vulnerabilities and secrets in their project.",
+          },
+          {
+            badge: "Project",
+            name: "Infra BO & App BO",
+            desc: "Edits servers, topology maps, Cloud VPCs, firewall rules, domains/SSL, vulnerabilities and secrets in their project.",
+          },
+          {
+            badge: "Project",
+            name: "Member",
+            desc: "Read-only access scoped strictly to assigned projects, plus updating assigned vulnerability remediation.",
+          },
+        ];
+
+  return (
+    <div className="lp-grid-3">
+      {roles.map((r) => (
+        <article key={r.name} className="lp-card">
+          <div className="lp-role-head">
+            <h3>{r.name}</h3>
+            <span className="lp-tag">{r.badge}</span>
+          </div>
+          <p className="lp-muted text-[13.5px] leading-relaxed">{r.desc}</p>
+        </article>
+      ))}
+    </div>
+  );
+}
+
+const SECURITY_ITEMS: Record<Lang, [IconName, string, string][]> = {
   vi: [
-    ["shield", "Xác thực hai lớp (2FA)", "TOTP chuẩn RFC 6238 cùng mã khôi phục khi mất thiết bị."],
-    ["user", "Phân quyền theo dự án", "Mỗi dự án có thể phân quyền riêng cho Owner, BO hạ tầng, BO ứng dụng và Thành viên."],
-    ["lock", "Mã hóa toàn bộ DB (AES-256-GCM)", "Mã hóa 128 cột trên 36 bảng PostgreSQL với AAD theo từng dòng, blind index HKDF và xoay khóa an toàn."],
-    ["list", "Nhật ký chỉ đọc", "Lưu mọi thay đổi trước và sau — không thể sửa hay xóa từ ứng dụng."],
-    ["database", "Sao lưu mã hóa hằng đêm", "Tự động sao lưu toàn bộ dữ liệu, xác minh toàn vẹn và khôi phục bằng một lệnh."],
-    ["home", "100% Self-hosted", "Chạy hoàn toàn trên máy chủ nội bộ, không phụ thuộc dịch vụ đám mây bên ngoài."],
+    ["lock", "Mã hóa toàn bộ DB (AES-256-GCM)", "Mã hóa từng cột dữ liệu trên PostgreSQL với AAD theo từng dòng, blind index HKDF và xoay khóa không gián đoạn."],
+    ["shield", "2FA TOTP & Email OTP", "Hỗ trợ ứng dụng xác thực RFC 6238, mã khôi phục dùng một lần và tùy chọn mã OTP gửi qua email khi đăng nhập."],
+    ["user", "Hồ sơ & Danh bạ liên kết", "Hover thẻ hồ sơ kiểu WikiHub toàn hệ thống, tự lọc dự án / server / thiết bị liên quan theo đúng quyền người xem."],
+    ["list", "Nhật ký Audit chỉ đọc", "Ghi nhận đầy đủ trước/sau mọi thay đổi và lần xem mật khẩu — không thể sửa hay xóa từ ứng dụng."],
+    ["database", "Sao lưu mã hóa hằng đêm", "Tự động sao lưu toàn bộ PostgreSQL kèm tệp đính kèm, xác minh toàn vẹn và khôi phục bằng một lệnh."],
+    ["globe", "Email thông báo & Hộp thư duyệt", "Nhiều hộp thư SMTP theo admin, mẫu email đồng bộ màu chủ đề ứng dụng, hỗ trợ tắt thông báo cho từng tài khoản."],
   ],
   en: [
-    ["shield", "Two-factor authentication", "Standard RFC 6238 TOTP with recovery codes if a device is lost."],
-    ["user", "Per-project RBAC", "Each project can assign Owners, Infra BOs, App BOs and read-only Members."],
-    ["lock", "Full At-Rest DB Encryption", "AES-256-GCM across 128 columns in 36 PostgreSQL tables with per-row AAD binding, HKDF blind indexes, and key rotation."],
-    ["list", "Append-only audit log", "Tracks who changed what with before/after values—immutable from the app."],
-    ["database", "Nightly encrypted backups", "Automatic full backups verified after writing and restorable with one command."],
-    ["home", "100% Self-hosted", "Runs entirely on your own server with zero external cloud dependencies."],
+    ["lock", "Full At-Rest DB Encryption", "Application-layer AES-256-GCM across PostgreSQL columns with per-row AAD, HKDF blind indexes and safe key rotation."],
+    ["shield", "2FA TOTP & Email OTP", "RFC 6238 authenticator apps, single-use recovery codes, and optional sign-in email OTP codes bound to the pending session."],
+    ["user", "Directory Hover Profiles", "System-wide hover profile cards and detail drawers whose related projects, servers and devices strictly follow viewer RBAC."],
+    ["list", "Append-Only Audit Log", "Records before/after diffs for every mutation and secret reveal — immutable from inside the application."],
+    ["database", "Nightly Encrypted Backups", "Automated verified backups of PostgreSQL and attachments with single-command restore."],
+    ["globe", "Theme-Matched Email & Inbox", "Admin-owned SMTP mailboxes, theme-aware corporate-safe HTML templates, account request inbox and per-user email mute."],
   ],
 };
 
-function Security() {
-  const { lang, t } = useI18n();
-  const [ref, seen] = useSeen<HTMLElement>();
+function SecurityGrid() {
+  const { lang } = useI18n();
   return (
-    <section id="security" ref={ref} className={`lp-section lp-reveal ${seen ? "is-seen" : ""}`}>
-      <div className="lp-container">
-        <div className="lp-section__head">
-          <span className="lp-eyebrow">{t("Bảo mật & Phân quyền", "Security & Access")}</span>
-          <h2>{t("Thông tin hạ tầng cần được giữ kỹ", "Built for sensitive infrastructure data")}</h2>
-        </div>
-        <div className="lp-sec-grid">
-          {SAFETY[lang].map(([icon, title, text], index) => (
-            <div key={title} className="lp-sec-item" style={{ "--i": index } as React.CSSProperties}>
-              <span className="lp-card__icon">
-                <Icon name={icon} size={17} />
-              </span>
-              <h3>{title}</h3>
-              <p>{text}</p>
-            </div>
-          ))}
-        </div>
-      </div>
-    </section>
+    <div className="lp-grid-3">
+      {SECURITY_ITEMS[lang].map(([icon, title, desc]) => (
+        <article key={title} className="lp-card">
+          <span className="lp-card__icon">
+            <Icon name={icon} size={15} />
+          </span>
+          <h3 className="mt-3">{title}</h3>
+          <p className="lp-muted mt-1.5 text-[13.5px] leading-relaxed">{desc}</p>
+        </article>
+      ))}
+    </div>
   );
 }
 
-const COMMANDS = `mkdir infraplot && cd infraplot
-for f in docker-compose.yml Caddyfile setup.sh restore.sh .example.env; do
-  curl -fsSLO "https://raw.githubusercontent.com/QuanBlue/infraplot/main/deploy/$f"
-done
-sh setup.sh infraplot.example.internal
-docker compose up -d`;
+const DOCKER_CMD = `git clone https://github.com/QuanBlue/infraplot.git
+cd infraplot/deploy
+./setup.sh && docker compose up -d`;
 
-function Install({ signedIn, staticSite }: { signedIn: boolean; staticSite: boolean }) {
+function InstallPanel() {
   const t = useT();
-  const [ref, seen] = useSeen<HTMLElement>();
   const [copied, setCopied] = useState(false);
-
   const copy = async () => {
-    if (!(await copyText(COMMANDS))) return;
+    await copyText(DOCKER_CMD);
     setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+    window.setTimeout(() => setCopied(false), 1800);
   };
-
   return (
-    <section id="install" ref={ref} className={`lp-section lp-section--tinted lp-reveal ${seen ? "is-seen" : ""}`}>
-      <div className="lp-container">
-        <div className="lp-install-box">
-          <div className="lp-install-box__copy">
-            <span className="lp-eyebrow">{t("Triển khai nhanh", "Quick deploy")}</span>
-            <h2>{t("Tự cài trên máy chủ của bạn trong 2 phút", "Self-host on your server in 2 minutes")}</h2>
-            <p>
-              {t(
-                "Chỉ cần Docker Compose và một tên miền nội bộ. Toàn bộ backend Rust, giao diện React và Caddy HTTPS được đóng gói sẵn.",
-                "All you need is Docker Compose and an internal hostname. Rust backend, React UI, and Caddy HTTPS are ready out of the box.",
-              )}
-            </p>
-            <div className="flex flex-wrap gap-2.5 pt-2">
-              {staticSite ? (
-                <>
-                  <a className="lp-btn lp-btn--primary" href={WIKI} target="_blank" rel="noreferrer">
-                    {t("Đọc tài liệu Wiki", "Read the Wiki")}
-                    <Icon name="right" size={14} />
-                  </a>
-                  <a className="lp-btn lp-btn--outline" href={RELEASES} target="_blank" rel="noreferrer">
-                    {t("Tải bản phát hành", "Latest release")}
-                  </a>
-                </>
-              ) : (
-                <>
-                  <Link className="lp-btn lp-btn--primary" to={signedIn ? "/overview" : "/login"}>
-                    {signedIn ? t("Vào ứng dụng", "Open app") : t("Đăng nhập", "Sign in")}
-                    <Icon name="right" size={14} />
-                  </Link>
-                  <a className="lp-btn lp-btn--outline" href={WIKI} target="_blank" rel="noreferrer">
-                    {t("Đọc tài liệu Wiki", "Read the Wiki")}
-                  </a>
-                </>
-              )}
-            </div>
-          </div>
-          <div className="lp-terminal">
-            <div className="lp-terminal__bar">
-              <span className="lp-terminal__dots" aria-hidden="true">
-                <i />
-                <i />
-                <i />
-              </span>
-              <span className="mono text-xs">bash</span>
-              <button type="button" className="lp-terminal__copy" onClick={copy} aria-label={t("Sao chép lệnh", "Copy commands")}>
-                <Icon name={copied ? "check" : "copy"} size={13} />
-                <span>{copied ? t("Đã chép", "Copied") : t("Sao chép", "Copy")}</span>
-              </button>
-            </div>
-            <pre className="mono">
-              {COMMANDS.split("\n").map((line) => (
-                <span key={line} className="block">
-                  <i aria-hidden="true">$ </i>
-                  {line}
-                </span>
-              ))}
-            </pre>
-          </div>
+    <div className="lp-install">
+      <div>
+        <span className="lp-eyebrow">{t("Triển khai trong 2 phút", "Up and running in 2 minutes")}</span>
+        <h2>{t("Tự host trên máy chủ nội bộ bằng Docker Compose", "Self-host on your own server with Docker Compose")}</h2>
+        <p className="lp-muted mt-2">
+          {t(
+            "Chỉ cần Docker và một cổng HTTPS. Toàn bộ khóa mã hóa, chứng chỉ và tài khoản Super Admin được khởi tạo tự động.",
+            "All you need is Docker and one HTTPS port. Encryption keys, TLS certificates and the initial Super Admin are generated automatically.",
+          )}
+        </p>
+        <div className="mt-5 flex flex-wrap gap-2.5">
+          <a className="lp-btn lp-btn--primary" href={RELEASES} target="_blank" rel="noreferrer">
+            {t("Tải bản Release mới nhất", "Download latest release")}
+            <Icon name="right" size={14} />
+          </a>
+          <a className="lp-btn lp-btn--outline" href={WIKI} target="_blank" rel="noreferrer">
+            {t("Đọc tài liệu Wiki", "Read the Wiki")}
+          </a>
         </div>
       </div>
-    </section>
+      <div className="lp-terminal">
+        <div className="lp-terminal__bar">
+          <span className="mono">docker-compose · deploy</span>
+          <button type="button" onClick={copy}>
+            <Icon name={copied ? "check" : "copy"} size={13} />
+            {copied ? t("Đã sao chép", "Copied") : t("Sao chép", "Copy")}
+          </button>
+        </div>
+        <pre className="mono">{DOCKER_CMD}</pre>
+      </div>
+    </div>
   );
 }

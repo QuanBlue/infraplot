@@ -1,6 +1,6 @@
 use super::{
     MailConfig, MailSecurity,
-    template::{self, EmailContent},
+    template::{self, Brand, EmailContent},
 };
 use lettre::{
     Address, AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
@@ -24,10 +24,11 @@ pub(super) async fn send(
     password: Option<String>,
     to: &str,
     subject: &str,
+    brand: &Brand,
     content: &EmailContent,
 ) -> Result<(), &'static str> {
     let subject = format!("[InfraPlot] {subject}");
-    let (body, html) = template::render(content);
+    let (body, html) = template::render(brand, content);
     let msg = Message::builder()
         .from(Mailbox::new(Some(c.display_name.clone()), address(&c.email)?))
         .to(Mailbox::new(None, address(to)?))

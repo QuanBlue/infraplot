@@ -5,7 +5,7 @@ mod otp;
 mod smtp;
 mod template;
 
-use template::{EmailContent, Row, Signature};
+use template::{Brand, EmailContent, Row, Signature};
 
 pub use events::run;
 pub(crate) use otp::consume;
@@ -315,10 +315,21 @@ async fn send(
     if content.signature.is_none() {
         content.signature = Some(default_signature(&c, sig_title));
     }
+    let (theme_color, icon_version): (String, i32) =
+        sqlx::query_as("SELECT theme_color, icon_version FROM app_settings WHERE id = 1")
+            .fetch_optional(&state.db)
+            .await?
+            .unwrap_or_else(|| ("monochrome".into(), 0));
+    let custom_logo_url = if icon_version > 0 && !c.site_url.is_empty() {
+        Some(format!("{}/api/v1/settings/icon?v={icon_version}", c.site_url.trim_end_matches('/')))
+    } else {
+        None
+    };
+    let brand = Brand::from_theme(&theme_color, custom_logo_url);
     let password = state
         .cipher
         .decrypt_opt(&format!("mailboxes.password:{}", row.id), row.password.as_deref())?;
-    let result = smtp::send(&c, password, to, subject, &content).await;
+    let result = smtp::send(&c, password, to, subject, &brand, &content).await;
     let id = Uuid::now_v7();
     // Never persist the message, OTP, password or an SMTP response containing private details.
     if let Err(e) = sqlx::query(

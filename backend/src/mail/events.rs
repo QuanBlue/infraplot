@@ -381,7 +381,7 @@ async fn process(state: &AppState, e: &Event) -> ApiResult<bool> {
             continue;
         }
         let email: Option<String> = sqlx::query_scalar(
-            "SELECT email FROM users WHERE id=$1 AND active AND NOT EXISTS
+            "SELECT email FROM users WHERE id=$1 AND active AND receive_emails AND NOT EXISTS
             (SELECT FROM mail_delivered WHERE event_id=$2 AND user_id=$1)",
         )
         .bind(uid)

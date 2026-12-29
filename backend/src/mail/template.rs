@@ -13,12 +13,82 @@ const SURFACE: &str = "#ffffff";
 const BORDER: &str = "#e2e5eb";
 const TEXT: &str = "#161b24";
 const MUTED: &str = "#6b7484";
-const PRIMARY: &str = "#0f766e";
-const DARK: &str = "#115e59";
-const TINT: &str = "#f0fdfa";
 const FONT: &str =
     "-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica Neue,Arial,Noto Sans,sans-serif";
 const MONO: &str = "SFMono-Regular,Consolas,Liberation Mono,Menlo,monospace";
+
+#[derive(Clone, Debug)]
+pub(super) struct Brand {
+    pub primary: String,
+    pub dark: String,
+    pub tint: String,
+    pub custom_logo_url: Option<String>,
+}
+
+fn mix(rgb: (u8, u8, u8), base: u8, weight: f32) -> String {
+    let ch = |c: u8| -> u8 {
+        ((c as f32) * weight + (base as f32) * (1.0 - weight) + 0.5).clamp(0.0, 255.0) as u8
+    };
+    format!("#{:02x}{:02x}{:02x}", ch(rgb.0), ch(rgb.1), ch(rgb.2))
+}
+
+impl Brand {
+    /// Resolves `app_settings.theme_color` (preset name or `#RRGGBB`)
+    /// into email-safe `(primary, dark, tint)` colours matching `appearance.ts`.
+    pub fn from_theme(theme_color: &str, custom_logo_url: Option<String>) -> Self {
+        let key = theme_color.trim().to_lowercase();
+        let preset = match key.as_str() {
+            "monochrome" => Some(("#18181b", "#09090b", "#f4f4f6")),
+            "slate" => Some(("#475569", "#334155", "#f1f5f9")),
+            "navy" => Some(("#1e40af", "#1e3a8a", "#eff6ff")),
+            "cobalt" => Some(("#2563eb", "#1d4ed8", "#eff6ff")),
+            "sky" => Some(("#0284c7", "#0369a1", "#f0f9ff")),
+            "cyan" => Some(("#0891b2", "#0e7490", "#ecfeff")),
+            "teal" => Some(("#0d9488", "#0f766e", "#f0fdfa")),
+            "emerald" => Some(("#059669", "#047857", "#ecfdf5")),
+            "forest" => Some(("#15803d", "#166534", "#f0fdf4")),
+            "indigo" => Some(("#4f46e5", "#4338ca", "#eef2ff")),
+            "violet" => Some(("#7c3aed", "#6d28d9", "#f5f3ff")),
+            "purple" => Some(("#9333ea", "#7e22ce", "#faf5ff")),
+            "fuchsia" => Some(("#c026d3", "#a21caf", "#fdf4ff")),
+            "rose" => Some(("#e11d48", "#be123c", "#fff1f2")),
+            "crimson" => Some(("#dc2626", "#b91c1c", "#fef2f2")),
+            "orange" => Some(("#ea580c", "#c2410c", "#fff7ed")),
+            "amber" => Some(("#d97706", "#b45309", "#fffbeb")),
+            "bronze" => Some(("#a16207", "#854d0e", "#fefce8")),
+            _ => None,
+        };
+        if let Some((primary, dark, tint)) = preset {
+            return Self {
+                primary: primary.into(),
+                dark: dark.into(),
+                tint: tint.into(),
+                custom_logo_url,
+            };
+        }
+        if let Some(hex) = key.strip_prefix('#')
+            && hex.len() == 6
+            && let (Ok(r), Ok(g), Ok(b)) = (
+                u8::from_str_radix(&hex[0..2], 16),
+                u8::from_str_radix(&hex[2..4], 16),
+                u8::from_str_radix(&hex[4..6], 16),
+            )
+        {
+            return Self {
+                primary: mix((r, g, b), 0, 0.88),
+                dark: mix((r, g, b), 0, 0.72),
+                tint: mix((r, g, b), 255, 0.08),
+                custom_logo_url,
+            };
+        }
+        Self {
+            primary: "#18181b".into(),
+            dark: "#09090b".into(),
+            tint: "#f4f4f6".into(),
+            custom_logo_url,
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub(super) struct Row {
@@ -77,29 +147,46 @@ fn escape(value: &str) -> String {
     out
 }
 
-fn icon_html(size: u32, invert: bool) -> String {
+fn icon_html(brand: &Brand, size: u32, invert: bool) -> String {
     let radius = (size / 4).max(4);
-    let (box_bg, text_color) = if invert { ("#ffffff", PRIMARY) } else { (PRIMARY, "#ffffff") };
+    if let Some(url) = &brand.custom_logo_url {
+        let img = format!(
+            r#"<img src="{}" width="{size}" height="{size}" alt="InfraPlot" style="display:block;width:{size}px;height:{size}px;border-radius:{radius}px;object-fit:cover;">"#,
+            escape(url)
+        );
+        if invert {
+            return format!(
+                r##"<table role="presentation" width="{size}" height="{size}" cellpadding="0" cellspacing="0" style="width:{size}px;height:{size}px;"><tr><td align="center" valign="middle" width="{size}" height="{size}" bgcolor="#ffffff" style="background:#ffffff;border-radius:{radius}px;padding:2px;">{img}</td></tr></table>"##
+            );
+        }
+        return img;
+    }
+    let (box_bg, text_color) = if invert {
+        ("#ffffff", brand.primary.as_str())
+    } else {
+        (brand.primary.as_str(), "#ffffff")
+    };
     let font_size = ((size as f32) * 0.42).round().max(11.0) as u32;
     format!(
         r#"<table role="presentation" width="{size}" height="{size}" cellpadding="0" cellspacing="0" style="width:{size}px;height:{size}px;"><tr><td align="center" valign="middle" width="{size}" height="{size}" bgcolor="{box_bg}" style="background:{box_bg};border-radius:{radius}px;font-family:{FONT};font-size:{font_size}px;font-weight:700;line-height:1;letter-spacing:-0.03em;color:{text_color};">IP</td></tr></table>"#
     )
 }
 
-fn logo_html() -> String {
-    let icon = icon_html(28, true);
+fn logo_html(brand: &Brand) -> String {
+    let icon = icon_html(brand, 28, true);
     format!(
         r#"<table role="presentation" cellpadding="0" cellspacing="0"><tr><td width="28" height="28">{icon}</td><td style="padding-left:9px;font-family:{FONT};font-size:15px;font-weight:700;letter-spacing:-0.01em;color:#ffffff;">InfraPlot</td></tr></table>"#
     )
 }
 
-fn rows_html(rows: &[Row]) -> String {
+fn rows_html(brand: &Brand, rows: &[Row]) -> String {
+    let primary = &brand.primary;
     let mut cells = String::new();
     for (index, row) in rows.iter().enumerate() {
         let escaped = escape(&row.value);
         let value = match &row.href {
             Some(href) => format!(
-                r#"<a href="{}" style="font-family:{FONT};color:{PRIMARY};text-decoration:none;">{escaped}</a>"#,
+                r#"<a href="{}" style="font-family:{FONT};color:{primary};text-decoration:none;">{escaped}</a>"#,
                 escape(href)
             ),
             None => escaped,
@@ -133,13 +220,14 @@ fn credentials_html(rows: &[Row]) -> String {
     )
 }
 
-fn signature_html(sig: &Signature) -> String {
+fn signature_html(brand: &Brand, sig: &Signature) -> String {
+    let primary = &brand.primary;
     let mut contact_html = String::new();
     if let Some(email) = &sig.email
         && !email.is_empty()
     {
         contact_html.push_str(&format!(
-            r#"<div style="margin-top:2px;font-family:{FONT};font-size:12px;line-height:18px;"><span style="font-weight:700;color:{PRIMARY};">Email:</span> <a href="mailto:{e}" style="font-family:{FONT};color:{TEXT};text-decoration:none;">{e}</a></div>"#,
+            r#"<div style="margin-top:2px;font-family:{FONT};font-size:12px;line-height:18px;"><span style="font-weight:700;color:{primary};">Email:</span> <a href="mailto:{e}" style="font-family:{FONT};color:{TEXT};text-decoration:none;">{e}</a></div>"#,
             e = escape(email)
         ));
     }
@@ -152,24 +240,27 @@ fn signature_html(sig: &Signature) -> String {
             .unwrap_or(url)
             .trim_end_matches('/');
         contact_html.push_str(&format!(
-            r#"<div style="margin-top:2px;font-family:{FONT};font-size:12px;line-height:18px;"><span style="font-weight:700;color:{PRIMARY};">Web:</span> <a href="{}" style="font-family:{FONT};color:{TEXT};text-decoration:none;">{}</a></div>"#,
+            r#"<div style="margin-top:2px;font-family:{FONT};font-size:12px;line-height:18px;"><span style="font-weight:700;color:{primary};">Web:</span> <a href="{}" style="font-family:{FONT};color:{TEXT};text-decoration:none;">{}</a></div>"#,
             escape(url),
             escape(host)
         ));
     }
-    let icon = icon_html(34, false);
+    let icon = icon_html(brand, 34, false);
     format!(
-        r#"<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:14px;border-top:1px solid {BORDER};"><tr><td style="padding-top:14px;"><div style="font-family:{FONT};font-size:12px;line-height:18px;color:{MUTED};margin-bottom:6px;">Trân trọng,</div><table role="presentation" cellpadding="0" cellspacing="0"><tr><td width="34" valign="top" style="padding-right:10px;">{icon}</td><td valign="top"><div style="font-family:{FONT};font-size:14px;line-height:19px;font-weight:700;letter-spacing:0.01em;color:{PRIMARY};">{}</div><div style="margin-top:1px;font-family:{FONT};font-size:12px;line-height:18px;font-weight:600;color:{TEXT};">{}</div>{contact_html}</td></tr></table></td></tr></table>"#,
+        r#"<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:14px;border-top:1px solid {BORDER};"><tr><td style="padding-top:14px;"><div style="font-family:{FONT};font-size:12px;line-height:18px;color:{MUTED};margin-bottom:6px;">Trân trọng,</div><table role="presentation" cellpadding="0" cellspacing="0"><tr><td width="34" valign="top" style="padding-right:10px;">{icon}</td><td valign="top"><div style="font-family:{FONT};font-size:14px;line-height:19px;font-weight:700;letter-spacing:0.01em;color:{primary};">{}</div><div style="margin-top:1px;font-family:{FONT};font-size:12px;line-height:18px;font-weight:600;color:{TEXT};">{}</div>{contact_html}</td></tr></table></td></tr></table>"#,
         escape(&sig.name),
         escape(&sig.title),
     )
 }
 
-pub(super) fn render(content: &EmailContent) -> (String, String) {
-    (render_text(content), render_html(content))
+pub(super) fn render(brand: &Brand, content: &EmailContent) -> (String, String) {
+    (render_text(content), render_html(brand, content))
 }
 
-fn render_html(content: &EmailContent) -> String {
+fn render_html(brand: &Brand, content: &EmailContent) -> String {
+    let primary = &brand.primary;
+    let dark = &brand.dark;
+    let tint = &brand.tint;
     let mut card = String::new();
     card.push_str(&format!(
         r#"<h1 style="margin:0 0 10px;font-family:{FONT};font-size:20px;line-height:28px;font-weight:700;letter-spacing:-0.01em;color:{TEXT};">{}</h1>"#,
@@ -182,7 +273,7 @@ fn render_html(content: &EmailContent) -> String {
         ));
     }
     if !content.rows.is_empty() {
-        card.push_str(&rows_html(&content.rows));
+        card.push_str(&rows_html(brand, &content.rows));
     }
     if !content.credentials.is_empty() {
         card.push_str(&credentials_html(&content.credentials));
@@ -209,17 +300,17 @@ fn render_html(content: &EmailContent) -> String {
         let escaped_url = escape(url);
         let escaped_label = escape(label);
         card.push_str(&format!(
-            r#"<table role="presentation" cellpadding="0" cellspacing="0" style="margin:2px 0 14px;"><tr><td bgcolor="{PRIMARY}" style="background:{PRIMARY};border-radius:8px;"><a href="{escaped_url}" style="display:inline-block;padding:9px 21px;font-family:{FONT};font-size:14px;font-weight:700;line-height:20px;color:#ffffff;text-decoration:none;border-radius:8px;background:{PRIMARY};border:1px solid {DARK};">{escaped_label}</a></td></tr></table>"#
+            r#"<table role="presentation" cellpadding="0" cellspacing="0" style="margin:2px 0 14px;"><tr><td bgcolor="{primary}" style="background:{primary};border-radius:8px;"><a href="{escaped_url}" style="display:inline-block;padding:9px 21px;font-family:{FONT};font-size:14px;font-weight:700;line-height:20px;color:#ffffff;text-decoration:none;border-radius:8px;background:{primary};border:1px solid {dark};">{escaped_label}</a></td></tr></table>"#
         ));
         card.push_str(&format!(
-            r#"<p style="margin:-6px 0 14px;font-family:{FONT};font-size:12px;line-height:18px;color:{MUTED};word-break:break-all;">Nút không hiển thị? <a href="{escaped_url}" style="color:{PRIMARY};">{escaped_url}</a></p>"#
+            r#"<p style="margin:-6px 0 14px;font-family:{FONT};font-size:12px;line-height:18px;color:{MUTED};word-break:break-all;">Nút không hiển thị? <a href="{escaped_url}" style="color:{primary};">{escaped_url}</a></p>"#
         ));
     }
     if let Some(sig) = &content.signature {
-        card.push_str(&signature_html(sig));
+        card.push_str(&signature_html(brand, sig));
     }
 
-    let logo = logo_html();
+    let logo = logo_html(brand);
     let preheader = if content.preheader.is_empty() { &content.title } else { &content.preheader };
     let footer_row = if content.footer.is_empty() {
         String::new()
@@ -231,7 +322,7 @@ fn render_html(content: &EmailContent) -> String {
     };
 
     format!(
-        r#"<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"><title>{title}</title></head><body bgcolor="{TINT}" style="margin:0;padding:0;background:{TINT};font-family:{FONT};"><div style="display:none;max-height:0;overflow:hidden;opacity:0;color:{TINT};">{preheader}</div><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:{TINT};"><tr><td align="center" bgcolor="{TINT}" style="background:{TINT};padding:28px 12px;"><table role="presentation" width="560" cellpadding="0" cellspacing="0" style="width:560px;max-width:560px;"><tr><td bgcolor="{PRIMARY}" style="background:{PRIMARY};border-radius:12px 12px 0 0;padding:16px 24px;">{logo}</td></tr><tr><td bgcolor="{SURFACE}" style="background:{SURFACE};border-radius:0 0 12px 12px;padding:22px 24px 18px;font-family:{FONT};">{card}</td></tr>{footer_row}</table></td></tr></table></body></html>"#,
+        r#"<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"><title>{title}</title></head><body bgcolor="{tint}" style="margin:0;padding:0;background:{tint};font-family:{FONT};"><div style="display:none;max-height:0;overflow:hidden;opacity:0;color:{tint};">{preheader}</div><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:{tint};"><tr><td align="center" bgcolor="{tint}" style="background:{tint};padding:28px 12px;"><table role="presentation" width="560" cellpadding="0" cellspacing="0" style="width:560px;max-width:560px;"><tr><td bgcolor="{primary}" style="background:{primary};border-radius:12px 12px 0 0;padding:16px 24px;">{logo}</td></tr><tr><td bgcolor="{SURFACE}" style="background:{SURFACE};border-radius:0 0 12px 12px;padding:22px 24px 18px;font-family:{FONT};">{card}</td></tr>{footer_row}</table></td></tr></table></body></html>"#,
         title = escape(&content.title),
         preheader = escape(preheader),
     )
@@ -318,7 +409,14 @@ mod tests {
             }),
             footer: "Email tự động từ InfraPlot.".into(),
         };
-        let (text, html) = render(&content);
+        let brand = Brand::from_theme(
+            "#7c3aed",
+            Some("https://infra.example.com/api/v1/settings/icon?v=2".into()),
+        );
+        let (text, html) = render(&brand, &content);
+        assert!(html.contains(&brand.primary));
+        assert!(html.contains("/api/v1/settings/icon?v=2"));
+        assert_eq!(Brand::from_theme("crimson", None).primary, "#dc2626");
         assert!(text.contains("265240"));
         assert!(html.contains("265240"));
         assert!(!html.contains("<script>"));

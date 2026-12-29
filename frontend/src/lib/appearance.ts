@@ -137,7 +137,16 @@ export const THEME_PRESETS: ThemePreset[] = [
   },
 ];
 
-let current: AppAppearance = { theme_color: "monochrome", icon_version: 0 };
+let current: AppAppearance = {
+  theme_color: "monochrome",
+  icon_version: 0,
+  login_tagline: "",
+  login_headline: "",
+  login_subheading: "",
+  login_footer: "",
+  login_notice: "",
+  login_image_version: 0,
+};
 const listeners = new Set<() => void>();
 
 export function getAppearance() {

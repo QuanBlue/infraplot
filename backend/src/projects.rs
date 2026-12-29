@@ -73,6 +73,8 @@ pub struct ProjectRow {
     #[ts(type = "number")]
     servers: i64,
     #[ts(type = "number")]
+    domains: i64,
+    #[ts(type = "number")]
     maps: i64,
 }
 
@@ -80,6 +82,8 @@ async fn list(user: User, State(state): State<AppState>) -> ApiResult<Json<Vec<P
     let projects = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT p.*, o.name AS owner, b.name AS bo, pm.name AS pm, ab.name AS app_bo,
                 (SELECT count(*) FROM servers s
                  WHERE s.project_id = p.id AND s.status <> 'retired') AS servers,
+                (SELECT count(*) FROM domains d
+                 WHERE d.project_id = p.id AND d.kind = 'domain') AS domains,
                 (SELECT count(*) FROM maps WHERE project_id = p.id AND NOT archived) AS maps
          FROM projects p LEFT JOIN contacts o ON o.id = p.owner_id
          LEFT JOIN contacts b ON b.id = p.bo_id

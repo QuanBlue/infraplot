@@ -23,7 +23,6 @@ import {
   Row,
   SortTh,
   Status,
-  Tabs,
   TextField,
   usePagination,
   useSort,
@@ -40,6 +39,34 @@ const CURRENCIES = [
   { value: "JPY", label: "JPY" },
   { value: "SGD", label: "SGD" },
 ];
+
+const RECORD_EXAMPLES: Record<string, string> = {
+  A: "192.0.2.1",
+  AAAA: "2001:db8::1",
+  CNAME: "origin.example.com",
+  MX: "10 mail.example.com",
+  TXT: "site-verification=…",
+  SRV: "10 5 443 service.example.com",
+  NS: "ns1.example.com",
+  CAA: '0 issue "example.com"',
+  PTR: "host.example.com",
+};
+const PROVIDERS = [
+  "Cloudflare", "AWS Route 53", "Google Cloud DNS", "Azure DNS", "Viettel Cloud", "VNPT",
+  "Mắt Bão", "P.A Việt Nam", "GoDaddy", "Namecheap", "Internal DNS", "DigiCert", "Let's Encrypt", "Sectigo",
+];
+
+function isCloudflare(provider: string) {
+  return provider.toLowerCase().includes("cloudflare");
+}
+
+function isCloudflareDomain(item: DomainRow) {
+  return item.kind === "domain" && isCloudflare(item.provider);
+}
+
+function proxyLabel(proxied: boolean) {
+  return proxied ? "Proxied" : "DNS only";
+}
 
 export function daysUntil(isoDate: string | null): number | null {
   if (!isoDate) return null;
@@ -73,6 +100,21 @@ const KIND_LABELS: Record<DomainKind, [string, string]> = {
   license: ["Bản quyền", "License"],
 };
 
+type SortKey = "name" | "kind" | "project" | "record_type" | "target" | "provider" | "proxied" | "zero_trust" | "expires_on" | "file_count";
+
+function sortValue(item: DomainRow, key: SortKey) {
+  switch (key) {
+    case "target":
+      return item.target || item.server;
+    case "proxied":
+      return item.kind === "domain" ? item.proxied : null;
+    case "zero_trust":
+      return isCloudflareDomain(item) ? item.zero_trust : null;
+    default:
+      return item[key];
+  }
+}
+
 export function Domains({ projectId }: { projectId?: string } = {}) {
   const t = useT();
   const { can, canEditServers } = useMe();
@@ -87,54 +129,49 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
 
   const canCreate = can("projects.edit") || canEditServers(effectiveScope || undefined);
 
-  const filtered = useMemo(() => {
-    return (domains.data ?? []).filter((item) => {
+  const categories = [
+    ["all", "layers", t("Tất cả", "All")],
+    ["domain", "globe", t("Tên miền", "Domains")],
+    ["ssl", "lock", t("Chứng chỉ SSL", "SSL Certs")],
+    ["license", "key", t("Bản quyền", "Licenses")],
+  ] as const;
+  const rows = useMemo(() => {
+    const all = (domains.data ?? []).filter((item) => {
       if (effectiveScope && item.project_id !== effectiveScope) return false;
-      if (tab !== "all" && item.kind !== tab) return false;
-      if (query.trim() && !matches(query, item.name, item.project, item.project_name, item.server, item.target, item.provider, item.note)) {
-        return false;
-      }
-      return true;
+      return !query.trim() || matches(
+        query, item.name, item.project, item.project_name, item.server, item.target, item.provider, item.note,
+        item.record_type,
+        item.kind === "domain" ? proxyLabel(item.proxied) : null,
+        item.zero_trust && isCloudflareDomain(item) ? "zero trust zerotrust" : null,
+      );
     });
-  }, [domains.data, effectiveScope, tab, query]);
-
-  const { sorted, sort, toggle: toggleSort } = useSort(
-    filtered,
-    (item, key: "name" | "kind" | "project" | "target" | "provider" | "expires" | "files") => {
-      switch (key) {
-        case "name":
-          return item.name;
-        case "kind":
-          return item.kind;
-        case "project":
-          return item.project ?? "";
-        case "target":
-          return item.target || item.server || "";
-        case "provider":
-          return item.provider;
-        case "expires":
-          return item.expires_on ?? "9999-12-31";
-        case "files":
-          return item.file_count;
-      }
-    },
-  );
+    return {
+      all,
+      domain: all.filter((item) => item.kind === "domain"),
+      ssl: all.filter((item) => item.kind === "ssl"),
+      license: all.filter((item) => item.kind === "license"),
+    };
+  }, [domains.data, effectiveScope, query]);
+  const filtered = rows[tab];
+  const { sorted, sort, toggle: toggleSort } = useSort(filtered, sortValue);
   const paged = usePagination(sorted, 25);
-  const selected = (domains.data ?? []).find((d) => d.id === selectedId) ?? null;
+  const selected = filtered.find((d) => d.id === selectedId) ?? null;
 
   const content = (
-    <>
-      <Panel className={embedded ? "min-w-0 flex-1" : "panel--fill"}>
+    <div className="flex min-h-0 min-w-0 flex-1 items-stretch gap-3">
+      <Panel className="panel--fill min-w-0 flex-1">
         <div className="cluster">
-          <div className="flex-1">
+          <div className="min-w-0 flex-[1_1_240px]">
             {embedded ? (
               <h2>{t("Tên miền, SSL & Bản quyền", "Domains, SSL & Licenses")}</h2>
             ) : (
               <h1>{t("Tên miền, SSL & Bản quyền", "Domains, SSL & Licenses")}</h1>
             )}
-            <p className="text-muted">
-              {t("Theo dõi ngày hết hạn và lưu trữ file chứng chỉ (Cert Vault) mã hóa an toàn.", "Track expiration dates and store encrypted SSL/license files safely.")}
-            </p>
+            {!selected && (
+              <p className="text-muted">
+                {t("Theo dõi ngày hết hạn và lưu trữ file chứng chỉ (Cert Vault) mã hóa an toàn.", "Track expiration dates and store encrypted SSL/license files safely.")}
+              </p>
+            )}
           </div>
           <a
             className="btn"
@@ -152,33 +189,20 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
           )}
         </div>
 
-        <Tabs
-          label={t("Phân loại", "Category")}
-          value={tab}
-          onChange={(next) => {
-            setTab(next);
-            paged.setPage(0);
-          }}
-          items={[
-            ["all", t("Tất cả", "All")],
-            ["domain", t("Tên miền", "Domains")],
-            ["ssl", t("Chứng chỉ SSL", "SSL Certs")],
-            ["license", t("Bản quyền", "Licenses")],
-          ]}
-        />
-
         <div className="cluster">
           <input
-            className="input !w-[260px]"
+            className="input !w-[340px] max-w-full"
             type="search"
+            aria-label={t("Tìm bản ghi", "Search records")}
             placeholder={
               embedded
-                ? t("Tìm tên miền, IP, server, nhà cung cấp…", "Search domain, IP, server, provider…")
-                : t("Tìm tên miền, dự án, IP, nhà cung cấp…", "Search domain, project, IP, provider…")
+                ? t("Tìm tên miền, DNS, proxy, server, nhà cung cấp…", "Search domain, DNS, proxy, server, provider…")
+                : t("Tìm tên miền, DNS, proxy, dự án, nhà cung cấp…", "Search domain, DNS, proxy, project, provider…")
             }
             value={query}
             onChange={(event) => {
               setQuery(event.target.value);
+              setSelectedId(null);
               paged.setPage(0);
             }}
           />
@@ -195,25 +219,30 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
           {() =>
             filtered.length ? (
               <>
-                <div className={embedded ? "overflow-x-auto scroll-hover" : "table-scroll scroll-hover"}>
-                  <table className={`table min-w-[700px] ${selected ? "is-compact" : ""}`}>
+                <div className="table-scroll scroll-hover max-[860px]:max-h-[65dvh] max-[860px]:flex-auto max-[860px]:overflow-auto">
+                  <table className={embedded ? "table min-w-[1120px]" : "table min-w-[1230px]"}>
                     <thead>
                       <tr>
-                        <SortTh col="name" sort={sort} onSort={toggleSort} className={embedded ? "w-[30%]" : "w-[24%]"}>
+                        <SortTh col="name" sort={sort} onSort={toggleSort} className={embedded ? "w-[18%]" : "w-[17%]"}>
                           {t("Tên miền / Chứng chỉ", "Domain / Name")}
                         </SortTh>
-                        <SortTh col="kind" sort={sort} onSort={toggleSort} className="w-[12%]">{t("Loại", "Type")}</SortTh>
+                        <SortTh col="kind" sort={sort} onSort={toggleSort} className="w-[120px]">{t("Loại", "Type")}</SortTh>
                         {!embedded && (
-                          <SortTh col="project" sort={sort} onSort={toggleSort} className="w-[12%]">{t("Dự án", "Project")}</SortTh>
+                          <SortTh col="project" sort={sort} onSort={toggleSort} className="w-[110px]">{t("Dự án", "Project")}</SortTh>
                         )}
-                        <SortTh col="target" sort={sort} onSort={toggleSort} className={embedded ? "w-[22%]" : "w-[18%]"}>
-                          {t("Trỏ tới (IP / Server)", "Target")}
+                        <SortTh col="record_type" sort={sort} onSort={toggleSort} className="w-[94px]">
+                          {t("Bản ghi", "Record")}
                         </SortTh>
-                        <SortTh col="provider" sort={sort} onSort={toggleSort} className={embedded ? "w-[16%]" : "w-[14%]"}>
+                        <SortTh col="target" sort={sort} onSort={toggleSort}>
+                          {t("Trỏ tới / Giá trị", "Target / Value")}
+                        </SortTh>
+                        <SortTh col="provider" sort={sort} onSort={toggleSort} className="w-[144px]">
                           {t("Nhà cung cấp", "Provider")}
                         </SortTh>
-                        <SortTh col="expires" sort={sort} onSort={toggleSort} className="w-[13%]">{t("Hết hạn", "Expires")}</SortTh>
-                        <SortTh col="files" sort={sort} onSort={toggleSort} className="w-[7%]">Cert</SortTh>
+                        <SortTh col="proxied" sort={sort} onSort={toggleSort} className="w-[98px]">Proxy</SortTh>
+                        <SortTh col="zero_trust" sort={sort} onSort={toggleSort} className="w-[122px]">Zero Trust</SortTh>
+                        <SortTh col="expires_on" sort={sort} onSort={toggleSort} className="w-[144px]">{t("Hết hạn", "Expires")}</SortTh>
+                        <SortTh col="file_count" sort={sort} onSort={toggleSort} className="w-[72px]">Cert</SortTh>
                       </tr>
                     </thead>
                     <tbody>
@@ -224,7 +253,7 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
                           className={item.id === selected?.id ? "is-selected" : ""}
                           onClick={() => setSelectedId(item.id)}
                         >
-                          <th className="mono font-medium">{item.name}</th>
+                          <th className="mono font-medium" title={item.name}>{item.name}</th>
                           <td>
                             <span className="tag">{t(KIND_LABELS[item.kind][0], KIND_LABELS[item.kind][1])}</span>
                           </td>
@@ -239,8 +268,28 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
                               )}
                             </td>
                           )}
-                          <td className="mono text-muted">{item.target || item.server || "—"}</td>
-                          <td>{item.provider || "—"}</td>
+                          <td>
+                            {item.kind === "domain" && item.record_type ? (
+                              <span className="tag mono font-semibold">{item.record_type}</span>
+                            ) : <span className="text-muted">—</span>}
+                          </td>
+                          <td className="mono text-muted" title={item.target || item.server || undefined}>{item.target || item.server || "—"}</td>
+                          <td title={item.provider}>{item.provider || "—"}</td>
+                          <td>
+                            {item.kind === "domain" ? (
+                              <span className={`tag rounded-full ${item.proxied ? "border-warn/30 bg-warn/10 font-medium text-warn" : "text-muted"}`}>
+                                {proxyLabel(item.proxied)}
+                              </span>
+                            ) : <span className="text-muted">—</span>}
+                          </td>
+                          <td>
+                            {item.zero_trust && isCloudflareDomain(item) ? (
+                              <span className="tag gap-1 rounded-full border-accent/25 bg-accent-soft font-medium text-accent">
+                                <Icon name="shield" size={12} />
+                                Zero Trust
+                              </span>
+                            ) : <span className="text-muted">—</span>}
+                          </td>
                           <td>
                             <ExpiryBadge expiresOn={item.expires_on} />
                           </td>
@@ -271,6 +320,8 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
                   unit={t("bản ghi", "records")}
                 />
               </>
+            ) : query.trim() ? (
+              <Empty title={t("Không có bản ghi phù hợp", "No matching records")} />
             ) : (
               <Empty title={t("Chưa có tên miền / SSL / bản quyền nào", "No domains, SSL certs, or licenses yet")}>
                 <span>{t("Thêm bản ghi để theo dõi ngày hết hạn và lưu trữ file chứng chỉ an toàn.", "Add records to track expiry dates and keep encrypted certificate backups.")}</span>
@@ -281,24 +332,53 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
       </Panel>
 
       {selected && (
-        <DomainDetailPanel
-          item={selected}
-          onClose={() => setSelectedId(null)}
-          onEdit={() => setEditing(selected)}
-        />
+        <div className="contents max-[1181px]:fixed max-[1181px]:inset-0 max-[1181px]:z-15 max-[1181px]:flex">
+          <DomainDetailPanel
+            item={selected}
+            onClose={() => setSelectedId(null)}
+            onEdit={() => setEditing(selected)}
+          />
+        </div>
       )}
 
       {editing && (
         <DomainDialog
           record={editing === "new" ? null : editing}
+          defaultKind={tab === "all" ? "domain" : tab}
           fixedProjectId={effectiveScope || undefined}
           onClose={() => setEditing(null)}
         />
       )}
-    </>
+    </div>
   );
 
-  return embedded ? <div className="flex min-w-0 items-start gap-3">{content}</div> : content;
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 md:grid md:grid-cols-[214px_minmax(0,1fr)]">
+      <nav className="subnav self-start max-w-full" aria-label={t("Phân loại", "Category")}>
+        <div className="subnav-group">
+          <div className="subnav-group__label">{t("Phân loại", "Category")}</div>
+          {categories.map(([key, icon, label]) => (
+            <button
+              key={key}
+              type="button"
+              aria-current={tab === key ? "page" : undefined}
+              className={`subnav-item ${tab === key ? "is-active" : ""}`}
+              onClick={() => {
+                setTab(key);
+                setSelectedId(null);
+                paged.setPage(0);
+              }}
+            >
+              <Icon name={icon} size={15} />
+              <span className="min-w-0 flex-1 truncate whitespace-nowrap">{label}</span>
+              <span className="subnav-item__count">{rows[key].length}</span>
+            </button>
+          ))}
+        </div>
+      </nav>
+      {content}
+    </div>
+  );
 }
 
 export function DomainDetailPanel({
@@ -368,12 +448,19 @@ export function DomainDetailPanel({
             </Link>
           </Row>
         )}
+        {item.kind === "domain" && (
+          <Row label={t("Loại bản ghi", "Record type")} mono>{item.record_type || "—"}</Row>
+        )}
         {item.target && (
-          <Row label={t("Trỏ tới (IP / VIP)", "Target")} mono>
+          <Row label={t("Trỏ tới / Giá trị", "Target / Value")} mono>
             {item.target}
           </Row>
         )}
-        {item.provider && <Row label={t("Nhà cung cấp / CA", "Provider / CA")}>{item.provider}</Row>}
+        <Row label={item.kind === "domain" ? t("Nhà cung cấp DNS", "DNS Provider") : t("Nhà cung cấp / CA", "Provider / CA")}>
+          {item.provider || "—"}
+        </Row>
+        {item.kind === "domain" && <Row label="Proxy">{proxyLabel(item.proxied)}</Row>}
+        {isCloudflareDomain(item) && <Row label="Zero Trust">{item.zero_trust ? t("Có", "Yes") : t("Không", "No")}</Row>}
         <Row label={t("Ngày hết hạn", "Expires on")}>{item.expires_on ? date(item.expires_on) : "—"}</Row>
         <Row label={t("Tự gia hạn", "Auto-renew")}>{item.auto_renew ? t("Có", "Yes") : t("Không", "No")}</Row>
         {item.cost !== null && <Row label={t("Chi phí", "Cost")}>{formatMoney(item.cost, item.currency)}</Row>}
@@ -503,10 +590,12 @@ export function DomainCertVault({ domainId, editable }: { domainId: string; edit
 
 export function DomainDialog({
   record,
+  defaultKind = "domain",
   fixedProjectId,
   onClose,
 }: {
   record: DomainRow | null;
+  defaultKind?: DomainKind;
   fixedProjectId?: string;
   onClose: () => void;
 }) {
@@ -515,16 +604,21 @@ export function DomainDialog({
   const projects = useProjects();
   const servers = useServers();
 
-  const [kind, setKind] = useState<DomainKind>(record?.kind ?? "domain");
+  const [kind, setKind] = useState<DomainKind>(record?.kind ?? defaultKind);
   const { can, canEditServers } = useMe();
   const canEditShared = can("servers.edit") || can("projects.edit");
   const [projectId, setProjectId] = useState<string>(fixedProjectId ?? record?.project_id ?? "");
   const [serverId, setServerId] = useState<string>(record?.server_id ?? "");
+  const [recordType, setRecordType] = useState(record?.record_type ?? "");
+  const [provider, setProvider] = useState(record?.provider ?? "");
+  const [proxied, setProxied] = useState(record?.proxied ?? false);
+  const [zeroTrust, setZeroTrust] = useState(record?.zero_trust ?? false);
   const [autoRenew, setAutoRenew] = useState<boolean>(record?.auto_renew ?? false);
   const [costText, setCostText] = useState(record?.cost != null ? formatDigits(String(record.cost)) : "");
   const [currency, setCurrency] = useState(record?.currency || "VND");
 
   const projectServers = (servers.data ?? []).filter((s) => !projectId || s.project_id === projectId);
+  const cloudflareDomain = kind === "domain" && isCloudflare(provider);
 
   return (
     <Dialog
@@ -544,8 +638,11 @@ export function DomainDialog({
             name: text("name"),
             project_id: projectId || null,
             server_id: serverId || null,
+            record_type: kind === "domain" ? recordType : "",
+            proxied: kind === "domain" && proxied,
+            zero_trust: cloudflareDomain && zeroTrust,
             target: text("target"),
-            provider: text("provider"),
+            provider: provider.trim(),
             expires_on: text("expires_on") || null,
             auto_renew: autoRenew,
             cost: digits ? Number(digits) : null,
@@ -616,19 +713,42 @@ export function DomainDialog({
               onChange={setServerId}
             />
           </div>
+          {kind === "domain" && (
+            <div className="form-field">
+              <label htmlFor="domain-record-type">{t("Loại bản ghi", "Record type")}</label>
+              <Dropdown
+                id="domain-record-type"
+                value={recordType}
+                options={[
+                  { value: "", label: t("Không chọn", "None") },
+                  ...Object.keys(RECORD_EXAMPLES).map((value) => ({ value, label: value })),
+                ]}
+                onChange={setRecordType}
+              />
+            </div>
+          )}
           <Field
-            label={t("Trỏ tới (IP / IP VIP / CNAME)", "Target (IP / VIP / CNAME)")}
+            label={t("Trỏ tới / Giá trị", "Target / Value")}
             name="target"
             className="mono"
             defaultValue={record?.target}
-            placeholder="10.20.20.100"
+            placeholder={kind === "domain" && recordType ? RECORD_EXAMPLES[recordType] : "10.20.20.100"}
           />
           <Field
-            label={t("Nhà cung cấp / CA", "Provider / CA")}
+            label={kind === "domain" ? t("Nhà cung cấp DNS", "DNS Provider") : t("Nhà cung cấp / CA", "Provider / CA")}
             name="provider"
-            defaultValue={record?.provider}
-            placeholder={t("vd: DigiCert, Mắt Bão, Internal CA", "e.g. DigiCert, Internal CA")}
+            list="domain-providers"
+            value={provider}
+            onChange={(event) => {
+              const next = event.target.value;
+              setProvider(next);
+              if (!isCloudflare(next)) setZeroTrust(false);
+            }}
+            placeholder={kind === "domain" ? "Cloudflare, AWS Route 53…" : "DigiCert, Sectigo…"}
           />
+          <datalist id="domain-providers">
+            {PROVIDERS.map((name) => <option key={name} value={name} />)}
+          </datalist>
           <Field label={t("Ngày hết hạn", "Expiration date")} name="expires_on" type="date" defaultValue={record?.expires_on ?? ""} />
           <div className="form-field">
             <label htmlFor="domain-cost">{t("Chi phí gia hạn", "Renewal cost")}</label>
@@ -646,10 +766,24 @@ export function DomainDialog({
             </div>
           </div>
         </div>
-        <label className="flex cursor-pointer items-center gap-2 text-[13px]">
-          <input type="checkbox" className="checkbox" checked={autoRenew} onChange={(e) => setAutoRenew(e.target.checked)} />
-          <span>{t("Tự động gia hạn", "Auto-renew enabled")}</span>
-        </label>
+        <div className="flex flex-wrap gap-x-5 gap-y-2 text-[13px]">
+          {kind === "domain" && (
+            <label className="flex cursor-pointer items-center gap-2">
+              <input type="checkbox" className="checkbox" checked={proxied} onChange={(e) => setProxied(e.target.checked)} />
+              <span>{t("Đi qua Proxy (Cloudflare / CDN)", "Proxied (Cloudflare / CDN)")}</span>
+            </label>
+          )}
+          {cloudflareDomain && (
+            <label className="flex cursor-pointer items-center gap-2">
+              <input type="checkbox" className="checkbox" checked={zeroTrust} onChange={(e) => setZeroTrust(e.target.checked)} />
+              <span>{t("Đã qua Cloudflare Zero Trust", "Behind Cloudflare Zero Trust")}</span>
+            </label>
+          )}
+          <label className="flex cursor-pointer items-center gap-2">
+            <input type="checkbox" className="checkbox" checked={autoRenew} onChange={(e) => setAutoRenew(e.target.checked)} />
+            <span>{t("Tự động gia hạn", "Auto-renew enabled")}</span>
+          </label>
+        </div>
         <TextField label={t("Ghi chú", "Notes")} name="note" rows={3} defaultValue={record?.note} />
       </Form>
     </Dialog>

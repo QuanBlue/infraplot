@@ -68,6 +68,12 @@ pub struct DomainRow {
     pub project_name: Option<String>,
     pub server_id: Option<Uuid>,
     pub server: Option<String>,
+    #[serde(default)]
+    pub record_type: String,
+    #[serde(default)]
+    pub proxied: bool,
+    #[serde(default)]
+    pub zero_trust: bool,
     pub target: String,
     pub provider: String,
     pub expires_on: Option<NaiveDate>,
@@ -94,6 +100,12 @@ pub struct DomainInput {
     pub project_id: Option<Uuid>,
     pub server_id: Option<Uuid>,
     #[serde(default)]
+    pub record_type: String,
+    #[serde(default)]
+    pub proxied: bool,
+    #[serde(default)]
+    pub zero_trust: bool,
+    #[serde(default)]
     pub target: String,
     #[serde(default)]
     pub provider: String,
@@ -111,27 +123,46 @@ pub struct DomainInput {
 const TABLE: Table = table!(
     "domain",
     "domains",
-    "kind, name, project_id, server_id, target, provider, expires_on, auto_renew, cost, currency, note",
+    "kind, name, project_id, server_id, record_type, proxied, zero_trust, target, provider, expires_on, auto_renew, cost, currency, note",
     "",
     ("name", "Tên miền / chứng chỉ này đã tồn tại.")
 );
 
+fn is_cloudflare(provider: &str) -> bool {
+    provider.to_ascii_lowercase().contains("cloudflare")
+}
+
 fn clean_input(input: &mut DomainInput) -> ApiResult<()> {
     input.name = text("name", &input.name, 1, 200)?;
+    input.provider = text("provider", &input.provider, 0, 200)?;
     if input.kind == DomainKind::Domain {
         input.name = ipam::check_hostname("name", &input.name, true)?;
+        input.record_type = input.record_type.trim().to_ascii_uppercase();
+        if !is_cloudflare(&input.provider) {
+            input.zero_trust = false;
+        }
+    } else {
+        input.record_type.clear();
+        input.proxied = false;
+        input.zero_trust = false;
     }
-    input.target = text("target", &input.target, 0, 200)?;
-    if !input.target.is_empty()
-        && ipam::parse_ip("target", &input.target).is_err()
-        && ipam::check_hostname("target", &input.target, false).is_err()
-    {
-        return Err(ApiError::invalid(
-            "target",
-            "Trỏ tới phải là địa chỉ IP hoặc tên miền hợp lệ.",
-        ));
-    }
-    input.provider = text("provider", &input.provider, 0, 200)?;
+    input.target = match input.record_type.as_str() {
+        "" | "A" | "AAAA" | "CNAME" => {
+            let target = text("target", &input.target, 0, 200)?;
+            if !target.is_empty()
+                && ipam::parse_ip("target", &target).is_err()
+                && ipam::check_hostname("target", &target, false).is_err()
+            {
+                return Err(ApiError::invalid(
+                    "target",
+                    "Trỏ tới phải là địa chỉ IP hoặc tên miền hợp lệ.",
+                ));
+            }
+            target
+        }
+        "TXT" | "MX" | "SRV" | "NS" | "CAA" | "PTR" => text("target", &input.target, 0, 500)?,
+        _ => return Err(ApiError::invalid("record_type", "Loại bản ghi DNS không hợp lệ.")),
+    };
     input.note = text("note", &input.note, 0, 5000)?;
     if input.cost.is_some_and(|c| c < 0) {
         return Err(ApiError::invalid("cost", "Chi phí không được âm."));
@@ -506,7 +537,7 @@ async fn export_xlsx(
         "Tên miền / Chứng chỉ / License",
         "Dự án",
         "Server",
-        "Trỏ tới (IP / VIP)",
+        "Trỏ tới / Giá trị",
         "Nhà cung cấp / CA",
         "Ngày hết hạn",
         "Tự gia hạn",
@@ -514,6 +545,9 @@ async fn export_xlsx(
         "Tiền tệ",
         "File Cert",
         "Ghi chú",
+        "Loại bản ghi",
+        "Proxy",
+        "Zero Trust",
     ]
     .iter()
     .enumerate()
@@ -542,6 +576,13 @@ async fn export_xlsx(
         sheet.write_string(row, 10, safe_spreadsheet_cell(&r.currency))?;
         sheet.write_number(row, 11, r.file_count as f64)?;
         sheet.write_string(row, 12, safe_spreadsheet_cell(&r.note))?;
+        if r.kind == DomainKind::Domain {
+            sheet.write_string(row, 13, safe_spreadsheet_cell(&r.record_type))?;
+            sheet.write_string(row, 14, if r.proxied { "Proxied" } else { "DNS only" })?;
+            if is_cloudflare(&r.provider) {
+                sheet.write_string(row, 15, if r.zero_trust { "Có" } else { "Không" })?;
+            }
+        }
     }
     sheet.autofit();
     let bytes = book.save_to_buffer()?;
@@ -555,4 +596,109 @@ async fn export_xlsx(
         ],
         bytes,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn domain() -> DomainInput {
+        serde_json::from_value(json!({ "kind": "domain", "name": "api.example.com" })).unwrap()
+    }
+
+    #[test]
+    fn legacy_domain_defaults_to_dns_only() {
+        let mut input = domain();
+        clean_input(&mut input).unwrap();
+        assert!(input.record_type.is_empty());
+        assert!(!input.proxied);
+        assert!(!input.zero_trust);
+    }
+
+    #[test]
+    fn address_records_normalize_type_and_validate_target() {
+        for (record_type, target) in [
+            ("", "example.com"),
+            ("A", "192.0.2.1"),
+            ("AAAA", "2001:db8::1"),
+            ("CNAME", "origin.example.com"),
+        ] {
+            let mut input = domain();
+            input.record_type = format!("  {} ", record_type.to_ascii_lowercase());
+            input.target = format!(" {target} ");
+            clean_input(&mut input).unwrap();
+            assert_eq!(input.record_type, record_type);
+            assert_eq!(input.target, target);
+
+            input.target = "invalid target".into();
+            assert!(matches!(
+                clean_input(&mut input),
+                Err(ApiError::Invalid { field: "target", .. })
+            ));
+            input.target = format!("{}com", "abc.".repeat(50));
+            assert!(matches!(
+                clean_input(&mut input),
+                Err(ApiError::Invalid { field: "target", .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn text_records_allow_up_to_500_characters() {
+        for record_type in ["TXT", "MX", "SRV", "NS", "CAA", "PTR"] {
+            let mut input = domain();
+            input.record_type = record_type.into();
+            input.target = "a b =".repeat(100);
+            clean_input(&mut input).unwrap();
+            assert_eq!(input.target.chars().count(), 500);
+            input.target.push('x');
+            assert!(matches!(
+                clean_input(&mut input),
+                Err(ApiError::Invalid { field: "target", .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn unknown_record_type_is_rejected() {
+        let mut input = domain();
+        input.record_type = "INVALID".into();
+        assert!(matches!(
+            clean_input(&mut input),
+            Err(ApiError::Invalid { field: "record_type", .. })
+        ));
+    }
+
+    #[test]
+    fn only_cloudflare_domains_keep_zero_trust_but_other_providers_can_proxy() {
+        let mut input = domain();
+        input.provider = "Managed by CloudFlare DNS".into();
+        input.proxied = true;
+        input.zero_trust = true;
+        clean_input(&mut input).unwrap();
+        assert!(input.proxied);
+        assert!(input.zero_trust);
+
+        input.provider = "Other CDN".into();
+        clean_input(&mut input).unwrap();
+        assert!(input.proxied);
+        assert!(!input.zero_trust);
+    }
+
+    #[test]
+    fn non_domains_discard_dns_fields() {
+        for kind in [DomainKind::Ssl, DomainKind::License] {
+            let mut input = domain();
+            input.kind = kind;
+            input.name = "Example subscription".into();
+            input.provider = "Cloudflare".into();
+            input.record_type = "TXT".into();
+            input.proxied = true;
+            input.zero_trust = true;
+            clean_input(&mut input).unwrap();
+            assert!(input.record_type.is_empty());
+            assert!(!input.proxied);
+            assert!(!input.zero_trust);
+        }
+    }
 }

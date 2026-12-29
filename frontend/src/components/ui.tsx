@@ -532,14 +532,14 @@ export function Tabs<T extends string>({
   onChange,
   label,
 }: {
-  items: [T, ReactNode][];
+  items: [key: T, label: ReactNode, count?: number][];
   value: T;
   onChange: (value: T) => void;
   label: string;
 }) {
   const list = useRef<HTMLDivElement>(null);
   const [line, setLine] = useState<CSSProperties>({});
-  const counts = items.map((item) => String(item[1])).join();
+  const labels = items.map(([, name, count]) => `${String(name)}:${count ?? ""}`).join();
   useLayoutEffect(() => {
     const place = () => {
       const tab = list.current?.querySelector<HTMLElement>(".is-active");
@@ -549,7 +549,7 @@ export function Tabs<T extends string>({
     const watch = new ResizeObserver(place);
     if (list.current) watch.observe(list.current);
     return () => watch.disconnect();
-  }, [value, counts]);
+  }, [value, labels]);
   return (
     <div
       ref={list}
@@ -565,7 +565,7 @@ export function Tabs<T extends string>({
         requestAnimationFrame(() => list.current?.querySelector<HTMLElement>(".is-active")?.focus());
       }}
     >
-      {items.map(([key, name]) => (
+      {items.map(([key, name, count]) => (
         <button
           key={key}
           type="button"
@@ -576,6 +576,7 @@ export function Tabs<T extends string>({
           onClick={() => onChange(key)}
         >
           {name}
+          {count !== undefined && <span className="tab-count">{count}</span>}
         </button>
       ))}
       <span className="tab-line" style={line} />

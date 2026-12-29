@@ -68,9 +68,9 @@ pub struct ServerRow {
     project_id: Uuid,
     project: String,
     project_name: String,
-    owner_id: Uuid,
+    owner_id: Option<Uuid>,
     owner: String,
-    bo_id: Uuid,
+    bo_id: Option<Uuid>,
     bo: String,
     role_id: Uuid,
     role: String,
@@ -201,8 +201,10 @@ pub struct ServerInput {
     pub vmid: String,
     pub source_id: Uuid,
     pub project_id: Uuid,
-    pub owner_id: Uuid,
-    pub bo_id: Uuid,
+    #[serde(default)]
+    pub owner_id: Option<Uuid>,
+    #[serde(default)]
+    pub bo_id: Option<Uuid>,
     pub role_id: Uuid,
     pub location_id: Option<Uuid>,
     pub environment: Environment,
@@ -573,8 +575,12 @@ pub async fn save(
     if let Some(location) = input.location_id {
         check_catalog(db, "location_id", CatalogKind::Location, location).await?;
     }
-    check_contact(db, "owner_id", input.owner_id).await?;
-    check_contact(db, "bo_id", input.bo_id).await?;
+    if let Some(owner_id) = input.owner_id {
+        check_contact(db, "owner_id", owner_id).await?;
+    }
+    if let Some(bo_id) = input.bo_id {
+        check_contact(db, "bo_id", bo_id).await?;
+    }
     if let Some(vpc_id) = input.vpc_id {
         let valid: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM project_vpcs WHERE id = $1 AND project_id = $2)",

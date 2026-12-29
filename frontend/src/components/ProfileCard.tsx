@@ -248,27 +248,11 @@ function Related({ profile: p, close }: { profile: Profile; close: () => void })
     infra_bo: t("BO hạ tầng", "Infra BO"),
     app_bo: t("BO ứng dụng", "App BO"),
   };
-  const items: [Section, ReactNode][] = [
-    [
-      "projects",
-      <>
-        {t("Dự án", "Projects")} <span>{p.projects.length}</span>
-      </>,
-    ],
-    [
-      "servers",
-      <>
-        {t("Server", "Servers")} <span>{p.servers.length}</span>
-      </>,
-    ],
+  const items: [Section, string, number][] = [
+    ["projects", t("Dự án", "Projects"), p.projects.length],
+    ["servers", t("Server", "Servers"), p.servers.length],
   ];
-  if (p.can_view_assets)
-    items.push([
-      "assets",
-      <>
-        {t("Thiết bị", "Devices")} <span>{p.assets.length}</span>
-      </>,
-    ]);
+  if (p.can_view_assets) items.push(["assets", t("Thiết bị", "Devices"), p.assets.length]);
   const active = tab === "assets" && !p.can_view_assets ? "projects" : tab;
   const Icon = { projects: FolderKanban, servers: Server, assets: Monitor }[active];
   const empty = {

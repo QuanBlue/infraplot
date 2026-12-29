@@ -1,12 +1,10 @@
-import { ProfileHover } from "../components/ProfileCard";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { api, exportReport } from "../api/client";
-import { useContacts, useIssues, useRefresh, useServers } from "../api/queries";
+import { useIssues, useRefresh, useServers } from "../api/queries";
 import type { BulkChange, FileFormat, ProjectServerGroup, ServerGroupInput, ServerRow } from "../api/types";
 import { Icon, type IconName } from "../components/Icon";
-import { Picker } from "../components/Picker";
 import { ServerPanel, ServerStatusLabel, formatStorage, serverRoleIcon } from "../components/ServerPanel";
 import { ServiceTags } from "../components/ServiceTagsInput";
 import { toast } from "../components/toast";
@@ -25,7 +23,6 @@ const COLUMNS = [
   ["func", "Chức năng", "Role"],
   ["services", "Dịch vụ", "Services"],
   ["env", "Môi trường", "Environment"],
-  ["bo", "BO", "BO"],
 ] as const;
 const EXPORT_FIELDS = [
   ["name", "Tên", "Name"],
@@ -59,7 +56,7 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
   const scope = projectId ?? globalScope;
   const editable = canEditServers(scope || undefined);
   const [params, setParams] = useSearchParams();
-  const [localFilters, setLocalFilters] = useState({ q: "", env: "", status: "", owner: "", issue: "" });
+  const [localFilters, setLocalFilters] = useState({ q: "", env: "", status: "" });
   const [hidden, setHidden] = usePreference("hidden-columns");
   const [grouped, setGrouped] = usePreference("group-servers");
   const [groupByRole, setGroupByRole] = useState(embedded);
@@ -68,7 +65,7 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
   const [manageGroupsOpen, setManageGroupsOpen] = useState(false);
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
   const [selected, setSelected] = useState("");
-  const [bulk, setBulk] = useState<"owner_id" | "bo_id" | "status" | null>(null);
+  const [bulkOpen, setBulkOpen] = useState(false);
   const refresh = useRefresh();
   const queryClient = useQueryClient();
 
@@ -107,36 +104,30 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
     paged.setPage(0);
   };
   const clearFilters = () => {
-    if (embedded) setLocalFilters({ q: "", env: "", status: "", owner: "", issue: "" });
+    if (embedded) setLocalFilters({ q: "", env: "", status: "" });
     else setParams({}, { replace: true });
     paged.setPage(0);
   };
   const resetToAll = () => {
-    if (embedded) setLocalFilters((prev) => ({ q: prev.q, env: "", status: "", owner: "", issue: "" }));
+    if (embedded) setLocalFilters((prev) => ({ q: prev.q, env: "", status: "" }));
     else setParams(filters.q ? { q: filters.q } : {}, { replace: true });
     paged.setPage(0);
   };
-  const filters = { q: get("q"), env: get("env"), status: get("status"), owner: get("owner"), issue: get("issue") };
+  const filters = { q: get("q"), env: get("env"), status: get("status") };
   const filtered = Object.values(filters).some(Boolean);
 
-  const troubled = useMemo(
-    () => new Set((issues.data ?? []).filter((issue) => issue.entity === "server").map((issue) => issue.id)),
-    [issues.data],
-  );
   const inScope = (servers.data ?? []).filter((server) => !scope || server.project_id === scope);
   const found = inScope.filter(
     (server) =>
       (!filters.env || server.environment === filters.env) &&
       // Retired servers stay out of the way until someone asks for them.
       (filters.status ? server.status === filters.status : server.status !== "retired" || !!filters.q) &&
-      (!filters.owner || server.owner_id === filters.owner) &&
-      (!filters.issue || troubled.has(server.id)) &&
-      matches(filters.q, server.name, server.ips, server.elastic_ip, server.vmid, server.owner, server.bo, server.role, server.services, server.note),
+      matches(filters.q, server.name, server.ips, server.elastic_ip, server.vmid, server.role, server.services, server.note),
   );
   const group = grouped === "1" && !scope;
   const { sorted, sort, toggle: toggleSort } = useSort(
     found,
-    (server, key: "name" | "ip" | "vmid" | "project" | "role" | "env" | "owner" | "bo" | "status" | "bandwidth") => {
+    (server, key: "name" | "ip" | "vmid" | "project" | "role" | "env" | "status" | "bandwidth") => {
       switch (key) {
         case "name":
           return server.name;
@@ -152,10 +143,6 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
           return server.role;
         case "env":
           return ENVIRONMENTS[server.environment];
-        case "owner":
-          return server.owner;
-        case "bo":
-          return server.bo;
         case "status":
           return statuses[server.status][0];
       }
@@ -208,7 +195,6 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
       .filter((b) => b.servers.length > 0 || (b.custom && !filtered))
       .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name, lang));
   }, [sorted, projectGroups, filtered, lang, t]);
-  const owners = [...new Map(inScope.map((server) => [server.owner_id, server.owner]))].sort((a, b) => a[1].localeCompare(b[1], lang));
   const selectable = found.filter((server) => canEditServers(server.project_id));
   const chosen = selectable.filter((server) => checked.has(server.id));
   const current = inScope.find((server) => server.id === selected);
@@ -218,8 +204,10 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
 
   const liveInScope = inScope.filter((s) => s.status !== "retired");
   const activeCount = liveInScope.filter((s) => s.status === "active").length;
-  const maintCount = liveInScope.filter((s) => s.status === "maintenance").length;
-  const issueCount = liveInScope.filter((s) => troubled.has(s.id)).length;
+  const plannedCount = liveInScope.filter((s) => s.status === "planned").length;
+  const statusOptions = Object.entries(statuses)
+    .filter(([key]) => key !== "maintenance")
+    .map(([key, [name]]) => [key, name] as [string, string]);
   const totalCpu = found.reduce((sum, s) => sum + (s.cpu ?? 0), 0);
   const totalRam = found.reduce((sum, s) => sum + (s.ram_gb ?? 0), 0);
   const totalBandwidthMbps = sumBandwidthMbps(found);
@@ -246,7 +234,7 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
     ).then(() => toast(t(`Đã xuất ${list.length} server`, `Exported ${list.length} ${list.length === 1 ? "server" : "servers"}`)));
 
   const content = (
-    <div className={embedded ? "profile-card min-w-0 flex-1" : "panel panel--fill flex min-w-0 flex-[1_1_0] flex-col gap-3 px-4 py-3.5"}>
+    <div className={`panel panel--fill flex min-h-0 min-w-0 flex-1 flex-col ${embedded ? "profile-card" : "gap-3 px-4 py-3.5"}`}>
       <div className={embedded ? "profile-card__head flex-wrap" : "cluster"}>
         {embedded ? (
           <div className="flex items-center gap-2">
@@ -278,13 +266,13 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
         </div>
       </div>
 
-      <div className={embedded ? "profile-card__body flex flex-col gap-3" : "flex min-h-0 flex-1 flex-col gap-3"}>
+      <div className={`flex min-h-0 flex-1 flex-col gap-3 ${embedded ? "profile-card__body" : ""}`}>
         {/* Compact KPI & Resource Snapshot Bar */}
         {servers.data && (
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              className={`btn btn--small ${!filters.status && !filters.issue ? "!border-accent !bg-accent-soft !text-accent" : ""}`}
+              className={`btn btn--small ${!filters.status ? "!border-accent !bg-accent-soft !text-accent" : ""}`}
               onClick={resetToAll}
             >
               <span>{t("Tất cả", "All")}</span>
@@ -299,26 +287,15 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
               <span>{statuses.active[0]}</span>
               <span className="mono font-semibold tabular-nums">{activeCount}</span>
             </button>
-            {maintCount > 0 && (
+            {plannedCount > 0 && (
               <button
                 type="button"
-                className={`btn btn--small ${filters.status === "maintenance" ? "!border-accent !bg-accent-soft !text-accent" : ""}`}
-                onClick={() => set("status", filters.status === "maintenance" ? "" : "maintenance")}
+                className={`btn btn--small ${filters.status === "planned" ? "!border-accent !bg-accent-soft !text-accent" : ""}`}
+                onClick={() => set("status", filters.status === "planned" ? "" : "planned")}
               >
-                <span className="h-2 w-2 rounded-full bg-warn" />
-                <span>{statuses.maintenance[0]}</span>
-                <span className="mono font-semibold tabular-nums">{maintCount}</span>
-              </button>
-            )}
-            {issueCount > 0 && (
-              <button
-                type="button"
-                className={`btn btn--small ${filters.issue ? "!border-accent !bg-accent-soft !text-accent" : ""}`}
-                onClick={() => set("issue", filters.issue ? "" : "1")}
-              >
-                <Icon name="warning" size={12} className="text-warn" />
-                <span>{t("Cần xử lý", "Attention")}</span>
-                <span className="mono font-semibold tabular-nums">{issueCount}</span>
+                <span className="h-2 w-2 rounded-full bg-text-muted/50" />
+                <span>{statuses.planned[0]}</span>
+                <span className="mono font-semibold tabular-nums">{plannedCount}</span>
               </button>
             )}
             <div className="flex-1" />
@@ -348,12 +325,8 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
               label={t("Mọi trạng thái", "All statuses")}
               value={filters.status}
               onChange={(value) => set("status", value)}
-              options={Object.entries(statuses).map(([key, [name]]) => [key, name])}
+              options={statusOptions}
             />
-            <Select label={t("Mọi owner", "All owners")} value={filters.owner} onChange={(value) => set("owner", value)} options={owners} />
-            <Button active={!!filters.issue} onClick={() => set("issue", filters.issue ? "" : "1")}>
-              {t("Cần xử lý", "Needs attention")}
-            </Button>
             {filtered && (
               <button type="button" className="link" onClick={clearFilters}>
                 {t("Xóa bộ lọc", "Clear filters")}
@@ -415,9 +388,7 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
         ) : (
           <div className="cluster swap">
             <b className="mr-2">{t(`Đã chọn ${chosen.length} server`, `${chosen.length} selected`)}</b>
-            <Button onClick={() => setBulk("owner_id")}>{t("Gán owner", "Assign owner")}</Button>
-            <Button onClick={() => setBulk("bo_id")}>{t("Gán BO", "Assign BO")}</Button>
-            <Button onClick={() => setBulk("status")}>{t("Đổi trạng thái", "Change status")}</Button>
+            <Button onClick={() => setBulkOpen(true)}>{t("Đổi trạng thái", "Change status")}</Button>
             <ActionButton action={() => save("xlsx", chosen)}>{t("Xuất dòng đã chọn", "Export selected")}</ActionButton>
             <Button variant="quiet" onClick={() => setChecked(new Set())}>
               {t("Bỏ chọn", "Deselect")}
@@ -431,7 +402,7 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
                 const showGroupCol = editable && projectGroups.length > 0;
                 const colSpan = showGroupCol ? 7 : 6;
                 return (
-                  <div className="overflow-x-auto">
+                  <div className="table-scroll scroll-hover">
                     <table className="table min-w-[680px]">
                       <thead>
                         <tr>
@@ -494,9 +465,6 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
                                         <span className="flex w-full items-center gap-2 pr-2 font-medium">
                                           <Icon name={serverRoleIcon(server.role)} size={14} className="flex-none text-muted" />
                                           <span className="min-w-0 truncate">{server.name}</span>
-                                          {troubled.has(server.id) && (
-                                            <span className="h-1.5 w-1.5 flex-none rounded-full bg-warn" title={t("Cần xử lý", "Needs attention")} />
-                                          )}
                                           {bucket.name === "Kubernetes" && (
                                             <span className="tag ml-auto flex-none !text-[10.5px] font-normal">
                                               {server.role.replace(K8S_ROLE, "").trim() || server.role}
@@ -560,7 +528,7 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
                   </div>
                 );
               })() : (
-              <div className={embedded ? "overflow-x-auto" : "table-scroll scroll-hover"}>
+              <div className="table-scroll scroll-hover">
                 <table
                   className={`table server-table ${current ? "is-compact" : ""} ${effectiveHidden
                     .split(" ")
@@ -587,10 +555,8 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
                       <SortTh col="vmid" sort={sort} onSort={toggleSort} className="col-vmid w-[7%]">VMID</SortTh>
                       <SortTh col="project" sort={sort} onSort={toggleSort} className="col-proj w-[10%]">{t("Dự án", "Project")}</SortTh>
                       <SortTh col="role" sort={sort} onSort={toggleSort} className="col-func w-[8%]">{t("Chức năng", "Role")}</SortTh>
-                      <th className="col-services w-[16%]">{t("Dịch vụ", "Services")}</th>
-                      <SortTh col="env" sort={sort} onSort={toggleSort} className="col-env w-[8%]">{t("Môi trường", "Env")}</SortTh>
-                      <SortTh col="owner" sort={sort} onSort={toggleSort} className="col-own w-[9%]">Owner</SortTh>
-                      <SortTh col="bo" sort={sort} onSort={toggleSort} className="col-bo w-[9%]">BO</SortTh>
+                      <th className="col-services w-[18%]">{t("Dịch vụ", "Services")}</th>
+                      <SortTh col="env" sort={sort} onSort={toggleSort} className="col-env w-[10%]">{t("Môi trường", "Env")}</SortTh>
                       <SortTh col="status" sort={sort} onSort={toggleSort} className="w-[10%]">{t("Trạng thái", "Status")}</SortTh>
                     </tr>
                   </thead>
@@ -608,7 +574,7 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
                         groupCount > 0 && (
                           <tr key={`${server.project_id}g`} className="group-row">
                             <td />
-                            <th colSpan={12}>
+                            <th colSpan={10}>
                               <span className="group-name">
                                 <b>{server.project_name}</b>{" "}
                                 <span className="text-muted">
@@ -640,9 +606,6 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
                             <button type="button" className="row-name inline-flex items-center gap-2">
                               <Icon name={serverRoleIcon(server.role)} size={14} className="flex-none text-muted" />
                               <span className="truncate">{server.name}</span>
-                              {troubled.has(server.id) && (
-                                <span className="h-1.5 w-1.5 flex-none rounded-full bg-warn" title={t("Cần xử lý", "Needs attention")} />
-                              )}
                             </button>
                           </th>
                           <td className="mono" title={server.ips}>
@@ -674,12 +637,6 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
                           </td>
                           <td className="col-env">
                             <span className="tag">{ENVIRONMENTS[server.environment]}</span>
-                          </td>
-                          <td className="col-own">
-                            <ProfileHover contactId={server.owner_id} projectId={server.project_id} name={server.owner} />
-                          </td>
-                          <td className="col-bo">
-                            <ProfileHover contactId={server.bo_id} projectId={server.project_id} name={server.bo} />
                           </td>
                           <td>
                             <ServerStatusLabel server={server} />
@@ -733,7 +690,7 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
 
   if (embedded) {
     return (
-      <div className="flex min-w-0 items-start gap-3">
+      <div className="flex min-h-0 min-w-0 flex-1 gap-3">
         {content}
         {current && (
           <ServerPanel
@@ -743,13 +700,12 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
             onClose={() => setSelected("")}
           />
         )}
-        {bulk && (
+        {bulkOpen && (
           <BulkDialog
-            field={bulk}
             ids={chosen.map((server) => server.id)}
-            onClose={() => setBulk(null)}
+            onClose={() => setBulkOpen(false)}
             onDone={() => {
-              setBulk(null);
+              setBulkOpen(false);
               setChecked(new Set());
             }}
           />
@@ -780,13 +736,12 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
           onClose={() => setSelected("")}
         />
       )}
-      {bulk && (
+      {bulkOpen && (
         <BulkDialog
-          field={bulk}
           ids={chosen.map((server) => server.id)}
-          onClose={() => setBulk(null)}
+          onClose={() => setBulkOpen(false)}
           onDone={() => {
-            setBulk(null);
+            setBulkOpen(false);
             setChecked(new Set());
           }}
         />
@@ -818,26 +773,18 @@ export function Select({
 }
 
 function BulkDialog({
-  field,
   ids,
   onClose,
   onDone,
 }: {
-  field: "owner_id" | "bo_id" | "status";
   ids: string[];
   onClose: () => void;
   onDone: () => void;
 }) {
   const { lang, t } = useI18n();
   const statuses = serverStatuses(lang);
-  const contacts = useContacts();
   const refresh = useRefresh();
-  const [contact, setContact] = useState("");
-  const title = {
-    owner_id: t("Gán owner", "Assign owner"),
-    bo_id: t("Gán BO", "Assign BO"),
-    status: t("Đổi trạng thái", "Change status"),
-  }[field];
+  const title = t("Đổi trạng thái", "Change status");
   return (
     <Dialog
       title={t(`${title} cho ${ids.length} server`, `${title} for ${ids.length} ${ids.length === 1 ? "server" : "servers"}`)}
@@ -847,35 +794,26 @@ function BulkDialog({
         submit={t("Áp dụng", "Apply")}
         actions={<Button onClick={onClose}>{t("Hủy", "Cancel")}</Button>}
         onSubmit={async (values) => {
-          const change: BulkChange = { ids, [field]: field === "status" ? values.status : contact };
+          const change: BulkChange = { ids, status: values.status as BulkChange["status"] };
           await api("POST", "/servers/bulk", change);
           await refresh();
           toast(t(`Đã cập nhật ${ids.length} server`, `Updated ${ids.length} ${ids.length === 1 ? "server" : "servers"}`));
           onDone();
         }}
       >
-        {field === "status" ? (
-          <SelectField
-            label={t("Trạng thái", "Status")}
-            name="status"
-            hint={t("Server đã dừng vẫn giữ IP cho tới khi bạn thu hồi.", "Retired servers keep their IPs until you release them.")}
-          >
-            {Object.entries(statuses).map(([key, [name]]) => (
+        <SelectField
+          label={t("Trạng thái", "Status")}
+          name="status"
+          hint={t("Server đã dừng vẫn giữ IP cho tới khi bạn thu hồi.", "Retired servers keep their IPs until you release them.")}
+        >
+          {Object.entries(statuses)
+            .filter(([key]) => key !== "maintenance")
+            .map(([key, [name]]) => (
               <option key={key} value={key}>
                 {name}
               </option>
             ))}
-          </SelectField>
-        ) : (
-          <Picker
-            label={field === "owner_id" ? "Owner" : "BO"}
-            name={field}
-            required
-            value={contact}
-            onChange={setContact}
-            options={(contacts.data ?? []).filter((item) => item.active).map((item) => ({ id: item.id, name: item.name, detail: item.email }))}
-          />
-        )}
+        </SelectField>
       </Form>
     </Dialog>
   );

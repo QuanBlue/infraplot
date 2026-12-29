@@ -1,11 +1,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Link } from "react-router";
 import { api } from "../api/client";
 import type { LbListener, ProjectService, ProjectSubnet, ProjectVpc, ServerRow, ServiceDetails, ServiceInput } from "../api/types";
 import { useT } from "../lib/i18n";
 import { Icon } from "./Icon";
+import { SgServersBadge } from "./ProjectCloudNetwork";
 import { toast } from "./toast";
 import { ActionButton, Button, CopyButton, Dialog, Dropdown, Field, Form, IconButton, Pagination, Status, TextField, usePagination } from "./ui";
 
@@ -61,7 +61,7 @@ export function ProjectCloudServices({
   const [edit, setEdit] = useState<{ kind: Kind; record: ProjectService | null } | null>(null);
   const reload = () => client.invalidateQueries({ queryKey: ["project-services", projectId] });
 
-  const serverName = (id: string) => servers.find((s) => s.id === id)?.name ?? "?";
+  const serverById = useMemo(() => new Map(servers.map((s) => [s.id, s])), [servers]);
   const network = (s: ProjectService) => {
     const vpc = vpcs.find((v) => v.id === s.vpc_id)?.name;
     const subnet = subnets.find((n) => n.id === s.subnet_id);
@@ -102,8 +102,8 @@ export function ProjectCloudServices({
         <div className="space-y-1">{network(s)}</div>,
         <div className="space-y-1.5">
           {s.endpoint ? (
-            <div className="flex items-center gap-1.5">
-              <span className="inline-flex w-[44px] flex-none items-center justify-center rounded border border-border bg-subtle px-1 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted">
+            <div className="flex items-center gap-1.5 whitespace-nowrap">
+              <span className="inline-flex min-w-[54px] flex-none items-center justify-center whitespace-nowrap rounded border border-border bg-subtle px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted [overflow-wrap:normal]">
                 VIP
               </span>
               <span className="mono text-[12.5px] font-medium text-text">{s.endpoint}</span>
@@ -113,8 +113,8 @@ export function ProjectCloudServices({
             <span className="text-muted">—</span>
           ) : null}
           {s.public_ip && (
-            <div className="flex items-center gap-1.5">
-              <span className="inline-flex w-[44px] flex-none items-center justify-center rounded border border-accent/25 bg-accent-soft px-1 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-accent">
+            <div className="flex items-center gap-1.5 whitespace-nowrap">
+              <span className="inline-flex min-w-[54px] flex-none items-center justify-center whitespace-nowrap rounded border border-accent/25 bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-accent [overflow-wrap:normal]">
                 Public
               </span>
               <span className="mono text-[12.5px] text-text">{s.public_ip}</span>
@@ -123,38 +123,18 @@ export function ProjectCloudServices({
           )}
         </div>,
         d.listeners.length ? (
-          <div className="space-y-2.5">
+          <div className="space-y-1.5">
             {d.listeners.map((l, i) => {
               const backends = l.server_ids
-                .map((sid) => ({ id: sid, name: serverName(sid) }))
+                .map((sid) => serverById.get(sid))
+                .filter((srv): srv is ServerRow => !!srv)
                 .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
               return (
-                <div key={i} className="space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="mono inline-flex items-center rounded-md border border-border bg-subtle px-2 py-0.5 text-[11.5px] font-semibold text-text">
-                      {l.protocol.toUpperCase()} {l.port} → {l.target_port || l.port}
-                    </span>
-                    {backends.length > 0 && (
-                      <span className="text-[11px] text-muted tabular-nums">
-                        {t(`${backends.length} server`, `${backends.length} ${backends.length === 1 ? "server" : "servers"}`)}
-                      </span>
-                    )}
-                  </div>
-                  {backends.length > 0 ? (
-                    <div className="flex flex-wrap gap-1">
-                      {backends.map((srv) => (
-                        <Link
-                          key={srv.id}
-                          to={`/servers/${srv.id}`}
-                          className="inline-flex items-center rounded border border-border/80 bg-surface px-1.5 py-0.5 text-[11.5px] font-medium text-text no-underline transition-colors hover:border-accent/50 hover:bg-accent-soft/40 hover:text-accent"
-                        >
-                          {srv.name}
-                        </Link>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="text-[11.5px] text-muted">{t("Chưa gắn backend server", "No backend servers")}</div>
-                  )}
+                <div key={i} className="flex flex-wrap items-center gap-2">
+                  <span className="mono inline-flex items-center whitespace-nowrap rounded-md border border-border bg-subtle px-2 py-0.5 text-[11.5px] font-semibold text-text [overflow-wrap:normal]">
+                    {l.protocol.toUpperCase()} {l.port} → {l.target_port || l.port}
+                  </span>
+                  <SgServersBadge servers={backends} />
                 </div>
               );
             })}

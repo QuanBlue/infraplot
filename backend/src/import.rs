@@ -317,8 +317,8 @@ async fn server(user: &User, mut row: Row<'_>) -> ApiResult<()> {
     let project_id = row
         .named_bidx("project", "projects", "code", "SELECT id FROM projects WHERE code_bidx = $1")
         .await?;
-    let owner_id = row.contact("owner").await?.ok_or_else(required("owner"))?;
-    let bo_id = row.contact("bo").await?.ok_or_else(required("bo"))?;
+    let owner_id = row.contact("owner").await?;
+    let bo_id = row.contact("bo").await?;
     let addresses: Vec<String> = row
         .get("ips")
         .split([',', ';', ' '])

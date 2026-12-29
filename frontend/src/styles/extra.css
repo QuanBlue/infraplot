@@ -86,16 +86,16 @@
     overflow-y: auto;
     align-items: flex-start;
   }
-  .shell-main > .layout:not(:has(.panel--fill)) > .layout-split {
+  .shell-main > .layout:not(:has(.panel--fill, .proj-shell--detail)) > .layout-split {
     min-height: 100%;
     height: auto;
     align-items: flex-start;
   }
-  .shell-main > .layout:has(.panel--fill) {
+  .shell-main > .layout:has(.panel--fill, .proj-shell--detail) {
     overflow: hidden;
     align-items: stretch;
   }
-  .shell-main > .layout:has(.panel--fill) > .layout-split {
+  .shell-main > .layout:has(.panel--fill, .proj-shell--detail) > .layout-split {
     height: 100%;
     min-height: 0;
   }
@@ -143,13 +143,37 @@
   }
   .app--shell .topbar {
     display: grid;
-    grid-template-columns: 1fr minmax(240px, 420px) 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(220px, 400px) minmax(0, 1fr);
     align-items: center;
     min-height: 56px;
     padding: 10px 20px;
     gap: 12px;
     background: color-mix(in srgb, var(--color-surface) 94%, var(--color-accent-soft));
     border-bottom: 1px solid color-mix(in srgb, var(--color-accent) 10%, var(--color-border));
+  }
+  @media (max-width: 1120px) {
+    .app--shell .topbar {
+      grid-template-columns: minmax(0, 1fr) minmax(140px, 260px) auto;
+      padding: 10px 14px;
+      gap: 10px;
+    }
+    .app--shell .topbar-search .shortcut {
+      display: none;
+    }
+  }
+  @media (max-width: 720px) {
+    .app--shell .topbar {
+      grid-template-columns: minmax(0, 1fr) auto auto;
+      gap: 8px;
+    }
+    .app--shell .topbar-search {
+      width: 36px;
+      padding: 0;
+      justify-content: center;
+    }
+    .app--shell .topbar-search > span {
+      display: none;
+    }
   }
   .topbar-right .btn {
     border: 0;
@@ -503,6 +527,7 @@
   .subnav {
     display: flex;
     flex-direction: column;
+    max-width: 100%;
     gap: 14px;
     padding: 12px 10px;
     background: var(--color-surface);
@@ -581,6 +606,7 @@
   }
   @media (max-width: 767px) {
     .subnav {
+      flex: none;
       flex-direction: row;
       gap: 4px;
       padding: 4px 0;
@@ -1123,7 +1149,7 @@
       overflow: visible;
     }
     .shell-main > .layout,
-    .shell-main > .layout:has(.panel--fill) {
+    .shell-main > .layout:has(.panel--fill, .proj-shell--detail) {
       overflow: visible;
       padding: 12px !important;
     }
@@ -1874,6 +1900,7 @@
   @media (min-width: 820px) {
     .auth-stage {
       min-height: 100%;
+      overflow: hidden;
     }
   }
   .auth-stage__dots {
@@ -1962,8 +1989,8 @@
     flex-direction: column;
     align-items: stretch;
     justify-content: flex-start;
-    gap: 16px;
-    padding: 24px 26px;
+    gap: 14px;
+    padding: 22px 26px;
     border-radius: 16px;
     border: 1px solid var(--color-border);
     background: var(--color-surface);
@@ -1971,7 +1998,7 @@
   }
   @media (min-width: 820px) {
     .auth-card {
-      height: min(636px, calc(100dvh - 104px));
+      height: min(696px, calc(100dvh - 88px));
       overflow: hidden;
     }
   }
@@ -1980,10 +2007,17 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 12px;
     overflow-y: auto;
     overscroll-behavior: contain;
-    scrollbar-width: thin;
+    scrollbar-width: none;
+  }
+  .auth-card__body::-webkit-scrollbar {
+    display: none;
+  }
+  .auth-card .input,
+  .auth-card .dd-trigger {
+    height: 38px;
   }
   .auth-card__brand {
     flex: none;
@@ -2590,6 +2624,125 @@
   .proj-shell .profile-card {
     border-radius: 10px;
   }
+  .proj-body {
+    container-type: inline-size;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .proj-body > * {
+    flex: none;
+  }
+  .vuln-filters > input {
+    max-width: 100%;
+  }
+  /* Only project detail pins the header. Server detail and the editor share .proj-shell. */
+  @media (min-width: 860px) {
+    .proj-shell--detail {
+      height: 100%;
+      min-height: 0;
+      padding-bottom: 0;
+      overflow: hidden;
+    }
+    .proj-shell--detail > .proj-body {
+      flex: 1 1 0;
+      min-height: 0;
+      overflow-y: auto;
+      scrollbar-gutter: stable;
+      padding: 2px 2px 12px;
+    }
+    .subnav.self-start {
+      min-height: 0;
+      max-height: 100%;
+      overflow-y: auto;
+    }
+    .vuln-filters > :is(input, div:has(.dd-trigger)) {
+      max-width: calc(50% - 4px);
+    }
+  }
+  @media (min-width: 860px) and (max-height: 740px) {
+    .proj-shell--detail .proj-head-card__top {
+      padding-block: 10px;
+    }
+    .proj-shell--detail .proj-head-card__tabs,
+    .proj-shell--detail .proj-head-card__tabs .tab {
+      padding-block: 4px;
+    }
+    .proj-shell--detail .pagination-bar {
+      padding-top: 0;
+      gap: 4px;
+    }
+    .proj-shell--detail .vuln-filters :is(.input, .dd-trigger) {
+      height: 30px;
+      font-size: 12px;
+    }
+    @container project-content (width < 740px) {
+      .vuln-filters {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+      .vuln-filters > :is(input, div:has(.dd-trigger)) {
+        max-width: 100%;
+      }
+      .vuln-filters > .vuln-summary {
+        grid-column: 1 / -1;
+      }
+      .vuln-filters:has(+ .vuln-bulk) {
+        display: none;
+      }
+    }
+  }
+  @media (760px < width < 860px) {
+    .shell-main > .layout:has(.proj-shell--detail, .vuln-list) {
+      overflow: auto;
+      scrollbar-gutter: stable;
+    }
+  }
+  @media (width < 860px) {
+    .shell-main > .layout:has(.proj-shell--detail, .vuln-list) > .layout-split {
+      width: 100%;
+      height: auto;
+      min-height: 100%;
+    }
+    :is(.proj-shell--detail, .vuln-list) .panel.panel--fill {
+      height: auto;
+      overflow: visible;
+    }
+    :is(.proj-shell--detail, .vuln-list) .panel--fill .table-scroll {
+      flex: auto;
+    }
+    /* Embedded domain rows should follow the page even when the standalone list is capped. */
+    .proj-shell--detail .panel--fill > .table-scroll {
+      max-height: none !important;
+    }
+  }
+  /* Leave room for the table and its filters when a detail drawer is open. */
+  .proj-shell--detail,
+  .vuln-list {
+    container: project-content / inline-size;
+  }
+  .proj-shell--detail > .quick-panel {
+    position: fixed;
+    inset: 72px 16px 16px auto;
+    overflow: auto;
+    z-index: 15;
+  }
+  @container project-content (width < 1140px) {
+    .quick-panel {
+      position: fixed;
+      inset: 72px 16px 16px auto;
+      overflow: auto;
+      z-index: 15;
+    }
+  }
+  @media (max-width: 1180px) {
+    :is(.proj-shell--detail, .vuln-list) .quick-panel {
+      position: fixed;
+      inset: 0;
+      z-index: 15;
+      overflow: auto;
+    }
+  }
   /* Shared theme-synced Breadcrumb integrated into Headerbar */
   .app-crumb {
     display: inline-flex;
@@ -2788,6 +2941,27 @@
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 10px;
   }
+  .proj-body > .proj-stats {
+    grid-auto-rows: 1fr;
+  }
+  @container (min-width: 980px) {
+    .proj-body > .proj-stats {
+      grid-template-columns: 1fr 1.75fr 1fr 1.1fr;
+    }
+  }
+  @container (width < 980px) {
+    .proj-body > .proj-stats {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .proj-body > .proj-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  @container (width < 660px) {
+    .proj-body > .proj-stats {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
   .proj-stat {
     position: relative;
     background: var(--color-surface);
@@ -2862,6 +3036,32 @@
     font-size: 11.5px;
     line-height: 16px;
     color: var(--color-text-muted);
+  }
+  .proj-stat__metrics {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    container-type: inline-size;
+  }
+  .proj-stat__metrics > * {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
+  .proj-stat__metrics > * + * {
+    border-left: 1px solid var(--color-border);
+  }
+  .proj-stat__metrics:has(> :nth-child(4)) .proj-stat__val {
+    font-size: clamp(15px, 5.5cqi, 20px);
+  }
+  .proj-stat__metrics > button {
+    cursor: pointer;
+  }
+  .proj-stat__metrics > button:is(:hover, :focus-visible) :is(.proj-stat__val, .proj-stat__sub) {
+    color: var(--color-accent);
   }
   /* Rich Sidebar-matched dark brand KPI strip (used on Overview where there is no hero banner) */
   .proj-stats--brand .proj-stat {
@@ -3634,8 +3834,7 @@ dialog.sheet.person-dialog { width: 570px; overflow: hidden; }
 .person-links .tab-line { display: none; }
 .person-links .tab:hover { color: var(--color-text); background: var(--color-accent-soft); }
 .person-links .tab.is-active { color: var(--color-accent); background: var(--color-surface); box-shadow: var(--shadow-card); font-weight: 600; }
-.person-links .tab span, .person-badges span { font-size: 12px; border-radius: 6px; padding: 1px 6px; background: var(--color-accent-soft); color: var(--color-text-muted); }
-.person-links .tab.is-active span { background: var(--color-accent); color: var(--color-surface); }
+.person-badges span { font-size: 12px; border-radius: 6px; padding: 1px 6px; background: var(--color-accent-soft); color: var(--color-text-muted); }
 .person-resources {
   flex: 1;
   min-height: 0;

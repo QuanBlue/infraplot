@@ -45,7 +45,7 @@ export function Projects() {
 
   const { sorted, sort, toggle: toggleSort } = useSort(
     found,
-    (project, key: "name" | "code" | "category" | "servers" | "owner" | "bo" | "maps" | "updated_at") => project[key],
+    (project, key: "name" | "code" | "category" | "servers" | "domains" | "owner" | "bo" | "maps" | "updated_at") => project[key],
   );
   const paged = usePagination(sorted, 25);
 
@@ -123,6 +123,7 @@ export function Projects() {
         </td>
       )}
       <td>{project.servers}</td>
+      <td>{project.domains}</td>
       <td>
         {project.owner ? <ProfileHover contactId={project.owner_id} projectId={project.id} name={project.owner} /> : <Status tone="warn">{t("Chưa có", "Unassigned")}</Status>}
         {project.pm && <div className="truncate text-[12px] text-muted">PM · <ProfileHover contactId={project.pm_id} projectId={project.id} name={project.pm} /></div>}
@@ -258,22 +259,24 @@ export function Projects() {
           if (useGroups) {
             return (
               <div className="table-scroll scroll-hover">
-                <table className="table min-w-[720px]">
+                <table className="table min-w-[980px]">
                   <thead>
                     <tr>
-                      <th className="w-[28%]">{t("Dự án", "Project")}</th>
-                      <th className="w-[18%]">{t("Mã", "Code")}</th>
-                      <th className="w-[7%]">{t("Server", "Servers")}</th>
+                      <th className="w-[24%]">{t("Dự án", "Project")}</th>
+                      <th className="w-[13%]">{t("Mã", "Code")}</th>
+                      <th className="w-[80px]">{t("Server", "Servers")}</th>
+                      <th className="w-[80px]">{t("Tên miền", "Domains")}</th>
                       <th>Owner</th>
                       <th>{t("BO hạ tầng", "Infra BO")}</th>
-                      <th className="w-[9%]">{t("Server map", "Server maps")}</th>
-                      <th className="w-[8%]">{t("Cập nhật", "Updated")}</th>
+                      <th className="w-[104px]">{t("Server map", "Server maps")}</th>
+                      <th className="w-[100px]">{t("Cập nhật", "Updated")}</th>
                       <th className="w-[72px]" aria-label={t("Thao tác", "Actions")} />
                     </tr>
                   </thead>
                   {grouped.map((g) => {
                     const isClosed = collapsed.has(g.key);
                     const totalServers = g.items.reduce((sum, p) => sum + p.servers, 0);
+                    const totalDomains = g.items.reduce((sum, p) => sum + p.domains, 0);
                     return (
                       <tbody key={g.key}>
                         <tr
@@ -289,7 +292,7 @@ export function Projects() {
                           }}
                           className="cursor-pointer select-none bg-subtle transition-colors hover:bg-hover"
                         >
-                          <td colSpan={8} className="!h-auto !py-2 !px-3">
+                          <td colSpan={9} className="!h-auto !py-2 !px-3">
                             <div className="flex items-center justify-between gap-3">
                               <div className="flex min-w-0 items-center gap-2">
                                 <Icon
@@ -304,6 +307,8 @@ export function Projects() {
                               </div>
                               <span className="flex-none text-[11.5px] text-muted tabular-nums">
                                 {t(`${totalServers} server`, `${totalServers} ${totalServers === 1 ? "server" : "servers"}`)}
+                                {" · "}
+                                {t(`${totalDomains} tên miền`, `${totalDomains} ${totalDomains === 1 ? "domain" : "domains"}`)}
                               </span>
                             </div>
                           </td>
@@ -320,17 +325,18 @@ export function Projects() {
           return (
             <>
               <div className="table-scroll scroll-hover">
-                <table className="table min-w-[740px]">
+                <table className="table min-w-[1100px]">
                   <thead>
                     <tr>
-                      <SortTh col="name" sort={sort} onSort={toggleSort} className="w-[25%]">{t("Dự án", "Project")}</SortTh>
-                      <SortTh col="code" sort={sort} onSort={toggleSort} className="w-[17%]">{t("Mã", "Code")}</SortTh>
-                      <SortTh col="category" sort={sort} onSort={toggleSort} className="w-[12%]">{t("Nhóm", "Group")}</SortTh>
-                      <SortTh col="servers" sort={sort} onSort={toggleSort} className="w-[6%]">{t("Server", "Servers")}</SortTh>
+                      <SortTh col="name" sort={sort} onSort={toggleSort} className="w-[20%]">{t("Dự án", "Project")}</SortTh>
+                      <SortTh col="code" sort={sort} onSort={toggleSort} className="w-[12%]">{t("Mã", "Code")}</SortTh>
+                      <SortTh col="category" sort={sort} onSort={toggleSort} className="w-[10%]">{t("Nhóm", "Group")}</SortTh>
+                      <SortTh col="servers" sort={sort} onSort={toggleSort} className="w-[92px]">{t("Server", "Servers")}</SortTh>
+                      <SortTh col="domains" sort={sort} onSort={toggleSort} className="w-[92px]">{t("Tên miền", "Domains")}</SortTh>
                       <SortTh col="owner" sort={sort} onSort={toggleSort}>Owner</SortTh>
                       <SortTh col="bo" sort={sort} onSort={toggleSort}>{t("BO hạ tầng", "Infra BO")}</SortTh>
-                      <SortTh col="maps" sort={sort} onSort={toggleSort} className="w-[8%]">{t("Server map", "Server maps")}</SortTh>
-                      <SortTh col="updated_at" sort={sort} onSort={toggleSort} className="w-[8%]">{t("Cập nhật", "Updated")}</SortTh>
+                      <SortTh col="maps" sort={sort} onSort={toggleSort} className="w-[120px]">{t("Server map", "Server maps")}</SortTh>
+                      <SortTh col="updated_at" sort={sort} onSort={toggleSort} className="w-[100px]">{t("Cập nhật", "Updated")}</SortTh>
                       <th className="w-[44px]" aria-label={t("Cài đặt", "Settings")} />
                     </tr>
                   </thead>

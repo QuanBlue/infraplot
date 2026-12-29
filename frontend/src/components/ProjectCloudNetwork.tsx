@@ -717,8 +717,8 @@ export function ProjectCloudNetwork({ project, editable }: { project: ProjectRow
                         value={sgDirTab[sg.id] ?? "inbound"}
                         onChange={(dir) => setSgDirTab((prev) => ({ ...prev, [sg.id]: dir }))}
                         items={[
-                          ["inbound", `Inbound (${inbound.length})`],
-                          ["outbound", `Outbound (${outbound.length})`],
+                          ["inbound", "Inbound", inbound.length],
+                          ["outbound", "Outbound", outbound.length],
                         ]}
                       />
                       {(sgDirTab[sg.id] ?? "inbound") === "inbound" ? (
@@ -1259,8 +1259,8 @@ function SecurityGroupDialog({
                 paged.setPage(0);
               }}
               items={[
-                ["inbound", `Inbound (${inboundCount})`],
-                ["outbound", `Outbound (${outboundCount})`],
+                ["inbound", "Inbound", inboundCount],
+                ["outbound", "Outbound", outboundCount],
               ]}
             />
             <div className="flex flex-wrap items-center gap-2">
@@ -1550,7 +1550,7 @@ function SecurityGroupRulesTable({
   );
 }
 
-function SgServersBadge({ servers }: { servers: ServerRow[] }) {
+export function SgServersBadge({ servers }: { servers: ServerRow[] }) {
   const t = useT();
   const [hoverOpen, setHoverOpen] = useState(false);
   const [pinned, setPinned] = useState(false);

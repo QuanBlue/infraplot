@@ -295,6 +295,7 @@ fn default_signature(c: &MailConfig, title: &str) -> Signature {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn send(
     state: &AppState,
     row: &Stored,
@@ -315,21 +316,28 @@ async fn send(
     if content.signature.is_none() {
         content.signature = Some(default_signature(&c, sig_title));
     }
-    let (theme_color, icon_version): (String, i32) =
-        sqlx::query_as("SELECT theme_color, icon_version FROM app_settings WHERE id = 1")
+    let (theme_color, icon_data, icon_mime): (String, Option<Vec<u8>>, Option<String>) =
+        sqlx::query_as("SELECT theme_color, icon_data, icon_mime FROM app_settings WHERE id = 1")
             .fetch_optional(&state.db)
             .await?
-            .unwrap_or_else(|| ("monochrome".into(), 0));
-    let custom_logo_url = if icon_version > 0 && !c.site_url.is_empty() {
-        Some(format!("{}/api/v1/settings/icon?v={icon_version}", c.site_url.trim_end_matches('/')))
-    } else {
-        None
+            .unwrap_or_else(|| ("monochrome".into(), None, None));
+    let inline_logo = match (icon_data, icon_mime) {
+        (Some(bytes), Some(mime))
+            if !bytes.is_empty()
+                && matches!(
+                    mime.as_str(),
+                    "image/png" | "image/jpeg" | "image/webp" | "image/gif"
+                ) =>
+        {
+            (bytes, mime)
+        }
+        _ => (template::DEFAULT_LOGO_PNG.to_vec(), "image/png".into()),
     };
-    let brand = Brand::from_theme(&theme_color, custom_logo_url);
+    let brand = Brand::from_theme(&theme_color, Some(format!("cid:{}", template::LOGO_CID)));
     let password = state
         .cipher
         .decrypt_opt(&format!("mailboxes.password:{}", row.id), row.password.as_deref())?;
-    let result = smtp::send(&c, password, to, subject, &brand, &content).await;
+    let result = smtp::send(&c, password, to, subject, &brand, Some(inline_logo), &content).await;
     let id = Uuid::now_v7();
     // Never persist the message, OTP, password or an SMTP response containing private details.
     if let Err(e) = sqlx::query(

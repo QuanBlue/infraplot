@@ -1,4 +1,3 @@
-import { ProfileHover } from "../components/ProfileCard";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
@@ -356,8 +355,6 @@ function OverviewTab({ detail: { server, disks }, editable }: { detail: Detail; 
               </Link>
             </Row>
             <Row label={t("Chức năng", "Role")}>{server.role}</Row>
-            <Row label="Owner"><ProfileHover contactId={server.owner_id} projectId={server.project_id} name={server.owner} /></Row>
-            <Row label="BO"><ProfileHover contactId={server.bo_id} projectId={server.project_id} name={server.bo} /></Row>
             <Row label={t("Ngày thêm", "Added")}>{date(server.created_at)}</Row>
             <Row label={t("Rà soát gần nhất", "Last reviewed")}>{date(server.reviewed_at)}</Row>
             <Row label={t("Hạn rà soát tới", "Next review due")}>

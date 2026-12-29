@@ -1,4 +1,3 @@
-import { ProfileHover } from "./ProfileCard";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { api } from "../api/client";
@@ -172,8 +171,6 @@ export function ServerPanel({ server, issues, onClose }: { server: ServerRow; is
             {server.project_name}
           </Link>
         </Row>
-        <Row label="Owner"><ProfileHover contactId={server.owner_id} projectId={server.project_id} name={server.owner} /></Row>
-        <Row label="BO"><ProfileHover contactId={server.bo_id} projectId={server.project_id} name={server.bo} /></Row>
         {server.os && <Row label="OS">{server.os}</Row>}
         {server.services && (
           <Row label={t("Dịch vụ đang chạy", "Running services")}>

@@ -8,6 +8,9 @@
 //!   table-based monogram badge, key-value detail rows, monospace credential/OTP box,
 //!   triple-styled CTA button with plain-text URL fallback, and corporate signature block.
 
+pub(super) const LOGO_CID: &str = "infraplot-logo";
+pub(super) const DEFAULT_LOGO_PNG: &[u8] = include_bytes!("logo.png");
+
 const BACKGROUND: &str = "#f7f8fa";
 const SURFACE: &str = "#ffffff";
 const BORDER: &str = "#e2e5eb";
@@ -22,7 +25,7 @@ pub(super) struct Brand {
     pub primary: String,
     pub dark: String,
     pub tint: String,
-    pub custom_logo_url: Option<String>,
+    pub logo_src: Option<String>,
 }
 
 fn mix(rgb: (u8, u8, u8), base: u8, weight: f32) -> String {
@@ -32,30 +35,43 @@ fn mix(rgb: (u8, u8, u8), base: u8, weight: f32) -> String {
     format!("#{:02x}{:02x}{:02x}", ch(rgb.0), ch(rgb.1), ch(rgb.2))
 }
 
+fn parse_hex(hex: &str) -> Option<(u8, u8, u8)> {
+    let digits = hex.strip_prefix('#')?;
+    if digits.len() != 6 {
+        return None;
+    }
+    Some((
+        u8::from_str_radix(&digits[0..2], 16).ok()?,
+        u8::from_str_radix(&digits[2..4], 16).ok()?,
+        u8::from_str_radix(&digits[4..6], 16).ok()?,
+    ))
+}
+
 impl Brand {
     /// Resolves `app_settings.theme_color` (preset name or `#RRGGBB`)
-    /// into email-safe `(primary, dark, tint)` colours matching `appearance.ts`.
-    pub fn from_theme(theme_color: &str, custom_logo_url: Option<String>) -> Self {
+    /// into email-safe `(primary, dark, tint)` colours matching `appearance.ts`,
+    /// where `tint` is a clearly tinted, soft pastel wash of the chosen theme colour.
+    pub fn from_theme(theme_color: &str, logo_src: Option<String>) -> Self {
         let key = theme_color.trim().to_lowercase();
         let preset = match key.as_str() {
-            "monochrome" => Some(("#18181b", "#09090b", "#f4f4f6")),
-            "slate" => Some(("#475569", "#334155", "#f1f5f9")),
-            "navy" => Some(("#1e40af", "#1e3a8a", "#eff6ff")),
-            "cobalt" => Some(("#2563eb", "#1d4ed8", "#eff6ff")),
-            "sky" => Some(("#0284c7", "#0369a1", "#f0f9ff")),
-            "cyan" => Some(("#0891b2", "#0e7490", "#ecfeff")),
-            "teal" => Some(("#0d9488", "#0f766e", "#f0fdfa")),
-            "emerald" => Some(("#059669", "#047857", "#ecfdf5")),
-            "forest" => Some(("#15803d", "#166534", "#f0fdf4")),
-            "indigo" => Some(("#4f46e5", "#4338ca", "#eef2ff")),
-            "violet" => Some(("#7c3aed", "#6d28d9", "#f5f3ff")),
-            "purple" => Some(("#9333ea", "#7e22ce", "#faf5ff")),
-            "fuchsia" => Some(("#c026d3", "#a21caf", "#fdf4ff")),
-            "rose" => Some(("#e11d48", "#be123c", "#fff1f2")),
-            "crimson" => Some(("#dc2626", "#b91c1c", "#fef2f2")),
-            "orange" => Some(("#ea580c", "#c2410c", "#fff7ed")),
-            "amber" => Some(("#d97706", "#b45309", "#fffbeb")),
-            "bronze" => Some(("#a16207", "#854d0e", "#fefce8")),
+            "monochrome" => Some(("#18181b", "#09090b", "#eceef2")),
+            "slate" => Some(("#475569", "#334155", "#e8edf4")),
+            "navy" => Some(("#1e40af", "#1e3a8a", "#e6ecfa")),
+            "cobalt" => Some(("#2563eb", "#1d4ed8", "#e7f0fd")),
+            "sky" => Some(("#0284c7", "#0369a1", "#e4f4fc")),
+            "cyan" => Some(("#0891b2", "#0e7490", "#e4f6f9")),
+            "teal" => Some(("#0d9488", "#0f766e", "#e5f6f4")),
+            "emerald" => Some(("#059669", "#047857", "#e5f6f0")),
+            "forest" => Some(("#15803d", "#166534", "#e7f4ec")),
+            "indigo" => Some(("#4f46e5", "#4338ca", "#ecebfd")),
+            "violet" => Some(("#7c3aed", "#6d28d9", "#f1eafd")),
+            "purple" => Some(("#9333ea", "#7e22ce", "#f4eafd")),
+            "fuchsia" => Some(("#c026d3", "#a21caf", "#f9eafb")),
+            "rose" => Some(("#e11d48", "#be123c", "#fde8ed")),
+            "crimson" => Some(("#dc2626", "#b91c1c", "#fceaea")),
+            "orange" => Some(("#ea580c", "#c2410c", "#fdf0e7")),
+            "amber" => Some(("#d97706", "#b45309", "#fcf3e4")),
+            "bronze" => Some(("#a16207", "#854d0e", "#f7f1e3")),
             _ => None,
         };
         if let Some((primary, dark, tint)) = preset {
@@ -63,30 +79,18 @@ impl Brand {
                 primary: primary.into(),
                 dark: dark.into(),
                 tint: tint.into(),
-                custom_logo_url,
+                logo_src,
             };
         }
-        if let Some(hex) = key.strip_prefix('#')
-            && hex.len() == 6
-            && let (Ok(r), Ok(g), Ok(b)) = (
-                u8::from_str_radix(&hex[0..2], 16),
-                u8::from_str_radix(&hex[2..4], 16),
-                u8::from_str_radix(&hex[4..6], 16),
-            )
-        {
+        if let Some(rgb) = parse_hex(&key) {
             return Self {
-                primary: mix((r, g, b), 0, 0.88),
-                dark: mix((r, g, b), 0, 0.72),
-                tint: mix((r, g, b), 255, 0.08),
-                custom_logo_url,
+                primary: mix(rgb, 0, 0.88),
+                dark: mix(rgb, 0, 0.72),
+                tint: mix(rgb, 255, 0.11),
+                logo_src,
             };
         }
-        Self {
-            primary: "#18181b".into(),
-            dark: "#09090b".into(),
-            tint: "#f4f4f6".into(),
-            custom_logo_url,
-        }
+        Self { primary: "#18181b".into(), dark: "#09090b".into(), tint: "#eceef2".into(), logo_src }
     }
 }
 
@@ -149,10 +153,10 @@ fn escape(value: &str) -> String {
 
 fn icon_html(brand: &Brand, size: u32, invert: bool) -> String {
     let radius = (size / 4).max(4);
-    if let Some(url) = &brand.custom_logo_url {
+    if let Some(src) = &brand.logo_src {
         let img = format!(
             r#"<img src="{}" width="{size}" height="{size}" alt="InfraPlot" style="display:block;width:{size}px;height:{size}px;border-radius:{radius}px;object-fit:cover;">"#,
-            escape(url)
+            escape(src)
         );
         if invert {
             return format!(
@@ -409,14 +413,12 @@ mod tests {
             }),
             footer: "Email tự động từ InfraPlot.".into(),
         };
-        let brand = Brand::from_theme(
-            "#7c3aed",
-            Some("https://infra.example.com/api/v1/settings/icon?v=2".into()),
-        );
+        let brand = Brand::from_theme("#7c3aed", Some(format!("cid:{LOGO_CID}")));
         let (text, html) = render(&brand, &content);
         assert!(html.contains(&brand.primary));
-        assert!(html.contains("/api/v1/settings/icon?v=2"));
+        assert!(html.contains("cid:infraplot-logo"));
         assert_eq!(Brand::from_theme("crimson", None).primary, "#dc2626");
+        assert_eq!(Brand::from_theme("crimson", None).tint, "#fceaea");
         assert!(text.contains("265240"));
         assert!(html.contains("265240"));
         assert!(!html.contains("<script>"));

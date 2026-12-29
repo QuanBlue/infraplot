@@ -37,7 +37,18 @@ export function Users() {
 function Views({ value, onChange }: { value: "users" | "groups" | "inbox"; onChange: (value: "users" | "groups" | "inbox") => void }) {
   const t = useT();
   const pending = useInbox().data?.filter(r => r.status === "pending").length;
-  return <Tabs label={t("Người dùng và quyền", "Users and permissions")} value={value} onChange={onChange} items={[["users", t("Người dùng", "Users")], ["groups", t("Phân quyền", "Permissions")], ["inbox", t("Hộp thư", "Inbox") + (pending ? ` (${pending})` : "")]]} />;
+  return (
+    <Tabs
+      label={t("Người dùng và quyền", "Users and permissions")}
+      value={value}
+      onChange={onChange}
+      items={[
+        ["users", t("Người dùng", "Users")],
+        ["groups", t("Phân quyền", "Permissions")],
+        ["inbox", t("Hộp thư", "Inbox"), pending || undefined],
+      ]}
+    />
+  );
 }
 
 function AccountState({ account }: { account: AccountRow }) {

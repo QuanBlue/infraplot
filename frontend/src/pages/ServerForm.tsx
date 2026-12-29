@@ -6,7 +6,6 @@ import { ApiError, api } from "../api/client";
 import {
   type Saved,
   useCatalog,
-  useContacts,
   useIps,
   useNetworks,
   usePrefixes,
@@ -14,7 +13,7 @@ import {
   useRefresh,
   useServers,
 } from "../api/queries";
-import type { AssignedIp, CatalogItem, CatalogKind, Contact, DiskKind, ProjectSecurityGroup, ProjectServerGroup, ProjectVpc, ServerDetail, ServerDisk, ServerInput } from "../api/types";
+import type { AssignedIp, CatalogItem, CatalogKind, DiskKind, ProjectSecurityGroup, ProjectServerGroup, ProjectVpc, ServerDetail, ServerDisk, ServerInput } from "../api/types";
 import { Icon, type IconName } from "../components/Icon";
 import { Picker } from "../components/Picker";
 import { serverRoleIcon, useServer } from "../components/ServerPanel";
@@ -61,8 +60,8 @@ const EMPTY: Draft = {
   vmid: "",
   source_id: "",
   project_id: "",
-  owner_id: "",
-  bo_id: "",
+  owner_id: null,
+  bo_id: null,
   role_id: "",
   location_id: null,
   environment: "production",
@@ -229,12 +228,10 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
   const [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [prefix, setPrefix] = useState("");
-  const [section, setSection] = useState<"general" | "network" | "ownership" | "specs" | "deps">("general");
+  const [section, setSection] = useState<"general" | "network" | "specs" | "deps">("general");
 
-  const { canEditCatalogKind, canEditServers, can } = useMe();
-  const canEditContacts = can("projects.edit") || can("servers.edit") || can("assets.edit");
+  const { canEditCatalogKind, canEditServers } = useMe();
   const projects = useProjects();
-  const contacts = useContacts();
   const roles = useCatalog("server_role");
   const sources = useCatalog("source");
   const locations = useCatalog("location");
@@ -297,12 +294,10 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
   const missingBySection = {
     general: [draft.name, draft.project_id, draft.role_id, draft.source_id, cloud ? draft.vmid : "-"].filter((v) => !v).length,
     network: [draft.ips.some((ip) => ip.address.trim())].filter((v) => !v).length,
-    ownership: [draft.owner_id, draft.bo_id].filter((v) => !v).length,
   };
 
   const sectionForField = (field: string): typeof section => {
     if (["ips", "vpc_id", "security_group_ids", "vip_ip", "elastic_ip", "elastic_ip_id", "ports"].includes(field)) return "network";
-    if (["owner_id", "bo_id", "review_months"].includes(field)) return "ownership";
     if (["os", "services", "cpu", "ram_gb", "disk_gb", "bandwidth", "bandwidth_mbps", "zone", "gpu", "gpu_ram_gb", "disks", "access", "note"].includes(field)) return "specs";
     if (field === "depends_on") return "deps";
     return "general";
@@ -318,11 +313,6 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
     if (missingBySection.network > 0 && section !== "network") {
       setSection("network");
       toast(t("Vui lòng khai báo ít nhất 1 địa chỉ IP trong Mạng.", "Please add at least 1 IP address in Network."));
-      return;
-    }
-    if (missingBySection.ownership > 0 && section !== "ownership") {
-      setSection("ownership");
-      toast(t("Vui lòng chọn Owner và BO trong Phụ trách.", "Please select Owner and BO in Ownership."));
       return;
     }
     if (bandwidthError) {
@@ -371,15 +361,6 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
 
   const fieldError = error instanceof ApiError ? error : null;
   const inForm = !!fieldError?.field && !["definition", "contact"].includes(fieldError.field);
-  const people = (contacts.data ?? [])
-    .filter((item) => item.active || item.id === draft.owner_id || item.id === draft.bo_id)
-    .map((item) => ({ id: item.id, name: item.name, detail: item.email || item.department }));
-  const addPerson = async (name: string) => {
-    const contact: Contact = { kind: "person", name, email: "", phone: "", department: "", active: true };
-    const saved = await api<Saved<Contact>>("POST", "/contacts", contact);
-    await contacts.refetch();
-    return saved.id;
-  };
   const addItem = (kind: CatalogKind, reload: () => Promise<unknown>) => async (name: string) => {
     const item: CatalogItem = { kind, name, cloud: false, active: true };
     const saved = await api<Saved<CatalogItem>>("POST", "/catalog", item);
@@ -431,16 +412,6 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
       label: t("Mạng & IP", "Network & IP"),
       badge: missingBySection.network ? (
         <span className="text-[11px] font-medium text-warn">{missingBySection.network}</span>
-      ) : (
-        <Icon name="check" size={13} className="text-ok" />
-      ),
-    },
-    {
-      key: "ownership",
-      icon: "user",
-      label: t("Phụ trách", "Ownership"),
-      badge: missingBySection.ownership ? (
-        <span className="text-[11px] font-medium text-warn">{missingBySection.ownership}</span>
       ) : (
         <Icon name="check" size={13} className="text-ok" />
       ),
@@ -627,11 +598,13 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
                   value={draft.status}
                   onChange={(event) => change({ status: event.target.value as Draft["status"] })}
                 >
-                  {Object.entries(statuses).map(([key, [name]]) => (
-                    <option key={key} value={key}>
-                      {name}
-                    </option>
-                  ))}
+                  {Object.entries(statuses)
+                    .filter(([key]) => key !== "maintenance")
+                    .map(([key, [name]]) => (
+                      <option key={key} value={key}>
+                        {name}
+                      </option>
+                    ))}
                 </SelectField>
                 <SelectField
                   label={t("Nguồn", "Source")}
@@ -671,6 +644,18 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
                   options={items(locations.data, draft.location_id)}
                   onCreate={canEditCatalogKind("location") ? addItem("location", locations.refetch) : undefined}
                 />
+                <SelectField
+                  label={t("Chu kỳ rà soát", "Review cycle")}
+                  name="review_months"
+                  value={draft.review_months}
+                  onChange={(event) => change({ review_months: Number(event.target.value) })}
+                >
+                  {[...new Set([1, 3, 6, 12, draft.review_months ?? 3])].sort((a, b) => a - b).map((months) => (
+                    <option key={months} value={months}>
+                      {t(`${months} tháng`, `${months} ${months === 1 ? "month" : "months"}`)}
+                    </option>
+                  ))}
+                </SelectField>
               </div>
             </Section>
             )}
@@ -847,42 +832,6 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
                     </p>
                   )}
                 </Rows>
-              </div>
-            </Section>
-            )}
-            {section === "ownership" && (
-            <Section title={t("Phụ trách", "Ownership")}>
-              <div className="form-grid">
-                <Picker
-                  label="Owner"
-                  name="owner_id"
-                  required
-                  value={draft.owner_id}
-                  onChange={(value) => change({ owner_id: value })}
-                  options={people}
-                  onCreate={canEditContacts ? addPerson : undefined}
-                />
-                <Picker
-                  label="BO"
-                  name="bo_id"
-                  required
-                  value={draft.bo_id}
-                  onChange={(value) => change({ bo_id: value })}
-                  options={people}
-                  onCreate={canEditContacts ? addPerson : undefined}
-                />
-                <SelectField
-                  label={t("Chu kỳ rà soát", "Review cycle")}
-                  name="review_months"
-                  value={draft.review_months}
-                  onChange={(event) => change({ review_months: Number(event.target.value) })}
-                >
-                  {[...new Set([1, 3, 6, 12, draft.review_months ?? 3])].sort((a, b) => a - b).map((months) => (
-                    <option key={months} value={months}>
-                      {t(`${months} tháng`, `${months} ${months === 1 ? "month" : "months"}`)}
-                    </option>
-                  ))}
-                </SelectField>
               </div>
             </Section>
             )}

@@ -18,6 +18,7 @@ import {
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ApiError, api } from "../api/client";
 import type { Me, NextStep, RecoveryCodes, TwoFactorSetup } from "../api/types";
+import { Dropdown } from "../components/Dropdown";
 import { Icon, Logo } from "../components/Icon";
 import { signOut } from "../components/Shell";
 import {
@@ -415,16 +416,16 @@ export function Login() {
           <ErrorMessage error={error} />
           <div className="form-field">
             <label htmlFor="req-kind">{t("Bạn cần hỗ trợ gì?", "What do you need?")}</label>
-            <select
+            <Dropdown
               id="req-kind"
               name="kind"
-              className="input"
               value={reqKind}
-              onChange={(e) => setReqKind(e.target.value as "account" | "password_reset")}
-            >
-              <option value="account">{t("Tạo tài khoản mới cho tôi", "Create an account for me")}</option>
-              <option value="password_reset">{t("Đặt lại mật khẩu", "Reset my password")}</option>
-            </select>
+              onChange={(val) => setReqKind(val as "account" | "password_reset")}
+              options={[
+                { value: "account", label: t("Tạo tài khoản mới cho tôi", "Create an account for me") },
+                { value: "password_reset", label: t("Đặt lại mật khẩu", "Reset my password") },
+              ]}
+            />
           </div>
           {reqKind === "account" && (
             <div className="form-field">
@@ -486,7 +487,7 @@ export function Login() {
               id="req-msg"
               name="message"
               rows={2}
-              className="input !h-auto py-2"
+              className="input !h-auto resize-none overflow-hidden py-2"
               value={reqMessage}
               onChange={(e) => setReqMessage(e.target.value)}
               maxLength={1000}

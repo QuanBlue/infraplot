@@ -1,7 +1,7 @@
 import { AccountDelivery } from "../components/AccountMail";
 import { ProfileHover } from "../components/ProfileCard";
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { api } from "../api/client";
 import { useDomains, useFirewall, useIssues, usePrefixes, useProjects, useRefresh, useServers, useVulnerabilities } from "../api/queries";
@@ -11,7 +11,7 @@ import { MapPreview } from "../components/MapPreview";
 import { ProjectCloudNetwork } from "../components/ProjectCloudNetwork";
 import { ProjectIcon } from "../components/ProjectIcon";
 import { ProjectLinksBar, ProjectSettings } from "../components/ProjectSettings";
-import { serverRoleIcon } from "../components/ServerPanel";
+import { formatStorage, serverRoleIcon } from "../components/ServerPanel";
 import { isActiveVulnerability, VulnerabilityListView } from "../components/VulnerabilityListView";
 import { formatBandwidthMbps, sumBandwidthMbps } from "../lib/bandwidth";
 import { generateCloudMap, type ProjectDependency } from "../lib/mapGen";
@@ -35,7 +35,7 @@ import {
   Tabs,
   UsernameField,
 } from "../components/ui";
-import { ago, matches } from "../lib/format";
+import { ago, matches, number } from "../lib/format";
 import { useI18n, useT } from "../lib/i18n";
 import { ENVIRONMENTS, projectRoleLabels } from "../lib/labels";
 import { useMe } from "../me";
@@ -63,6 +63,7 @@ export function ProjectDetail() {
   const [dialog, setDialog] = useState<"members" | "map" | null>(null);
   const [domainEdit, setDomainEdit] = useState<DomainRow | null | "new">(null);
   const [selectedDomainId, setSelectedDomainId] = useState<string | null>(null);
+  const mapsSection = useRef<HTMLElement>(null);
   const close = () => setDialog(null);
   const project = projects.data?.find((item) => item.id === id);
 
@@ -124,6 +125,8 @@ export function ProjectDetail() {
   const selectedDomain = projectDomains.find((d) => d.id === selectedDomainId) ?? null;
   const mapList = maps.data ?? [];
   const memberList = members.data ?? [];
+  const [storage, storageUnit] = totalDisk > 0 ? formatStorage(totalDisk).split(" ") : ["0", "GB"];
+  const [bandwidth, bandwidthUnit] = formatBandwidthMbps(totalBandwidthMbps).split(" ");
   const initials = (name: string) =>
     name
       .trim()
@@ -134,7 +137,7 @@ export function ProjectDetail() {
       .toUpperCase() || "?";
 
   return (
-    <div className="proj-shell">
+    <div className="proj-shell proj-shell--detail">
       <Breadcrumb
         items={[
           { label: t("Dự án", "Projects"), to: "/projects" },
@@ -196,10 +199,10 @@ export function ProjectDetail() {
             onChange={setTab}
             items={[
               ["overview", t("Tổng quan", "Overview")],
-              ["servers", t(`Server (${mine.length})`, `Servers (${mine.length})`)],
+              ["servers", t("Server", "Servers"), servers.data && mine.length],
               ["network", t("Mạng & Cloud", "Cloud & Network")],
-              ["domains", projectDomains.length ? t(`Tên miền & SSL (${projectDomains.length})`, `Domains & SSL (${projectDomains.length})`) : t("Tên miền & SSL", "Domains & SSL")],
-              ["security", <>{securityLabel}{openCount !== undefined && <span className="proj-count-pill ml-1.5">{openCount}</span>}</>],
+              ["domains", t("Tên miền & SSL", "Domains & SSL"), domains.data && projectDomains.length],
+              ["security", securityLabel, openCount],
               ...(editable ? ([["settings", t("Cài đặt", "Settings")]] as ["settings", string][]) : []),
             ]}
           />
@@ -207,13 +210,15 @@ export function ProjectDetail() {
       </header>
 
       {activeTab === "settings" ? (
-        <ProjectSettings
-          project={project}
-          members={members.data}
-          membersError={members.error}
-          canArchive={editable}
-          onManageMembers={() => setDialog("members")}
-        />
+        <div key={activeTab} className="proj-body scroll-hover">
+          <ProjectSettings
+            project={project}
+            members={members.data}
+            membersError={members.error}
+            canArchive={editable}
+            onManageMembers={() => setDialog("members")}
+          />
+        </div>
       ) : activeTab === "servers" ? (
         <Servers projectId={id} />
       ) : activeTab === "domains" ? (
@@ -221,9 +226,11 @@ export function ProjectDetail() {
       ) : activeTab === "security" ? (
         <VulnerabilityListView projectId={project.id} />
       ) : activeTab === "network" ? (
-        <ProjectCloudNetwork project={project} editable={editable || canServers} />
+        <div key={activeTab} className="proj-body scroll-hover">
+          <ProjectCloudNetwork project={project} editable={editable || canServers} />
+        </div>
       ) : (
-        <>
+        <div key={activeTab} className="proj-body scroll-hover">
           {/* 4-column Compact KPI Strip */}
           <section className="proj-stats" aria-label={t("Chỉ số dự án", "Project metrics")}>
             <button type="button" onClick={() => setTab("servers")} className="proj-stat cursor-pointer text-left">
@@ -253,14 +260,28 @@ export function ProjectDetail() {
                   <Icon name="cpu" size={12} />
                 </span>
               </div>
-              <div className="proj-stat__val">
-                {totalCpu.toLocaleString("en-US")}
-                <span className="ml-1 text-[12px] font-medium text-muted">vCPU</span>
-              </div>
-              <div className="proj-stat__sub">
-                {totalRam.toLocaleString("en-US")} GB RAM ·{" "}
-                {totalDisk >= 1024 ? `${(totalDisk / 1024).toFixed(1)} TB` : `${totalDisk.toLocaleString("en-US")} GB`} ·{" "}
-                <span className="whitespace-nowrap" title={t("Tổng băng thông", "Total bandwidth")}>{formatBandwidthMbps(totalBandwidthMbps)}</span>
+              <div className="proj-stat__metrics">
+                <div>
+                  <span className="proj-stat__val">{number(totalCpu)}</span>
+                  <span className="proj-stat__sub">vCPU</span>
+                </div>
+                <div>
+                  <span className="proj-stat__val">{number(totalRam)}</span>
+                  <span className="proj-stat__sub">GB RAM</span>
+                </div>
+                <div>
+                  <span className="proj-stat__val">{storage}</span>
+                  <span className="proj-stat__sub">{storageUnit} {t("lưu trữ", "storage")}</span>
+                </div>
+                {totalBandwidthMbps > 0 && (
+                  <div title={t("Tổng băng thông", "Total bandwidth")}>
+                    <span className="proj-stat__val">{bandwidth}</span>
+                    <span className="proj-stat__sub">
+                      <span className="sr-only">{t("Băng thông", "Bandwidth")} </span>
+                      {bandwidthUnit}
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -281,25 +302,30 @@ export function ProjectDetail() {
               </div>
             </button>
 
-            <button type="button" onClick={() => setTab("network")} className="proj-stat cursor-pointer text-left">
+            <div className="proj-stat">
               <div className="proj-stat__head">
                 <span>{t("Kiến trúc & Tên miền", "Maps & Domains")}</span>
                 <span className="proj-stat__icon">
                   <Icon name="map" size={12} />
                 </span>
               </div>
-              <div className="proj-stat__val">
-                <Count value={mapList.length} />
-                <span className="ml-1 text-[12px] font-medium text-muted">
-                  {t("sơ đồ", mapList.length === 1 ? "map" : "maps")}
-                </span>
+              <div className="proj-stat__metrics">
+                <button
+                  type="button"
+                  onClick={() => {
+                    mapsSection.current?.focus({ preventScroll: true });
+                    mapsSection.current?.scrollIntoView({ block: "start" });
+                  }}
+                >
+                  <span className="proj-stat__val"><Count value={mapList.length} /></span>
+                  <span className="proj-stat__sub">{t("Sơ đồ", "Maps")}</span>
+                </button>
+                <button type="button" onClick={() => setTab("domains")}>
+                  <span className="proj-stat__val"><Count value={projectDomains.length} /></span>
+                  <span className="proj-stat__sub">{t("Tên miền", "Domains")}</span>
+                </button>
               </div>
-              <div className="proj-stat__sub">
-                {projectDomains.length > 0
-                  ? t(`${projectDomains.length} tên miền · Mạng & Cloud →`, `${projectDomains.length} domains · Cloud & Network →`)
-                  : t("Mở cấu hình Mạng & Cloud →", "Open Cloud & Network →")}
-              </div>
-            </button>
+            </div>
           </section>
 
           {/* 2-column Bento Content: Left = Profile/Ownership, Members, Domains & SSL; Right = Servers + Maps */}
@@ -513,7 +539,7 @@ export function ProjectDetail() {
               </section>
 
               {/* Architecture Maps Card */}
-              <section className="profile-card">
+              <section ref={mapsSection} tabIndex={-1} className="profile-card scroll-mt-1">
                 <div className="profile-card__head">
                   <div className="flex items-center gap-2">
                     <h2>{t("Sơ đồ kiến trúc", "Architecture maps")}</h2>
@@ -589,7 +615,7 @@ export function ProjectDetail() {
               </section>
             </div>
           </div>
-        </>
+        </div>
       )}
 
       {selectedDomain && (

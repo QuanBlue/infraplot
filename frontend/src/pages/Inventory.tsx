@@ -89,7 +89,10 @@ export function Inventory() {
         label={t("Kết quả", "Result")}
         value={tab}
         onChange={setTab}
-        items={[["all", `${t("Tất cả", "All")} (${all.length})`], ...(Object.keys(results) as CheckResult[]).map((key) => [key, `${results[key][0]} (${count(key)})`] as [CheckResult, string])]}
+        items={[
+          ["all", t("Tất cả", "All"), all.length],
+          ...(Object.keys(results) as CheckResult[]).map((key): [CheckResult, string, number] => [key, results[key][0], count(key)]),
+        ]}
       />
       <input
         className="input !w-[260px]"

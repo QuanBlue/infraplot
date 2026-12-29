@@ -6,7 +6,7 @@ export type AccountRequest = { id: string, created_at: string, status: string, d
 
 export type AccountRow = { project_ids: Array<string>, id: string, username: string, email: string, name: string, role: Role, active: boolean, must_change_password: boolean, two_factor: boolean, receive_emails: boolean, version: number, created_at: string, last_login_at: string | null, };
 
-export type AccountUpdate = { username: string, name: string, role: Role, active: boolean, receive_emails?: boolean | null, version: number, };
+export type AccountUpdate = { username: string, name: string, role: Role, active: boolean, receive_emails: boolean | null, version: number, };
 
 export type AccountWithPassword = { account: Account, 
 /**
@@ -22,25 +22,9 @@ export type AlertTestResult = { ok: boolean, message: string, };
 
 export type ApiToken = { id: string, name: string, allowed_ips: Array<string>, expires_at: string, last_used_at: string | null, };
 
-export type AppAppearance = {
-  theme_color: string;
-  icon_version: number;
-  login_tagline: string;
-  login_headline: string;
-  login_subheading: string;
-  login_footer: string;
-  login_notice: string;
-  login_image_version: number;
-};
+export type AppAppearance = { theme_color: string, icon_version: number, login_tagline: string, login_headline: string, login_subheading: string, login_footer: string, login_notice: string, login_image_version: number, };
 
-export type AppearanceUpdate = {
-  theme_color: string;
-  login_tagline?: string | null;
-  login_headline?: string | null;
-  login_subheading?: string | null;
-  login_footer?: string | null;
-  login_notice?: string | null;
-};
+export type AppearanceUpdate = { theme_color: string, login_tagline: string | null, login_headline: string | null, login_subheading: string | null, login_footer: string | null, login_notice: string | null, };
 
 export type AssetDetail = { asset: AssetRow, ips: Array<AssignedIp>, assignments: Array<Assignment>, };
 
@@ -120,11 +104,11 @@ export type DiskKind = "local" | "hdd" | "ssd" | "san" | "ceph" | "nas" | "nvme"
 
 export type DomainFile = { id: string, domain_id: string, name: string, kind: string, size: number, uploaded_by: string, created_at: string, };
 
-export type DomainInput = { kind: DomainKind, name: string, project_id: string | null, server_id: string | null, target: string, provider: string, expires_on: string | null, auto_renew: boolean, cost: number | null, currency: string, note: string, };
+export type DomainInput = { kind: DomainKind, name: string, project_id: string | null, server_id: string | null, record_type: string, proxied: boolean, zero_trust: boolean, target: string, provider: string, expires_on: string | null, auto_renew: boolean, cost: number | null, currency: string, note: string, };
 
 export type DomainKind = "domain" | "ssl" | "license";
 
-export type DomainRow = { id: string, kind: DomainKind, name: string, project_id: string | null, project: string | null, project_name: string | null, server_id: string | null, server: string | null, target: string, provider: string, expires_on: string | null, auto_renew: boolean, cost: number | null, currency: string, note: string, file_count: number, version: number, created_at: string, updated_at: string, };
+export type DomainRow = { id: string, kind: DomainKind, name: string, project_id: string | null, project: string | null, project_name: string | null, server_id: string | null, server: string | null, record_type: string, proxied: boolean, zero_trust: boolean, target: string, provider: string, expires_on: string | null, auto_renew: boolean, cost: number | null, currency: string, note: string, file_count: number, version: number, created_at: string, updated_at: string, };
 
 export type Environment = "production" | "staging" | "development" | "test" | "dr";
 
@@ -323,7 +307,7 @@ export type ProjectPeering = { id: string, project_id: string, name: string, kin
 
 export type ProjectRole = "owner" | "infra_bo" | "app_bo" | "member";
 
-export type ProjectRow = { owner: string | null, bo: string | null, pm: string | null, app_bo: string | null, servers: number, maps: number, id: string, code: string, name: string, category: string, summary: string, description: string, icon_name: string | null, icon_color: string | null, icon_data: string | null, links: Array<ProjectLink>, archived: boolean, 
+export type ProjectRow = { owner: string | null, bo: string | null, pm: string | null, app_bo: string | null, servers: number, domains: number, maps: number, id: string, code: string, name: string, category: string, summary: string, description: string, icon_name: string | null, icon_color: string | null, icon_data: string | null, links: Array<ProjectLink>, archived: boolean, 
 /**
  * Suggested owner, PM, infra BO, and application BO contacts for the project.
  */
@@ -402,7 +386,7 @@ export type ServerDisk = { disk_id: string, partition: string, size_gb: number |
 
 export type ServerGroupInput = { name: string, icon: string, note: string, sort_order: number, };
 
-export type ServerInput = { name: string, vmid: string, source_id: string, project_id: string, owner_id: string, bo_id: string, role_id: string, location_id: string | null, environment: Environment, status: ServerStatus, os: string, services: string, cpu: number | null, ram_gb: number | null, disk_gb: number | null, bandwidth: string, bandwidth_mbps?: number | null, zone: string, gpu: number | null, gpu_ram_gb: number | null, vip_ip: string, 
+export type ServerInput = { name: string, vmid: string, source_id: string, project_id: string, owner_id: string | null, bo_id: string | null, role_id: string, location_id: string | null, environment: Environment, status: ServerStatus, os: string, services: string, cpu: number | null, ram_gb: number | null, disk_gb: number | null, bandwidth: string, bandwidth_mbps?: number | null, zone: string, gpu: number | null, gpu_ram_gb: number | null, vip_ip: string, 
 /**
  * Public addresses, separated by commas. They belong to no VPC or network.
  */
@@ -415,7 +399,7 @@ elastic_ip_id: string, vpc_id: string | null, security_group_ids: Array<string>,
 /**
  * A server with every name resolved, as in the `server_rows` view.
  */
-export type ServerRow = { id: string, name: string, vmid: string, source_id: string, source: string, project_id: string, project: string, project_name: string, owner_id: string, owner: string, bo_id: string, bo: string, role_id: string, role: string, location_id: string | null, location: string | null, environment: Environment, status: ServerStatus, primary_ip: string | null, ips: string, ports: string, os: string, services: string, cpu: number | null, ram_gb: number | null, disk_gb: number | null, bandwidth: string, bandwidth_mbps?: number | null, zone: string, gpu: number | null, gpu_ram_gb: number | null, vip_ip: string, elastic_ip: string, elastic_ip_id: string, vpc_id: string | null, vpc_name: string | null, security_group_ids: Array<string>, server_group_id: string | null, server_group_name: string | null, server_group_icon: string | null, access: string, note: string, reviewed_at: string, review_months: number, review_due: string, created_at: string, version: number, updated_at: string, };
+export type ServerRow = { id: string, name: string, vmid: string, source_id: string, source: string, project_id: string, project: string, project_name: string, owner_id: string | null, owner: string, bo_id: string | null, bo: string, role_id: string, role: string, location_id: string | null, location: string | null, environment: Environment, status: ServerStatus, primary_ip: string | null, ips: string, ports: string, os: string, services: string, cpu: number | null, ram_gb: number | null, disk_gb: number | null, bandwidth: string, bandwidth_mbps?: number | null, zone: string, gpu: number | null, gpu_ram_gb: number | null, vip_ip: string, elastic_ip: string, elastic_ip_id: string, vpc_id: string | null, vpc_name: string | null, security_group_ids: Array<string>, server_group_id: string | null, server_group_name: string | null, server_group_icon: string | null, access: string, note: string, reviewed_at: string, review_months: number, review_due: string, created_at: string, version: number, updated_at: string, };
 
 export type ServerStatus = "planned" | "active" | "maintenance" | "retired";
 
@@ -466,7 +450,7 @@ two_factor: boolean,
 /**
  * Whether the user receives automated notification emails.
  */
-receive_emails: boolean,
+receive_emails: boolean, 
 /**
  * Incremented whenever the avatar changes, for cache busting (0 = no avatar).
  */

@@ -1,10 +1,10 @@
 use super::{
     MailConfig, MailSecurity,
-    template::{self, Brand, EmailContent},
+    template::{self, Brand, EmailContent, LOGO_CID},
 };
 use lettre::{
     Address, AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
-    message::{Mailbox, MultiPart},
+    message::{Attachment, Mailbox, MultiPart, SinglePart, header::ContentType},
     transport::smtp::{
         authentication::Credentials,
         client::{Tls, TlsParameters},
@@ -25,15 +25,28 @@ pub(super) async fn send(
     to: &str,
     subject: &str,
     brand: &Brand,
+    inline_logo: Option<(Vec<u8>, String)>,
     content: &EmailContent,
 ) -> Result<(), &'static str> {
     let subject = format!("[InfraPlot] {subject}");
     let (body, html) = template::render(brand, content);
+    let multipart = match inline_logo
+        .and_then(|(bytes, mime)| mime.parse::<ContentType>().ok().map(|ct| (bytes, ct)))
+    {
+        Some((bytes, ct)) => {
+            MultiPart::alternative().singlepart(SinglePart::plain(body)).multipart(
+                MultiPart::related()
+                    .singlepart(SinglePart::html(html))
+                    .singlepart(Attachment::new_inline(LOGO_CID.into()).body(bytes, ct)),
+            )
+        }
+        None => MultiPart::alternative_plain_html(body, html),
+    };
     let msg = Message::builder()
         .from(Mailbox::new(Some(c.display_name.clone()), address(&c.email)?))
         .to(Mailbox::new(None, address(to)?))
         .subject(subject)
-        .multipart(MultiPart::alternative_plain_html(body, html))
+        .multipart(multipart)
         .map_err(|_| "Không tạo được email.")?;
     tokio::time::timeout(Duration::from_secs(12), async {
         let ips: Vec<_> = tokio::net::lookup_host((c.host.as_str(), c.port))

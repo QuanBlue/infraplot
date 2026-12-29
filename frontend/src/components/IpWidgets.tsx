@@ -96,7 +96,7 @@ export function IpAddresses({
         </div>
         {drawn ? (
           <>
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(36px,1fr))] gap-1">
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(40px,1fr))] gap-1.5">
               {drawn.map((address) => {
                 const taken = byAddress.get(address);
                 const gateway = address === prefix.gateway;
@@ -118,7 +118,7 @@ export function IpAddresses({
                   <button
                     key={address}
                     type="button"
-                    className={`ip-cell mono ${taken || gateway ? "is-used" : ""} ${isMine ? "is-mine" : ""} ${
+                    className={`ip-cell !h-[32px] mono ${taken || gateway ? "is-used" : ""} ${isMine ? "is-mine" : ""} ${
                       inactiveStaff ? "is-inactive" : ""
                     } ${address === selected ? "is-selected" : ""}`}
                     title={tip}
@@ -161,22 +161,27 @@ export function IpAddresses({
         )}
       </section>
       {drawn && (
-        <aside className="flex flex-[0_1_260px] flex-col gap-3" aria-live="polite">
+        <aside
+          className="flex h-[430px] flex-[0_0_300px] flex-col overflow-hidden rounded-lg border border-border bg-subtle/40 p-4 max-[920px]:h-[380px] max-[920px]:flex-[1_1_100%]"
+          aria-live="polite"
+        >
           {!selected && (
-            <p className="text-muted">
-              {allowStaffAssign
-                ? t("Bấm vào một ô để xem nhân viên đang dùng, hoặc gán IP trống cho nhân viên.", "Click a cell to inspect who uses it, or assign an available IP to staff.")
-                : t("Bấm vào một ô để xem ai đang dùng, hoặc dùng IP đó cho server mới.", "Click a cell to see what uses it, or assign it to a new server.")}
-            </p>
+            <div className="flex flex-1 items-center justify-center px-2 text-center">
+              <p className="text-[13px] leading-relaxed text-muted">
+                {allowStaffAssign
+                  ? t("Bấm vào một ô để xem nhân viên đang dùng, hoặc gán IP trống cho nhân viên.", "Click a cell to inspect who uses it, or assign an available IP to staff.")
+                  : t("Bấm vào một ô để xem ai đang dùng, hoặc dùng IP đó cho server mới.", "Click a cell to see what uses it, or assign it to a new server.")}
+              </p>
+            </div>
           )}
           {selected && (
-            <div key={selected} className="swap flex flex-col gap-3">
-              <div className="cluster justify-between">
-                <span className="mono !text-lg">{selected}</span>
-                <CopyButton small value={selected} />
-              </div>
-              {ip ? (
-                <>
+            <div key={selected} className="swap flex min-h-0 flex-1 flex-col gap-3">
+              <div className="flex flex-none flex-col gap-2">
+                <div className="cluster justify-between">
+                  <span className="mono !text-lg font-medium">{selected}</span>
+                  <CopyButton small value={selected} />
+                </div>
+                {ip ? (
                   <Status tone={isInactiveStaffIp(ip) ? "warn" : ip.used_by === "contact" ? "ok" : "off"}>
                     {isInactiveStaffIp(ip)
                       ? t("Đã nghỉ việc · Chưa thu hồi IP", "Inactive staff · IP not released")
@@ -186,68 +191,107 @@ export function IpAddresses({
                           ? t("Đã gán nhân viên", "Assigned to staff")
                           : t("Đang dùng", "In use")}
                   </Status>
-                  {isInactiveStaffIp(ip) && (
-                    <div className="rounded-md border border-warn/35 bg-[color-mix(in_srgb,var(--color-warn)_10%,var(--color-surface))] px-3 py-2 text-[12px] leading-relaxed text-text">
-                      {t(
-                        "Nhân viên này đã nghỉ việc nhưng IP văn phòng vẫn chưa được thu hồi.",
-                        "This employee is marked inactive, but their office IP has not been released yet.",
-                      )}
-                    </div>
-                  )}
-                  <div>
-                    {ip.server && <Row label="Server">{ip.server}</Row>}
-                    {ip.project && <Row label={t("Dự án", "Project")}>{ip.project}</Row>}
-                    {ip.asset && <Row label={t("Thiết bị", "Device")}>{ip.asset}</Row>}
-                    {ip.contact && <Row label={t("Nhân viên", "Employee")}>{ip.contact}</Row>}
-                    {ip.contact_code && (
-                      <Row label={t("Mã NV", "Emp ID")} mono>
-                        {ip.contact_code}
-                      </Row>
-                    )}
-                    {ip.contact_department && <Row label={t("Phòng ban", "Department")}>{ip.contact_department}</Row>}
-                    {ip.note && <Row label={t("Ghi chú", "Note")}>{ip.note}</Row>}
-                  </div>
-                  {ip.server_id && (
-                    <Link className="btn" to={`/servers/${ip.server_id}`}>
-                      {t("Mở chi tiết", "Open details")}
-                    </Link>
-                  )}
-                  {ip.asset_id && can("assets.view") && (
-                    <Link className="btn" to={`/assets/${ip.asset_id}`}>
-                      {t("Mở thiết bị", "Open device")}
-                    </Link>
-                  )}
-                  {(ip.used_by === "reserved" || ip.used_by === "contact") && editable && (
-                    <ActionButton
-                      variant={isInactiveStaffIp(ip) ? "danger" : undefined}
-                      action={async () => {
-                        await api("DELETE", `/ips/${ip.id}`);
-                        await refresh();
-                        toast(t(`${ip.address} đã trống lại`, `${ip.address} is available again`));
-                      }}
-                    >
-                      {ip.used_by === "contact" ? t("Thu hồi IP", "Release IP") : t("Bỏ giữ chỗ", "Release reservation")}
-                    </ActionButton>
-                  )}
-                </>
-              ) : selected === prefix.gateway ? (
-                <Status tone="off">{t("Gateway của dải", "Prefix gateway")}</Status>
-              ) : (
-                <>
+                ) : selected === prefix.gateway ? (
+                  <Status tone="off">{t("Gateway của dải", "Prefix gateway")}</Status>
+                ) : (
                   <Status tone="ok">{t("Còn trống", "Available")}</Status>
-                  {allowStaffAssign && editable && (
-                    <Button variant="primary" onClick={() => setAssigningStaff(true)}>
-                      <Icon name="user" size={14} />
-                      {t("Gán cho nhân viên", "Assign to staff")}
-                    </Button>
+                )}
+              </div>
+
+              <div className="scroll-hover flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto pr-0.5">
+                {ip ? (
+                  <>
+                    {isInactiveStaffIp(ip) && (
+                      <div className="rounded-md border border-warn/35 bg-[color-mix(in_srgb,var(--color-warn)_10%,var(--color-surface))] px-3 py-2 text-[12px] leading-relaxed text-text">
+                        {t(
+                          "Nhân viên này đã nghỉ việc nhưng IP văn phòng vẫn chưa được thu hồi.",
+                          "This employee is marked inactive, but their office IP has not been released yet.",
+                        )}
+                      </div>
+                    )}
+                    <div>
+                      {ip.server && <Row label="Server">{ip.server}</Row>}
+                      {ip.project && <Row label={t("Dự án", "Project")}>{ip.project}</Row>}
+                      {ip.asset && <Row label={t("Thiết bị", "Device")}>{ip.asset}</Row>}
+                      {ip.contact && <Row label={t("Nhân viên", "Employee")}>{ip.contact}</Row>}
+                      {ip.contact_code && (
+                        <Row label={t("Mã NV", "Emp ID")} mono>
+                          {ip.contact_code}
+                        </Row>
+                      )}
+                      {ip.contact_department && <Row label={t("Phòng ban", "Department")}>{ip.contact_department}</Row>}
+                      {ip.note && <Row label={t("Ghi chú", "Note")}>{ip.note}</Row>}
+                    </div>
+                  </>
+                ) : selected === prefix.gateway ? (
+                  <p className="text-[12.5px] leading-relaxed text-muted">
+                    {t("Địa chỉ gateway mặc định của dải mạng này.", "Default gateway address for this prefix.")}
+                  </p>
+                ) : (
+                  <p className="text-[12.5px] leading-relaxed text-muted">
+                    {allowStaffAssign
+                      ? t("IP này đang trống, có thể gán cho nhân viên hoặc giữ chỗ.", "This IP is free to assign to staff or reserve.")
+                      : t("IP này đang trống, có thể gán cho server mới hoặc giữ chỗ.", "This IP is free to assign to a new server or reserve.")}
+                  </p>
+                )}
+              </div>
+
+              {(ip
+                ? ip.server_id ||
+                  (ip.asset_id && can("assets.view")) ||
+                  ((ip.used_by === "reserved" || ip.used_by === "contact") && editable)
+                : selected !== prefix.gateway && ((allowStaffAssign && editable) || can("servers.edit") || editable)) && (
+                <div className="flex flex-none flex-col gap-2 border-t border-border/70 pt-3">
+                  {ip ? (
+                    <>
+                      {ip.server_id && (
+                        <Link className="btn w-full justify-center" to={`/servers/${ip.server_id}`}>
+                          {t("Mở chi tiết", "Open details")}
+                        </Link>
+                      )}
+                      {ip.asset_id && can("assets.view") && (
+                        <Link className="btn w-full justify-center" to={`/assets/${ip.asset_id}`}>
+                          {t("Mở thiết bị", "Open device")}
+                        </Link>
+                      )}
+                      {(ip.used_by === "reserved" || ip.used_by === "contact") && editable && (
+                        <ActionButton
+                          className="w-full justify-center"
+                          variant={isInactiveStaffIp(ip) ? "danger" : undefined}
+                          action={async () => {
+                            await api("DELETE", `/ips/${ip.id}`);
+                            await refresh();
+                            toast(t(`${ip.address} đã trống lại`, `${ip.address} is available again`));
+                          }}
+                        >
+                          {ip.used_by === "contact" ? t("Thu hồi IP", "Release IP") : t("Bỏ giữ chỗ", "Release reservation")}
+                        </ActionButton>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      {allowStaffAssign && editable && (
+                        <Button className="w-full justify-center" variant="primary" onClick={() => setAssigningStaff(true)}>
+                          <Icon name="user" size={14} />
+                          {t("Gán cho nhân viên", "Assign to staff")}
+                        </Button>
+                      )}
+                      {can("servers.edit") && (
+                        <Link
+                          className={`${allowStaffAssign ? "btn" : "btn btn--primary"} w-full justify-center`}
+                          to={`/servers/new?ip=${selected}&network=${prefix.network_id}`}
+                        >
+                          {t("Thêm server với IP này", "Add server with this IP")}
+                        </Link>
+                      )}
+                      {editable && (
+                        <Button className="w-full justify-center" onClick={() => setReserving(true)}>
+                          {t("Giữ chỗ", "Reserve")}
+                        </Button>
+                      )}
+                    </>
                   )}
-                  {can("servers.edit") && (
-                    <Link className={allowStaffAssign ? "btn" : "btn btn--primary"} to={`/servers/new?ip=${selected}&network=${prefix.network_id}`}>
-                      {t("Thêm server với IP này", "Add server with this IP")}
-                    </Link>
-                  )}
-                  {editable && <Button onClick={() => setReserving(true)}>{t("Giữ chỗ", "Reserve")}</Button>}
-                </>
+                </div>
               )}
             </div>
           )}

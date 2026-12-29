@@ -175,23 +175,16 @@ export function Overview() {
                 if (value === "changes" || value === "vulnerabilities") setSelected("");
               }}
               items={[
-                ["all", servers.data ? t(`Tất cả (${live.length})`, `All (${live.length})`) : t("Tất cả", "All")],
+                ["all", t("Tất cả", "All"), servers.data && live.length],
                 ...ISSUE_KINDS
                   .map((kind) => [kind, withIssue(kind).length] as const)
                   .filter(([kind, count]) => count || kind === tab)
-                  .map(([kind, count]) => [kind, `${issueMap[kind]} (${count})`] as [string, string]),
+                  .map(([kind, count]): [string, string, number] => [kind, issueMap[kind] ?? kind, count]),
                 ...(vulnerabilityIssues.length || tab === "vulnerabilities"
-                  ? [["vulnerabilities", `${t("Lỗ hổng ATTT", "Vulnerabilities")} (${vulnerabilityIssues.length})`] as [string, string]]
+                  ? [["vulnerabilities", t("Lỗ hổng ATTT", "Vulnerabilities"), vulnerabilityIssues.length] as [string, string, number]]
                   : []),
                 ...(changes.data?.length || tab === "changes"
-                  ? ([
-                      [
-                        "changes",
-                        changes.data
-                          ? t(`Lịch sử thay đổi (${changes.data.length})`, `Change history (${changes.data.length})`)
-                          : t("Lịch sử thay đổi", "Change history"),
-                      ],
-                    ] as [string, string][])
+                  ? [["changes", t("Lịch sử thay đổi", "Change history"), changes.data?.length] as [string, string, number?]]
                   : []),
               ]}
             />

@@ -94,7 +94,7 @@ export function Projects() {
           to={`/projects/${project.id}`}
           className="flex items-center gap-2.5 !no-underline"
         >
-          <ProjectIcon project={project} size="sm" />
+          <ProjectIcon project={project} size="md" />
           <span className="min-w-0 flex-1">
             <span className="block truncate font-medium text-text hover:text-accent">{project.name}</span>
             {project.summary && <span className="block truncate text-[12px] font-normal text-muted">{project.summary}</span>}
@@ -126,36 +126,14 @@ export function Projects() {
       )}
       <td>{project.servers}</td>
       <td>{project.domains}</td>
-      <td className="leading-snug">
-        <div className="flex flex-col gap-1">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <span className="inline-flex w-[44px] flex-none justify-center rounded bg-subtle px-1 py-0.5 text-[10.5px] font-medium text-muted">
-              Owner
-            </span>
-            <span className="min-w-0 truncate">
-              {project.owner ? (
-                <ProfileHover contactId={project.owner_id} projectId={project.id} name={project.owner} />
-              ) : (
-                <Status tone="warn">{t("Chưa có", "Unassigned")}</Status>
-              )}
-            </span>
-          </div>
-          {project.pm && (
-            <div className="flex min-w-0 items-center gap-1.5">
-              <span className="inline-flex w-[44px] flex-none justify-center rounded bg-subtle px-1 py-0.5 text-[10.5px] font-medium text-muted">
-                PM
-              </span>
-              <span className="min-w-0 truncate">
-                <ProfileHover contactId={project.pm_id} projectId={project.id} name={project.pm} />
-              </span>
-            </div>
-          )}
-        </div>
+      <td>
+        {project.owner ? <ProfileHover contactId={project.owner_id} projectId={project.id} name={project.owner} /> : <Status tone="warn">{t("Chưa có", "Unassigned")}</Status>}
+        {project.pm && <div className="truncate text-[12px] text-muted">PM · <ProfileHover contactId={project.pm_id} projectId={project.id} name={project.pm} /></div>}
       </td>
       <td className="leading-snug">
         <div className="flex flex-col gap-1">
           <div className="flex min-w-0 items-center gap-1.5">
-            <span className="inline-flex w-[54px] flex-none justify-center rounded bg-subtle px-1 py-0.5 text-[10.5px] font-medium text-muted">
+            <span className="inline-flex w-[52px] flex-none justify-center rounded-md border border-accent/25 bg-accent-soft px-1.5 py-[1px] text-[10.5px] font-semibold tracking-wide text-accent">
               {t("Hạ tầng", "Infra")}
             </span>
             <span className="min-w-0 truncate">
@@ -168,7 +146,7 @@ export function Projects() {
           </div>
           {project.app_bo && (
             <div className="flex min-w-0 items-center gap-1.5">
-              <span className="inline-flex w-[54px] flex-none justify-center rounded bg-subtle px-1 py-0.5 text-[10.5px] font-medium text-muted">
+              <span className="inline-flex w-[52px] flex-none justify-center rounded-md border border-border-strong bg-subtle px-1.5 py-[1px] text-[10.5px] font-semibold tracking-wide text-text">
                 {t("Ứng dụng", "App")}
               </span>
               <span className="min-w-0 truncate">
@@ -310,11 +288,11 @@ export function Projects() {
                     <tr>
                       <SortTh col="name" sort={sort} onSort={toggleSort} className="w-[24%]">{t("Dự án", "Project")}</SortTh>
                       <SortTh col="code" sort={sort} onSort={toggleSort} className="w-[13%]">{t("Mã", "Code")}</SortTh>
-                      <SortTh col="servers" sort={sort} onSort={toggleSort} className="w-[80px]">{t("Server", "Servers")}</SortTh>
-                      <SortTh col="domains" sort={sort} onSort={toggleSort} className="w-[80px]">{t("Tên miền", "Domains")}</SortTh>
-                      <SortTh col="owner" sort={sort} onSort={toggleSort}>Owner / PM</SortTh>
+                      <SortTh col="servers" sort={sort} onSort={toggleSort} className="w-[100px]">{t("Server", "Servers")}</SortTh>
+                      <SortTh col="domains" sort={sort} onSort={toggleSort} className="w-[108px]">{t("Tên miền", "Domains")}</SortTh>
+                      <SortTh col="owner" sort={sort} onSort={toggleSort}>Owner</SortTh>
                       <SortTh col="bo" sort={sort} onSort={toggleSort}>BO</SortTh>
-                      <SortTh col="maps" sort={sort} onSort={toggleSort} className="w-[104px]">{t("Server map", "Server maps")}</SortTh>
+                      <SortTh col="maps" sort={sort} onSort={toggleSort} className="w-[128px]">{t("Server map", "Server maps")}</SortTh>
                       <SortTh col="updated_at" sort={sort} onSort={toggleSort} className="w-[100px]">{t("Cập nhật", "Updated")}</SortTh>
                       <th className="w-[72px]" aria-label={t("Thao tác", "Actions")} />
                     </tr>
@@ -389,11 +367,11 @@ export function Projects() {
                       <SortTh col="name" sort={sort} onSort={toggleSort} className="w-[20%]">{t("Dự án", "Project")}</SortTh>
                       <SortTh col="code" sort={sort} onSort={toggleSort} className="w-[12%]">{t("Mã", "Code")}</SortTh>
                       <SortTh col="category" sort={sort} onSort={toggleSort} className="w-[10%]">{t("Nhóm", "Group")}</SortTh>
-                      <SortTh col="servers" sort={sort} onSort={toggleSort} className="w-[92px]">{t("Server", "Servers")}</SortTh>
-                      <SortTh col="domains" sort={sort} onSort={toggleSort} className="w-[92px]">{t("Tên miền", "Domains")}</SortTh>
-                      <SortTh col="owner" sort={sort} onSort={toggleSort}>Owner / PM</SortTh>
+                      <SortTh col="servers" sort={sort} onSort={toggleSort} className="w-[100px]">{t("Server", "Servers")}</SortTh>
+                      <SortTh col="domains" sort={sort} onSort={toggleSort} className="w-[108px]">{t("Tên miền", "Domains")}</SortTh>
+                      <SortTh col="owner" sort={sort} onSort={toggleSort}>Owner</SortTh>
                       <SortTh col="bo" sort={sort} onSort={toggleSort}>BO</SortTh>
-                      <SortTh col="maps" sort={sort} onSort={toggleSort} className="w-[120px]">{t("Server map", "Server maps")}</SortTh>
+                      <SortTh col="maps" sort={sort} onSort={toggleSort} className="w-[128px]">{t("Server map", "Server maps")}</SortTh>
                       <SortTh col="updated_at" sort={sort} onSort={toggleSort} className="w-[100px]">{t("Cập nhật", "Updated")}</SortTh>
                       <th className="w-[44px]" aria-label={t("Cài đặt", "Settings")} />
                     </tr>

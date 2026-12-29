@@ -100,22 +100,23 @@ const KIND_LABELS: Record<DomainKind, [string, string]> = {
   license: ["Bản quyền", "License"],
 };
 
-type SortKey = "name" | "port" | "project" | "record_type" | "target" | "provider" | "proxied" | "zero_trust" | "note" | "expires_on" | "file_count";
+type SortKey = "name" | "project" | "record_type" | "target" | "provider" | "proxied" | "zero_trust" | "note" | "expires_on" | "file_count";
 
-function domainAddress(item: Pick<DomainRow, "kind" | "name" | "port">) {
-  return item.kind === "domain" && item.port ? `${item.name}:${item.port}` : item.name;
+function domainAddress(item: Pick<DomainRow, "kind" | "name" | "port" | "path">) {
+  if (item.kind !== "domain") return item.name;
+  return `${item.name}${item.port ? `:${item.port}` : ""}${item.path || ""}`;
 }
 
 function sortValue(item: DomainRow, key: SortKey) {
   switch (key) {
+    case "name":
+      return domainAddress(item);
     case "target":
       return item.target || item.server;
     case "proxied":
       return item.kind === "domain" ? item.proxied : null;
     case "zero_trust":
       return isCloudflareDomain(item) ? item.zero_trust : null;
-    case "port":
-      return item.kind === "domain" ? item.port : null;
     default:
       return item[key];
   }
@@ -146,7 +147,8 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
       return !query.trim() || matches(
         query,
         item.name,
-        item.port ? `${item.name}:${item.port}` : null,
+        domainAddress(item),
+        item.path,
         item.port ? String(item.port) : null,
         item.project,
         item.project_name,
@@ -234,15 +236,12 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
             filtered.length ? (
               <>
                 <div className="table-scroll scroll-hover max-[860px]:max-h-[65dvh] max-[860px]:flex-auto max-[860px]:overflow-auto">
-                  <table className={isDomainTab ? (embedded ? "table min-w-[1020px]" : "table min-w-[1120px]") : (embedded ? "table min-w-[780px]" : "table min-w-[890px]")}>
+                  <table className={isDomainTab ? (embedded ? "table min-w-[960px]" : "table min-w-[1060px]") : (embedded ? "table min-w-[780px]" : "table min-w-[890px]")}>
                     <thead>
                       <tr>
-                        <SortTh col="name" sort={sort} onSort={toggleSort} className="min-w-[210px]">
+                        <SortTh col="name" sort={sort} onSort={toggleSort} className="min-w-[240px]">
                           {isDomainTab ? t("Tên miền", "Domain") : t("Tên chứng chỉ / Bản quyền", "Name")}
                         </SortTh>
-                        {isDomainTab && (
-                          <SortTh col="port" sort={sort} onSort={toggleSort} className="w-[70px]">Port</SortTh>
-                        )}
                         {!embedded && (
                           <SortTh col="project" sort={sort} onSort={toggleSort} className="w-[106px]">{t("Dự án", "Project")}</SortTh>
                         )}
@@ -263,7 +262,7 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
                             <SortTh col="zero_trust" sort={sort} onSort={toggleSort} className="w-[96px]">Zero Trust</SortTh>
                           </>
                         )}
-                        <SortTh col="note" sort={sort} onSort={toggleSort} className="w-[140px]">
+                        <SortTh col="note" sort={sort} onSort={toggleSort} className="w-[148px]">
                           {t("Ghi chú", "Note")}
                         </SortTh>
                         <SortTh col="expires_on" sort={sort} onSort={toggleSort} className="w-[100px]">{t("Hết hạn", "Expires")}</SortTh>
@@ -278,16 +277,11 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
                           className={item.id === selected?.id ? "is-selected" : ""}
                           onClick={() => setSelectedId(item.id)}
                         >
-                          <th className="mono font-medium" title={domainAddress(item)}>{item.name}</th>
-                          {isDomainTab && (
-                            <td className="mono tabular-nums">
-                              {item.port ? (
-                                <span className="tag mono font-medium">:{item.port}</span>
-                              ) : (
-                                <span className="text-muted">—</span>
-                              )}
-                            </td>
-                          )}
+                          <th className="mono font-medium" title={domainAddress(item)}>
+                            {item.name}
+                            {isDomainTab && item.port && <span className="font-normal text-muted">:{item.port}</span>}
+                            {isDomainTab && item.path && <span className="font-normal text-accent">{item.path}</span>}
+                          </th>
                           {!embedded && (
                             <td>
                               {item.project_id ? (
@@ -497,6 +491,9 @@ export function DomainDetailPanel({
         {item.kind === "domain" && item.port && (
           <Row label="Port" mono>{item.port}</Row>
         )}
+        {item.kind === "domain" && item.path && (
+          <Row label="Subpath" mono>{item.path}</Row>
+        )}
         {item.kind === "domain" && (
           <Row label={t("Loại bản ghi", "Record type")} mono>{item.record_type || "—"}</Row>
         )}
@@ -703,6 +700,7 @@ export function DomainDialog({
             proxied: kind === "domain" && proxied,
             zero_trust: cloudflareDomain && zeroTrust,
             port: parsedPort,
+            path: kind === "domain" ? text("path") : "",
             target: text("target"),
             provider: provider.trim(),
             expires_on: text("expires_on") || null,
@@ -744,16 +742,25 @@ export function DomainDialog({
             autoFocus
           />
           {kind === "domain" && (
-            <Field
-              label={t("Cổng (Port)", "Port")}
-              name="port"
-              type="number"
-              min={1}
-              max={65535}
-              className="mono"
-              defaultValue={record?.port ?? ""}
-              placeholder={t("Tùy chọn, vd: 8443, 9090", "Optional, e.g. 8443, 9090")}
-            />
+            <>
+              <Field
+                label={t("Cổng (Port)", "Port")}
+                name="port"
+                type="number"
+                min={1}
+                max={65535}
+                className="mono"
+                defaultValue={record?.port ?? ""}
+                placeholder={t("Tùy chọn, vd: 8443, 9090", "Optional, e.g. 8443, 9090")}
+              />
+              <Field
+                label="Subpath"
+                name="path"
+                className="mono"
+                defaultValue={record?.path ?? ""}
+                placeholder={t("Tùy chọn, vd: /cms, /api/v1", "Optional, e.g. /cms, /api/v1")}
+              />
+            </>
           )}
           {!fixedProjectId && (
             <div className="form-field">

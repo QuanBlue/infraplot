@@ -237,7 +237,7 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
                   <table className={isDomainTab ? (embedded ? "table min-w-[1020px]" : "table min-w-[1120px]") : (embedded ? "table min-w-[780px]" : "table min-w-[890px]")}>
                     <thead>
                       <tr>
-                        <SortTh col="name" sort={sort} onSort={toggleSort} className={isDomainTab ? (embedded ? "w-[22%]" : "w-[20%]") : "w-[28%]"}>
+                        <SortTh col="name" sort={sort} onSort={toggleSort} className="min-w-[210px]">
                           {isDomainTab ? t("Tên miền", "Domain") : t("Tên chứng chỉ / Bản quyền", "Name")}
                         </SortTh>
                         {isDomainTab && (
@@ -263,7 +263,7 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
                             <SortTh col="zero_trust" sort={sort} onSort={toggleSort} className="w-[96px]">Zero Trust</SortTh>
                           </>
                         )}
-                        <SortTh col="note" sort={sort} onSort={toggleSort}>
+                        <SortTh col="note" sort={sort} onSort={toggleSort} className="w-[140px]">
                           {t("Ghi chú", "Note")}
                         </SortTh>
                         <SortTh col="expires_on" sort={sort} onSort={toggleSort} className="w-[100px]">{t("Hết hạn", "Expires")}</SortTh>
@@ -332,8 +332,8 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
                               </td>
                             </>
                           )}
-                          <td className="max-w-[240px] truncate text-muted" title={item.note || undefined}>
-                            {item.note || "—"}
+                          <td className="text-muted" title={item.note || undefined}>
+                            <span className="block truncate">{item.note || "—"}</span>
                           </td>
                           <td>
                             <ExpiryBadge expiresOn={item.expires_on} />

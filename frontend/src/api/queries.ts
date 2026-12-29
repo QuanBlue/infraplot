@@ -17,6 +17,7 @@ import type {
   Network,
   Person,
   Prefix,
+  Profile,
   ProjectRow,
   ReportTemplate,
   ServerRow,
@@ -47,16 +48,20 @@ export const useServers = () => useList<ServerRow>("servers");
 export const useProjects = () => useList<ProjectRow>("projects");
 export const useIssues = () => useList<Issue>("issues");
 export const useContacts = () => useList<Saved<Contact>>("contacts");
-export const useDirectory = () => useList<Person>("directory");
+export function useDirectory(projectId?: string) {
+  const { can, hasProjectOwner } = useMe();
+  const full = can("projects.edit") || hasProjectOwner;
+  return useList<Person>(full ? "directory" : `projects/${projectId}/members`, full || !!projectId);
+}
 export const useAccounts = () => useList<AccountRow>("users");
 export const useGroups = () => useList<Saved<Group> & { user_ids: string[] }>("groups");
 export const useTokens = () => useList<ApiToken>("tokens");
 export const useTemplates = () => useList<Saved<ReportTemplate>>("report-templates");
 export const useAssets = () => useList<AssetRow>("assets", useMe().can("assets.view"));
-export const useNetworks = () => useList<Saved<Network>>("networks", useMe().can("networks.view"));
-export const usePrefixes = () => useList<Saved<Prefix>>("prefixes", useMe().can("networks.view"));
+export const useNetworks = () => useList<Saved<Network>>("networks", useMe().canViewIpam());
+export const usePrefixes = () => useList<Saved<Prefix> & { used: number }>("prefixes", useMe().canViewIpam());
 export const useIps = () => useList<IpRow>("ips", useMe().can("networks.view"));
-export const useInternetLinks = () => useList<Saved<InternetLink>>("internet-links", useMe().can("networks.view"));
+export const useInternetLinks = () => useList<Saved<InternetLink>>("internet-links", useMe().canViewIpam());
 export const useDomains = () => useList<DomainRow>("domains");
 export const useFirewall = () => useList<FirewallRow>("firewall");
 
@@ -108,3 +113,24 @@ export function useRefresh() {
   return () =>
     client.invalidateQueries({ predicate: (query) => query.queryKey[0] !== "me" });
 }
+
+export type ProfileTarget = { userId?: string | null; contactId?: string | null; projectId?: string | null };
+
+function useProfile({ userId, contactId, projectId }: ProfileTarget, related: boolean, open: boolean) {
+  const { user } = useMe();
+  const path = userId ? `user/${userId}` : `contact/${contactId}`;
+  const params = new URLSearchParams();
+  if (projectId) params.set("project_id", projectId);
+  if (related) params.set("include_related", "true");
+  return useQuery({
+    queryKey: ["profile", user.id, path, projectId, related],
+    queryFn: () => api<Profile>("GET", `/profiles/${path}?${params}`),
+    enabled: open && !!(userId || contactId),
+    staleTime: related ? 0 : 60_000,
+    gcTime: related ? 0 : 300_000,
+    retry: false,
+  });
+}
+
+export const useProfileCard = (target: ProfileTarget, open: boolean) => useProfile(target, false, open);
+export const useProfileDetail = (target: ProfileTarget) => useProfile(target, true, true);

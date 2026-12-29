@@ -85,7 +85,7 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editing, setEditing] = useState<DomainRow | null | "new">(null);
 
-  const canCreate = can("servers.edit") || can("projects.edit") || (!!effectiveScope && canEditServers(effectiveScope));
+  const canCreate = can("projects.edit") || canEditServers(effectiveScope || undefined);
 
   const filtered = useMemo(() => {
     return (domains.data ?? []).filter((item) => {
@@ -516,6 +516,8 @@ export function DomainDialog({
   const servers = useServers();
 
   const [kind, setKind] = useState<DomainKind>(record?.kind ?? "domain");
+  const { can, canEditServers } = useMe();
+  const canEditShared = can("servers.edit") || can("projects.edit");
   const [projectId, setProjectId] = useState<string>(fixedProjectId ?? record?.project_id ?? "");
   const [serverId, setServerId] = useState<string>(record?.server_id ?? "");
   const [autoRenew, setAutoRenew] = useState<boolean>(record?.auto_renew ?? false);
@@ -534,6 +536,7 @@ export function DomainDialog({
         submit={t("Lưu", "Save")}
         actions={<Button onClick={onClose}>{t("Hủy", "Cancel")}</Button>}
         onSubmit={async (values) => {
+          if (!canEditShared && !projectId) throw new Error(t("Hãy chọn dự án.", "Select a project."));
           const text = (k: string) => values[k]?.trim() ?? "";
           const digits = costText.replace(/\D/g, "");
           const body: DomainInput = {
@@ -587,9 +590,9 @@ export function DomainDialog({
               <Dropdown
                 value={projectId}
                 options={[
-                  { value: "", label: t("Dùng chung / Không gắn dự án", "Shared / No project") },
+                  { value: "", label: canEditShared ? t("Dùng chung / Không gắn dự án", "Shared / No project") : t("Chọn dự án", "Select project") },
                   ...(projects.data ?? [])
-                    .filter((p) => !p.archived || p.id === record?.project_id)
+                    .filter((p) => (canEditShared || canEditServers(p.id)) && (!p.archived || p.id === record?.project_id))
                     .map((p) => ({ value: p.id, label: `${p.code} — ${p.name}` })),
                 ]}
                 onChange={(next) => {

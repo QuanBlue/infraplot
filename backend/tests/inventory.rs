@@ -59,16 +59,18 @@ impl Setup {
         self.app.call(&self.admin, "POST", path, body).await
     }
 
-    async fn enable_two_factor(&self) -> (Vec<u8>, i64) {
+    async fn enable_two_factor_for(&self, cookie: &str) -> (Vec<u8>, i64) {
         let setup = self
-            .post("/auth/2fa/setup", json!({ "current_password": PASSWORD }))
+            .app
+            .call(cookie, "POST", "/auth/2fa/setup", json!({ "current_password": PASSWORD }))
             .await
             .expect(StatusCode::OK);
         let key = data_encoding::BASE32_NOPAD
             .decode(setup["secret"].as_str().unwrap().as_bytes())
             .unwrap();
         let step = chrono::Utc::now().timestamp() / 30;
-        self.post("/auth/2fa/enable", json!({ "code": code_at(&key, step) }))
+        self.app
+            .call(cookie, "POST", "/auth/2fa/enable", json!({ "code": code_at(&key, step) }))
             .await
             .expect(StatusCode::OK);
         (key, step)
@@ -220,7 +222,7 @@ async fn free_addresses_skip_gateway_reservations_and_used_ones(db: PgPool) {
 async fn project_scoped_updates_require_both_projects(db: PgPool) {
     let s = Setup::new(db).await;
     let (uid, editor) = s.app.account(&s.admin, "editor@example.com", "user").await;
-    let members = json!({ "members": [{"user_id": uid, "role": "admin"}] });
+    let members = json!({ "members": [{"user_id": uid, "role": "infra_bo"}] });
     let path = format!("/projects/{}/members", s.project);
     s.app.call(&s.admin, "PUT", &path, members).await.expect(StatusCode::NO_CONTENT);
     let hidden = s.app.project(&s.admin, "HIDDEN").await;
@@ -311,10 +313,10 @@ async fn server_edit_permission_is_limited_to_visible_projects(db: PgPool) {
 }
 
 #[sqlx::test]
-async fn project_admin_cannot_create_directory_entries_by_import(db: PgPool) {
+async fn infra_bo_cannot_create_directory_entries_by_import(db: PgPool) {
     let s = Setup::new(db).await;
     let (uid, editor) = s.app.account(&s.admin, "editor@example.com", "user").await;
-    let members = json!({ "members": [{"user_id": uid, "role": "admin"}] });
+    let members = json!({ "members": [{"user_id": uid, "role": "infra_bo"}] });
     let path = format!("/projects/{}/members", s.project);
     s.app.call(&s.admin, "PUT", &path, members).await.expect(StatusCode::NO_CONTENT);
     for (owner, role, allowed) in [("New", "Web", false), ("An", "New", false), ("An", "Web", true)]
@@ -461,7 +463,7 @@ async fn writes_need_the_matching_permission(db: PgPool) {
     let server = s.add_server("web", "10.0.0.5").await;
     let none = "00000000-0000-0000-0000-000000000000";
     let mut cookies = vec![("superadmin", s.admin.clone())];
-    for role in ["admin", "it", "project", "hr", "employee"] {
+    for role in ["project_admin", "office_admin", "it", "project", "hr", "employee"] {
         let (uid, cookie) = s.app.account(&s.admin, &format!("{role}@example.com"), role).await;
         // Make the server visible so these probes test edit rights, not a hidden record's 404.
         s.app
@@ -475,8 +477,10 @@ async fn writes_need_the_matching_permission(db: PgPool) {
             .expect(StatusCode::NO_CONTENT);
         cookies.push((role, cookie));
     }
-    let infra: &[&str] = &["superadmin", "admin", "it"];
-    let assets: &[&str] = &["superadmin", "admin", "it", "hr"];
+    let infra: &[&str] = &["superadmin", "project_admin", "it"];
+    let office: &[&str] = &["superadmin", "office_admin", "it"];
+    let assets: &[&str] = &["superadmin", "office_admin", "it", "hr"];
+    let shared: &[&str] = &["superadmin", "project_admin", "office_admin", "it", "hr"];
     let asset = json!({ "tag": "", "type_id": none, "model": "", "serial": "", "status": "in_stock", "location_id": null, "purchased_on": null, "price": null, "supplier": "", "warranty_until": null, "note": "" });
     let import = json!({ "csv": "name\n", "create_missing": false, "commit": false });
     let definition =
@@ -497,10 +501,10 @@ async fn writes_need_the_matching_permission(db: PgPool) {
         ("POST", format!("/servers/{server}/review"), Value::Null, infra),
         ("POST", format!("/servers/{server}/release-ips"), Value::Null, infra),
         ("POST", "/import/servers".into(), import.clone(), infra),
-        ("POST", "/networks".into(), json!({ "name": "", "note": "" }), infra),
-        ("POST", "/ips".into(), json!({ "network_id": none, "address": "", "note": "" }), infra),
-        ("DELETE", format!("/ips/{none}"), Value::Null, infra),
-        ("GET", "/ips".into(), Value::Null, infra),
+        ("POST", "/networks".into(), json!({ "name": "", "note": "" }), office),
+        ("POST", "/ips".into(), json!({ "network_id": none, "address": "", "note": "" }), office),
+        ("DELETE", format!("/ips/{none}"), Value::Null, office),
+        ("GET", "/ips".into(), Value::Null, office),
         ("GET", "/assets".into(), Value::Null, assets),
         ("GET", "/inventories".into(), Value::Null, assets),
         ("POST", "/assets".into(), asset, assets),
@@ -517,15 +521,15 @@ async fn writes_need_the_matching_permission(db: PgPool) {
             json!({ "status": "in_stock", "note": "", "version": 1 }),
             assets,
         ),
-        ("PUT", format!("/assets/{none}/ips"), json!([]), infra),
+        ("PUT", format!("/assets/{none}/ips"), json!([]), office),
         ("POST", "/inventories".into(), json!({ "name": "", "location_id": null }), assets),
         ("POST", format!("/inventories/{none}/close"), Value::Null, assets),
-        ("POST", "/contacts".into(), contact("", ""), assets),
+        ("POST", "/contacts".into(), contact("", ""), shared),
         (
             "POST",
             "/report-templates".into(),
             json!({ "name": "", "definition": definition }),
-            assets,
+            shared,
         ),
         ("POST", "/groups".into(), json!({ "name": "", "permissions": [] }), &["superadmin"]),
         ("PUT", format!("/groups/{none}/members"), json!({ "user_ids": [] }), &["superadmin"]),
@@ -960,7 +964,7 @@ async fn credentials_need_permission_and_a_fresh_code(db: PgPool) {
         .await
         .expect_error(StatusCode::FORBIDDEN, "two_factor_setup_required");
 
-    let (key, step) = s.enable_two_factor().await;
+    let (key, step) = s.enable_two_factor_for(&s.admin).await;
     s.post(&path, input).await.expect(StatusCode::CREATED);
 
     let list = s.app.get(&s.admin, &path).await.expect(StatusCode::OK);
@@ -1012,7 +1016,7 @@ async fn credentials_encrypt_details_and_reveal_passphrases_only_with_a_fresh_co
     let s = Setup::new(db).await;
     let server = s.add_server("db", "10.0.0.8").await;
     let path = format!("/servers/{server}/secrets");
-    let (key, step) = s.enable_two_factor().await;
+    let (key, step) = s.enable_two_factor_for(&s.admin).await;
     let database = json!({
         "kind": "db_account", "label": "DB", "username": "reader", "value": "db-password",
         "db_engine": "Apache Doris", "database_name": "dms_prod", "host": "db.example.com",
@@ -1370,4 +1374,180 @@ async fn cloud_lookups_and_issue_views_use_decrypted_values(db: PgPool) {
     assert!(rows.iter().any(|r| r["name"] == "expired.example.org" && r["owner"] == "registrar"));
     assert!(!issues.to_string().contains("enc:v1:"));
     assert!(rows.iter().all(|r| r.get("owner_id").is_none() && r.get("bo_inactive").is_none()));
+}
+
+#[sqlx::test]
+async fn project_roles_separate_ownership_from_resource_edits(db: PgPool) {
+    let s = Setup::new(db).await;
+    let app = &s.app;
+    let (_, admin) = app.account(&s.admin, "projects@example.com", "project_admin").await;
+    let (owner_id, owner) = app.account(&s.admin, "owner@example.com", "user").await;
+    let (bo_id, bo) = app.account(&s.admin, "bo@example.com", "user").await;
+    let project = format!("/projects/{}", s.project);
+    let members = format!("{project}/members");
+    let server = s.add_server("web", "10.0.0.5").await;
+    let secrets = format!("/servers/{server}/secrets");
+    let team = |role: &str| json!({"members":[{"user_id":owner_id,"role":"owner"},{"user_id":bo_id,"role":role}]});
+    app.call(&admin, "PUT", &members, team("member")).await.expect(StatusCode::NO_CONTENT);
+    assert_eq!(app.get(&owner, "/auth/me").await.body["owner_projects"], json!([s.project]));
+    app.get(&owner, "/directory").await.expect(StatusCode::OK);
+    for invalid in [
+        team("owner"),
+        json!({"members":[]}),
+        json!({"members":[{"user_id":owner_id,"role":"member"}]}),
+    ] {
+        app.call(&owner, "PUT", &members, invalid).await.expect(StatusCode::FORBIDDEN);
+    }
+    let mut edit = json!({"code":"P1","name":"P1","description":"","archived":true,"version":1});
+    for archived in [true, false] {
+        edit["archived"] = json!(archived);
+        let saved = app.call(&owner, "PATCH", &project, edit.clone()).await.expect(StatusCode::OK);
+        assert_eq!(saved["archived"], archived);
+        edit["version"] = saved["version"].clone();
+    }
+    edit["archived"] = json!(true);
+    s.enable_two_factor_for(&bo).await;
+    for role in ["infra_bo", "app_bo"] {
+        app.call(&owner, "PUT", &members, team(role)).await.expect(StatusCode::NO_CONTENT);
+        assert_eq!(app.get(&bo, "/auth/me").await.body["bo_projects"], json!([s.project]));
+        app.get(&bo, "/directory").await.expect(StatusCode::FORBIDDEN);
+        app.call(&bo, "PUT", &members, team("member")).await.expect(StatusCode::FORBIDDEN);
+        app.call(&bo, "PATCH", &project, edit.clone()).await.expect(StatusCode::FORBIDDEN);
+        let secret = json!({"kind":"password","label":role,"username":"dev","value":"test"});
+        app.call(&bo, "POST", &secrets, secret).await.expect(StatusCode::CREATED);
+        app.get(&bo, &secrets).await.expect(StatusCode::OK);
+    }
+    app.call(&owner, "PUT", &members, team("member")).await.expect(StatusCode::NO_CONTENT);
+    for cookie in [&bo, &admin] {
+        app.get(cookie, &secrets).await.expect(StatusCode::FORBIDDEN);
+    }
+}
+
+#[sqlx::test]
+async fn catalog_checks_existing_and_requested_kinds(db: PgPool) {
+    let app = App::new(db, TwoFactorPolicy::Optional);
+    let boss = app.admin().await;
+    let (_, project) = app.account(&boss, "projects@example.com", "project_admin").await;
+    let (uid, _) = app.account(&boss, "ordinary@example.com", "user").await;
+    let (_, office) = app.account(&boss, "office@example.com", "office_admin").await;
+    app.project(&project, "PRIVATE").await;
+    assert_eq!(app.get(&office, "/projects").await.body, json!([]));
+    app.call(&office, "PUT", &format!("/users/{uid}/projects"), json!({"project_ids":[]}))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    for (kind, allowed, denied, other) in [
+        ("source", &project, &office, "asset_type"),
+        ("server_role", &project, &office, "asset_type"),
+        ("asset_type", &office, &project, "source"),
+    ] {
+        let mut item = json!({"kind":kind,"name":kind,"cloud":false,"active":true});
+        app.call(denied, "POST", "/catalog", item.clone()).await.expect(StatusCode::FORBIDDEN);
+        let saved =
+            app.call(allowed, "POST", "/catalog", item.clone()).await.expect(StatusCode::CREATED);
+        let path = format!("/catalog/{}", id(&saved));
+        item["version"] = saved["version"].clone();
+        item["kind"] = json!(other);
+        for cookie in [allowed, denied] {
+            app.call(cookie, "PATCH", &path, item.clone()).await.expect(StatusCode::FORBIDDEN);
+        }
+        let delete = format!("{path}?version={}", saved["version"]);
+        app.call(denied, "DELETE", &delete, Value::Null).await.expect(StatusCode::FORBIDDEN);
+        app.call(allowed, "DELETE", &delete, Value::Null).await.expect(StatusCode::NO_CONTENT);
+    }
+    for (name, cookie) in [("office", &office), ("project", &project)] {
+        let location = json!({"kind":"location","name":name,"cloud":false,"active":true});
+        app.call(cookie, "POST", "/catalog", location).await.expect(StatusCode::CREATED);
+    }
+}
+
+#[sqlx::test]
+async fn profiles_scope_related_resources(db: PgPool) {
+    let s = Setup::new(db).await;
+    let member = s.member().await;
+    let (id, own) = s.app.account(&s.admin, "an@example.com", "user").await;
+    let (_, office) = s.app.account(&s.admin, "hr@example.com", "office_admin").await;
+    let (_, project) = s.app.account(&s.admin, "pm@example.com", "project_admin").await;
+    let user_path = format!("/profiles/user/{id}");
+    let contact_path = format!("/profiles/contact/{}", s.owner);
+    s.app.get(&member, &user_path).await.expect(StatusCode::NOT_FOUND);
+    s.app.get(&member, &contact_path).await.expect(StatusCode::NOT_FOUND);
+    let visible = s.add_server("Visible", "10.0.0.1").await;
+    let hidden = s.app.project(&s.admin, "Hidden").await;
+    let mut other = s.server("Private", "10.0.0.2");
+    other["project_id"] = hidden["id"].clone();
+    s.post("/servers", other).await.expect(StatusCode::CREATED);
+    let get = async |cookie: &str, path: &str| s.app.get(cookie, path).await.expect(StatusCode::OK);
+    // A server relationship alone suffices for the hover.
+    let card = get(&member, &user_path).await;
+    assert_eq!(card["contact_id"], s.owner);
+    assert_eq!(card["servers"], json!([]));
+    assert_eq!(card["contact_kind"], "person");
+    for pid in [&s.project, hidden["id"].as_str().unwrap()] {
+        sqlx::query("INSERT INTO project_members(project_id,user_id,role) VALUES($1::text::uuid,$2::text::uuid,'member')")
+            .bind(pid).bind(&id).execute(&s.app.db).await.unwrap();
+        sqlx::query("UPDATE projects SET pm_id=$1::text::uuid WHERE id=$2::text::uuid")
+            .bind(&s.owner)
+            .bind(pid)
+            .execute(&s.app.db)
+            .await
+            .unwrap();
+    }
+    let card = get(&member, &format!("{contact_path}?project_id={}", s.project)).await;
+    assert_eq!(card["user_id"], id);
+    assert_eq!(card["username"], "an");
+    assert_eq!(card["project_role"], "member");
+    let laptop = s
+        .post("/catalog", json!({"kind":"asset_type","name":"Laptop","cloud":false,"active":true}))
+        .await
+        .expect(StatusCode::CREATED);
+    let asset = s
+        .post(
+            "/assets",
+            json!({
+                "tag":"PC-1","type_id":laptop["id"],"model":"Air","serial":"S1",
+                "status":"in_stock","supplier":"","note":""
+            }),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+    s.post(
+        &format!("/assets/{}/hand-over", asset["id"].as_str().unwrap()),
+        json!({"contact_id":s.owner,"note":"","version":1}),
+    )
+    .await
+    .expect(StatusCode::NO_CONTENT);
+    let detail =
+        format!("{user_path}?include_related=true&project_id={}", hidden["id"].as_str().unwrap());
+    for (cookie, count, assets) in
+        [(&member, 1, false), (&office, 0, true), (&project, 2, false), (&own, 2, true)]
+    {
+        let p = get(cookie, &detail).await;
+        assert_eq!(p["projects"].as_array().unwrap().len(), count);
+        assert_eq!(p["servers"].as_array().unwrap().len(), count);
+        assert_eq!(p["project_role"].is_null(), count < 2);
+        assert_eq!(p["can_view_assets"], assets);
+        assert_eq!(p["assets"].as_array().unwrap().len(), usize::from(assets));
+        if assets {
+            assert_eq!(p["assets"][0]["asset_type"], "Laptop");
+        }
+        if count == 1 {
+            assert_eq!(p["projects"][0]["id"], s.project);
+            assert_eq!(p["projects"][0]["contact_roles"], json!(["pm"]));
+            assert_eq!(p["servers"][0]["id"], visible);
+            assert_eq!(p["servers"][0]["relation"], "both");
+            assert_eq!(p["servers"][0]["project_code"], "P1");
+        }
+    }
+    let mut team = contact("Team", "an@example.com");
+    team["kind"] = json!("team");
+    let team = s.post("/contacts", team).await.expect(StatusCode::CREATED);
+    let team_path = format!("/profiles/contact/{}", team["id"].as_str().unwrap());
+    let p = get(&project, &team_path).await;
+    assert_eq!(p["contact_kind"], "team");
+    assert!(p["user_id"].is_null());
+    assert!(!p["can_view_assets"].as_bool().unwrap());
+    let fallback = s.post("/contacts", contact("AN", "")).await.expect(StatusCode::CREATED);
+    let p = get(&own, &format!("/profiles/contact/{}", fallback["id"].as_str().unwrap())).await;
+    assert_eq!(p["user_id"], id);
+    assert_eq!(p["email"], "an@example.com");
 }

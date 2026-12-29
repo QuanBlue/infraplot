@@ -54,7 +54,8 @@ export function Firewall() {
   const [editing, setEditing] = useState<FirewallRow | null | "new">(null);
 
   const activeProject = scope || projectFilter;
-  const editable = can("networks.edit") || can("servers.edit") || (!!activeProject && canEditServers(activeProject));
+  const canEditShared = can("networks.edit") || can("servers.edit");
+  const editable = canEditShared || canEditServers(activeProject || undefined);
 
   const filtered = useMemo(() => {
     return (rules.data ?? []).filter((r) => {
@@ -230,23 +231,25 @@ export function Firewall() {
                           <td className="mono text-muted">{r.ticket || "—"}</td>
                           {editable && (
                             <td className="text-right">
-                              <div className="inline-flex items-center gap-1">
-                                <Button small variant="quiet" onClick={() => setEditing(r)} title={t("Sửa", "Edit")}>
-                                  <Icon name="edit" size={13} />
-                                </Button>
-                                <ActionButton
-                                  small
-                                  variant="quiet"
-                                  ask={t("Xóa luật firewall này?", "Delete this firewall rule?")}
-                                  action={async () => {
-                                    await api("DELETE", `/firewall/${r.id}`);
-                                    await refresh();
-                                    toast(t("Đã xóa luật firewall", "Deleted firewall rule"));
-                                  }}
-                                >
-                                  <Icon name="trash" size={13} />
-                                </ActionButton>
-                              </div>
+                              {(canEditShared || (r.project_id && canEditServers(r.project_id))) && (
+                                <div className="inline-flex items-center gap-1">
+                                  <Button small variant="quiet" onClick={() => setEditing(r)} title={t("Sửa", "Edit")}>
+                                    <Icon name="edit" size={13} />
+                                  </Button>
+                                  <ActionButton
+                                    small
+                                    variant="quiet"
+                                    ask={t("Xóa luật firewall này?", "Delete this firewall rule?")}
+                                    action={async () => {
+                                      await api("DELETE", `/firewall/${r.id}`);
+                                      await refresh();
+                                      toast(t("Đã xóa luật firewall", "Deleted firewall rule"));
+                                    }}
+                                  >
+                                    <Icon name="trash" size={13} />
+                                  </ActionButton>
+                                </div>
+                              )}
                             </td>
                           )}
                         </tr>
@@ -299,6 +302,8 @@ export function FirewallDialog({
   const refresh = useRefresh();
   const projects = useProjects();
   const servers = useServers();
+  const { can, canEditServers } = useMe();
+  const canEditShared = can("servers.edit") || can("networks.edit");
   const [projectId, setProjectId] = useState(record?.project_id ?? defaultProjectId ?? "");
   const [direction, setDirection] = useState<FirewallRow["direction"]>(record?.direction ?? "inbound");
   const [action, setAction] = useState<FirewallRow["action"]>(record?.action ?? "allow");
@@ -345,6 +350,7 @@ export function FirewallDialog({
         submit={t("Lưu", "Save")}
         actions={<Button onClick={onClose}>{t("Hủy", "Cancel")}</Button>}
         onSubmit={async (values) => {
+          if (!canEditShared && !projectId) throw new Error(t("Hãy chọn dự án.", "Select a project."));
           const text = (k: string) => values[k]?.trim() ?? "";
           const body: FirewallInput = {
             project_id: projectId || null,
@@ -377,9 +383,9 @@ export function FirewallDialog({
             <Dropdown
               value={projectId}
               options={[
-                { value: "", label: t("Chung / Hạ tầng", "Shared / Infra") },
+                { value: "", label: canEditShared ? t("Chung / Hạ tầng", "Shared / Infra") : t("Chọn dự án", "Select project") },
                 ...(projects.data ?? [])
-                  .filter((p) => !p.archived || p.id === record?.project_id)
+                  .filter((p) => (canEditShared || canEditServers(p.id)) && (!p.archived || p.id === record?.project_id))
                   .map((p) => ({ value: p.id, label: `${p.code} — ${p.name}` })),
               ]}
               onChange={setProjectId}

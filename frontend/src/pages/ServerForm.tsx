@@ -25,6 +25,7 @@ import { MAX_BANDWIDTH_MBPS, formatBandwidthMbps, parseBandwidthToMbps } from ".
 import { useI18n, useT } from "../lib/i18n";
 import { contains, range } from "../lib/ip";
 import { ENVIRONMENTS, serverStatuses } from "../lib/labels";
+import { useMe } from "../me";
 import { useProjectScope } from "../lib/store";
 
 type Draft = Omit<ServerInput, "zone" | "gpu" | "gpu_ram_gb" | "cpu" | "ram_gb" | "disk_gb" | "disks" | "bandwidth" | "vip_ip" | "elastic_ip" | "elastic_ip_id" | "vpc_id" | "security_group_ids" | "server_group_id"> & {
@@ -230,6 +231,8 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
   const [prefix, setPrefix] = useState("");
   const [section, setSection] = useState<"general" | "network" | "ownership" | "specs" | "deps">("general");
 
+  const { canEditCatalogKind, canEditServers, can } = useMe();
+  const canEditContacts = can("projects.edit") || can("servers.edit") || can("assets.edit");
   const projects = useProjects();
   const contacts = useContacts();
   const roles = useCatalog("server_role");
@@ -583,7 +586,7 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
                   value={draft.project_id}
                   onChange={(value) => change({ project_id: value, vpc_id: null, security_group_ids: [], server_group_id: null })}
                   options={(projects.data ?? [])
-                    .filter((project) => !project.archived || project.id === draft.project_id)
+                    .filter((project) => canEditServers(project.id) && (!project.archived || project.id === draft.project_id))
                     .map((project) => ({ id: project.id, name: project.name, detail: project.code }))}
                 />
                 <Picker
@@ -593,7 +596,7 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
                   value={draft.role_id}
                   onChange={(value) => change({ role_id: value })}
                   options={items(roles.data, draft.role_id)}
-                  onCreate={addItem("server_role", roles.refetch)}
+                  onCreate={canEditCatalogKind("server_role") ? addItem("server_role", roles.refetch) : undefined}
                 />
                 <div className="form-field">
                   <label>{t("Nhóm server", "Server group")}</label>
@@ -666,7 +669,7 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
                   value={draft.location_id ?? ""}
                   onChange={(value) => change({ location_id: value || null })}
                   options={items(locations.data, draft.location_id)}
-                  onCreate={addItem("location", locations.refetch)}
+                  onCreate={canEditCatalogKind("location") ? addItem("location", locations.refetch) : undefined}
                 />
               </div>
             </Section>
@@ -857,7 +860,7 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
                   value={draft.owner_id}
                   onChange={(value) => change({ owner_id: value })}
                   options={people}
-                  onCreate={addPerson}
+                  onCreate={canEditContacts ? addPerson : undefined}
                 />
                 <Picker
                   label="BO"
@@ -866,7 +869,7 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
                   value={draft.bo_id}
                   onChange={(value) => change({ bo_id: value })}
                   options={people}
-                  onCreate={addPerson}
+                  onCreate={canEditContacts ? addPerson : undefined}
                 />
                 <SelectField
                   label={t("Chu kỳ rà soát", "Review cycle")}

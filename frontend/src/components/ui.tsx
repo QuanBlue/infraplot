@@ -465,11 +465,11 @@ export function Dialog({
   );
 }
 
-export function CopyButton({ value, small }: { value: string; small?: boolean }) {
+export function CopyButton({ value, small, text, field }: { value: string; small?: boolean; text?: string; field?: string }) {
   const t = useT();
   const [copied, setCopied] = useState(false);
   const denied = t("Trình duyệt không cho chép. Hãy chọn và chép bằng tay.", "Clipboard access denied. Please select and copy manually.");
-  const label = copied ? t("Đã chép", "Copied") : t("Sao chép", "Copy");
+  const label = copied ? t("Đã chép", "Copied") : text ?? (field ? t(`Sao chép ${field}`, `Copy ${field}`) : t("Sao chép", "Copy"));
   return (
     <Button
       small={small}
@@ -485,6 +485,7 @@ export function CopyButton({ value, small }: { value: string; small?: boolean })
       }}
     >
       <Icon name={copied ? "check" : "copy"} size={14} className={copied ? "text-ok" : "text-muted"} />
+      {text && label}
     </Button>
   );
 }

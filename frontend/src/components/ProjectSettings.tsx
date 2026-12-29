@@ -1,3 +1,4 @@
+import { ProfileHover } from "./ProfileCard";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { api } from "../api/client";
@@ -517,7 +518,7 @@ export function ProjectSettings({
         <div className="profile-card__head">
           <div>
             <h2>{t("Thành viên & phân quyền", "Members & roles")}</h2>
-            <p>{t("Quản lý người được xem dự án và phân quyền Admin dự án / Thành viên.", "Manage who can access this project and assign Project Admin or Member roles.")}</p>
+            <p>{t("Quản lý người được xem dự án và phân quyền Owner, BO và Thành viên.", "Manage who can access this project and assign Owner, BO and Member roles.")}</p>
           </div>
           <Button onClick={onManageMembers}>
             <Icon name="user" size={14} />
@@ -531,7 +532,7 @@ export function ProjectSettings({
               {members.map((person) => (
                 <div key={person.id} className="profile-row">
                   <div className="min-w-0">
-                    <div className="truncate font-medium">{person.name}</div>
+                    <div className="truncate font-medium"><ProfileHover userId={person.id} projectId={project.id} name={person.name} /></div>
                     <div className="truncate text-[12px] text-muted">{person.email}</div>
                   </div>
                   <span className="tag">{projectRoles[person.role][0]}</span>
@@ -545,7 +546,7 @@ export function ProjectSettings({
       </section>
         )}
 
-      {/* 4. Danger Zone (Super Admin only) */}
+      {/* 4. Danger Zone */}
       {section === "danger" && canArchive && (
         <section className="profile-card">
           <div className="profile-card__head">

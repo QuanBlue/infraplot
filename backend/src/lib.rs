@@ -18,7 +18,9 @@ pub mod firewall;
 pub mod groups;
 pub mod import;
 pub mod ipam;
+pub mod mail;
 pub mod maps;
+pub mod profiles;
 pub mod projects;
 pub mod reports;
 pub mod search;
@@ -68,6 +70,7 @@ pub fn router(state: AppState) -> Router {
         .merge(auth::routes())
         .merge(two_factor::routes())
         .merge(users::routes())
+        .merge(profiles::routes())
         .merge(projects::routes())
         .merge(audit::routes())
         .merge(groups::routes())
@@ -86,6 +89,7 @@ pub fn router(state: AppState) -> Router {
         .merge(cloud_network::routes())
         .merge(cloud_services::routes())
         .merge(alerts::routes())
+        .merge(mail::routes())
         .merge(search::routes())
         .merge(backup::routes())
         .fallback(|| async { ApiError::NotFound })

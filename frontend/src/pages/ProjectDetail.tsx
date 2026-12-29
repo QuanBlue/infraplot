@@ -1,3 +1,5 @@
+import { AccountDelivery } from "../components/AccountMail";
+import { ProfileHover } from "../components/ProfileCard";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
@@ -29,8 +31,6 @@ import {
   Loaded,
   Loading,
   Panel,
-  Row,
-  Secret,
   Status,
   Tabs,
   UsernameField,
@@ -49,7 +49,7 @@ export function ProjectDetail() {
   const projectRoles = projectRoleLabels(lang);
   const { id = "" } = useParams();
   const [params, setParams] = useSearchParams();
-  const { can, canManageProject, canEditServers, canEditMaps } = useMe();
+  const { canManageProject, canEditServers, canEditMaps } = useMe();
   const navigate = useNavigate();
   const refresh = useRefresh();
   const projects = useProjects();
@@ -67,7 +67,6 @@ export function ProjectDetail() {
   const project = projects.data?.find((item) => item.id === id);
 
   const editable = canManageProject(id);
-  const canArchive = can("projects.edit");
   const canServers = canEditServers(id);
   const canMaps = canEditMaps(id);
   const tabParam = params.get("tab");
@@ -212,7 +211,7 @@ export function ProjectDetail() {
           project={project}
           members={members.data}
           membersError={members.error}
-          canArchive={canArchive}
+          canArchive={editable}
           onManageMembers={() => setDialog("members")}
         />
       ) : activeTab === "servers" ? (
@@ -328,15 +327,15 @@ export function ProjectDetail() {
                   <div className="grid grid-cols-2 gap-x-4 gap-y-3 pt-1">
                     {(
                       [
-                        ["Owner", project.owner],
-                        ["PM", project.pm],
-                        [t("BO hạ tầng", "Infra BO"), project.bo],
-                        [t("BO ứng dụng", "App BO"), project.app_bo],
+                        ["Owner", project.owner, project.owner_id],
+                        ["PM", project.pm, project.pm_id],
+                        [t("BO hạ tầng", "Infra BO"), project.bo, project.bo_id],
+                        [t("BO ứng dụng", "App BO"), project.app_bo, project.app_bo_id],
                       ] as const
-                    ).map(([label, val]) => (
-                      <div key={label} className="min-w-0" title={val ?? "—"}>
+                    ).map(([label, val, contactId]) => (
+                      <div key={label} className="min-w-0">
                         <div className="text-[11px] font-medium text-muted">{label}</div>
-                        <div className="mt-0.5 truncate text-[13px] font-medium text-text">{val || "—"}</div>
+                        <div className="mt-0.5 truncate text-[13px] font-medium text-text"><ProfileHover contactId={contactId} projectId={project.id} name={val || "—"} /></div>
                       </div>
                     ))}
                   </div>
@@ -366,8 +365,8 @@ export function ProjectDetail() {
                           </span>
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5">
-                              <span className="truncate text-[12.5px] font-medium">{person.name}</span>
-                              {person.role === "admin" && <span className="tag !text-[10.5px]">{projectRoles.admin[0]}</span>}
+                              <span className="truncate text-[12.5px] font-medium"><ProfileHover userId={person.id} projectId={project.id} name={person.name} /></span>
+                              {person.role !== "member" && <span className="tag !text-[10.5px]">{projectRoles[person.role][0]}</span>}
                             </div>
                             <div className="truncate text-[11px] text-muted">{person.email}</div>
                           </div>
@@ -717,36 +716,16 @@ function NewMapDialog({
 function Members({ id, selected, onClose }: { id: string; selected: ProjectMember[]; onClose: () => void }) {
   const { lang, t } = useI18n();
   const projectRoles = projectRoleLabels(lang);
-  const { isSuperAdmin } = useMe();
+  const { canAssignProjectOwner } = useMe();
   const refresh = useRefresh();
   const [tab, setTab] = useState<"existing" | "create">("existing");
   const [roles, setRoles] = useState<Map<string, ProjectRole>>(() => new Map(selected.map((person) => [person.id, person.role])));
   const [query, setQuery] = useState("");
   const [created, setCreated] = useState<AccountWithPassword | null>(null);
   const people = useQuery({ queryKey: ["directory"], queryFn: () => api<Person[]>("GET", "/directory") });
-  const initialAdmins = new Set(selected.filter((person) => person.role === "admin").map((person) => person.id));
+  const initialOwners = new Set(selected.filter((person) => person.role === "owner").map((person) => person.id));
 
-  if (created) {
-    return (
-      <Dialog title={t(`Mật khẩu cho ${created.account.name}`, `Password for ${created.account.name}`)} onClose={onClose}>
-        <p>
-          {t(
-            <>
-              Tài khoản đã được thêm vào dự án với vai trò <b>Thành viên</b>. Gửi mật khẩu này cho {created.account.name} qua kênh riêng (chỉ hiện một lần).
-            </>,
-            <>
-              The account has been added to the project as a <b>Member</b>. Send this password to {created.account.name} via a private channel (shown only once).
-            </>,
-          )}
-        </p>
-        <Row label={t("Tên đăng nhập", "Username")}>{created.account.username}</Row>
-        <Secret value={created.one_time_password} />
-        <Button variant="primary" className="self-start" onClick={onClose}>
-          {t("Đã gửi", "Done")}
-        </Button>
-      </Dialog>
-    );
-  }
+  if (created) return <AccountDelivery result={created} close={onClose} />;
 
   return (
     <Dialog title={t("Thành viên dự án", "Project members")} wide onClose={onClose}>
@@ -762,9 +741,7 @@ function Members({ id, selected, onClose }: { id: string; selected: ProjectMembe
       {tab === "existing" ? (
         <>
           <p className="text-muted">
-            {isSuperAdmin
-              ? t("Chọn thành viên và phân quyền Admin dự án hoặc Thành viên thường.", "Select members and assign Project Admin or Member roles.")
-              : t("Bạn có thể thêm hoặc gỡ Thành viên thường. Chỉ Super Admin mới được đổi Admin dự án.", "You can add or remove Members. Only a Super Admin can change Project Admins.")}
+            {t("Chọn thành viên và vai trò. Chỉ Super Admin và Admin Dự án được thay đổi Owner.", "Select members and roles. Only Super Admins and Project Admins can change Owners.")}
           </p>
           <Loaded query={people}>
             {(data) => (
@@ -793,7 +770,7 @@ function Members({ id, selected, onClose }: { id: string; selected: ProjectMembe
                     .map((person) => {
                       const role = roles.get(person.id);
                       const checked = role !== undefined;
-                      const lockedAdmin = !isSuperAdmin && initialAdmins.has(person.id);
+                      const lockedOwner = !canAssignProjectOwner && initialOwners.has(person.id);
                       return (
                         <div key={person.id} className="list-item !cursor-default">
                           <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
@@ -801,7 +778,7 @@ function Members({ id, selected, onClose }: { id: string; selected: ProjectMembe
                               type="checkbox"
                               className="checkbox"
                               checked={checked}
-                              disabled={lockedAdmin}
+                              disabled={lockedOwner}
                               onChange={() => {
                                 const next = new Map(roles);
                                 if (checked) next.delete(person.id);
@@ -813,16 +790,15 @@ function Members({ id, selected, onClose }: { id: string; selected: ProjectMembe
                             <span className="truncate text-muted">{person.email}</span>
                           </label>
                           {checked &&
-                            (isSuperAdmin ? (
+                            (!lockedOwner ? (
                               <Dropdown
                                 compact
                                 className="!w-[132px]"
                                 aria-label={t(`Vai trò của ${person.name}`, `Role for ${person.name}`)}
                                 value={role}
-                                options={[
-                                  { value: "member", label: projectRoles.member[0] },
-                                  { value: "admin", label: projectRoles.admin[0] },
-                                ]}
+                                options={(Object.keys(projectRoles) as ProjectRole[])
+                                  .filter((key) => key !== "owner" || canAssignProjectOwner)
+                                  .map((key) => ({ value: key, label: projectRoles[key][0] }))}
                                 onChange={(next) => {
                                   const updated = new Map(roles);
                                   updated.set(person.id, next as ProjectRole);
@@ -852,8 +828,8 @@ function Members({ id, selected, onClose }: { id: string; selected: ProjectMembe
         >
           <p className="text-muted">
             {t(
-              "Tạo nhanh tài khoản mới (vai trò mặc định là Thành viên) và tự động thêm vào dự án này.",
-              "Quickly create a new account (defaults to Member) and add it to this project.",
+              "Tạo nhanh tài khoản mới (vai trò mặc định là Thành viên) và gửi mật khẩu tạm nếu đã cấu hình email.",
+              "Quickly create a new account (defaults to Member) and email a temporary password if configured.",
             )}
           </p>
           <Field label={t("Họ tên", "Full name")} name="name" required autoFocus maxLength={100} />

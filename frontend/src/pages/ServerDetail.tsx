@@ -1,3 +1,4 @@
+import { ProfileHover } from "../components/ProfileCard";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
@@ -45,7 +46,7 @@ export function ServerDetail() {
   const issueText = issueLabels(lang);
   const { id } = useParams();
   const navigate = useNavigate();
-  const { canEditServers, canViewSecrets } = useMe();
+  const { can, canEditServers, canViewSecrets } = useMe();
   const query = useServer(id);
   const servers = useServers();
   const project = useProjects().data?.find((item) => item.id === query.data?.server.project_id);
@@ -223,7 +224,7 @@ export function ServerDetail() {
               ["network", t("Mạng & port", "Network & ports")],
               ["links", t("Phụ thuộc", "Dependencies")],
               ...(secrets ? ([["secrets", t("Đăng nhập", "Credentials")]] as [Tab, string][]) : []),
-              ...(editable ? ([["history", t("Lịch sử", "History")]] as [Tab, string][]) : []),
+              ...(can("servers.edit") ? ([["history", t("Lịch sử", "History")]] as [Tab, string][]) : []),
             ]}
           />
         </div>
@@ -234,7 +235,7 @@ export function ServerDetail() {
         {tab === "network" && <NetworkTab detail={query.data} />}
         {tab === "links" && <LinksTab detail={query.data} />}
         {tab === "secrets" && secrets && <SecretsTab key={server.id} server={server.id} serverIp={server.primary_ip} projectId={server.project_id} />}
-        {tab === "history" && editable && <HistoryTab server={server.id} />}
+        {tab === "history" && can("servers.edit") && <HistoryTab server={server.id} />}
       </div>
     </div>
   );
@@ -355,8 +356,8 @@ function OverviewTab({ detail: { server, disks }, editable }: { detail: Detail; 
               </Link>
             </Row>
             <Row label={t("Chức năng", "Role")}>{server.role}</Row>
-            <Row label="Owner">{server.owner}</Row>
-            <Row label="BO">{server.bo}</Row>
+            <Row label="Owner"><ProfileHover contactId={server.owner_id} projectId={server.project_id} name={server.owner} /></Row>
+            <Row label="BO"><ProfileHover contactId={server.bo_id} projectId={server.project_id} name={server.bo} /></Row>
             <Row label={t("Ngày thêm", "Added")}>{date(server.created_at)}</Row>
             <Row label={t("Rà soát gần nhất", "Last reviewed")}>{date(server.reviewed_at)}</Row>
             <Row label={t("Hạn rà soát tới", "Next review due")}>

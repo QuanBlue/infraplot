@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::{
     AppState,
     audit::{self, Actor},
-    auth::{Permission, Role, User},
+    auth::{Permission, ProjectRole, Role, User},
     error::{ApiError, ApiResult, Body, on_duplicate, text},
     security::{hash_password, one_time_password},
     two_factor,
@@ -87,7 +87,7 @@ async fn set_projects(
     Path(id): Path<Uuid>,
     Body(input): Body<ProjectList>,
 ) -> ApiResult<StatusCode> {
-    user.require_admin()?;
+    user.require(Permission::ProjectsEdit)?;
     let mut tx = state.db.begin().await?;
     let (email, role): (String, Role) =
         sqlx::query_as("SELECT email, role FROM users WHERE id = $1 FOR UPDATE")
@@ -95,26 +95,16 @@ async fn set_projects(
             .fetch_one(&mut *tx)
             .await?;
     user.require_manages(role)?;
-    // As in the project's member list, only a Super Admin removes Project Admins.
-    let removes_project_admin: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM project_members
-                        WHERE user_id = $1 AND role = 'admin' AND project_id <> ALL($2))",
+    let removed_roles: Vec<ProjectRole> = sqlx::query_scalar(
+        "DELETE FROM project_members WHERE user_id = $1 AND project_id <> ALL($2) RETURNING role",
     )
     .bind(id)
     .bind(&input.project_ids)
-    .fetch_one(&mut *tx)
+    .fetch_all(&mut *tx)
     .await?;
-    if removes_project_admin && !user.is_super_admin() {
-        return Err(ApiError::invalid(
-            "project_ids",
-            "Chỉ Super Admin mới gỡ được Admin dự án khỏi dự án.",
-        ));
+    if !user.can_assign_project_owner() && removed_roles.contains(&ProjectRole::Owner) {
+        return Err(ApiError::Forbidden);
     }
-    sqlx::query("DELETE FROM project_members WHERE user_id = $1 AND project_id <> ALL($2)")
-        .bind(id)
-        .bind(&input.project_ids)
-        .execute(&mut *tx)
-        .await?;
     sqlx::query(
         "INSERT INTO project_members (project_id, user_id, role)
          SELECT id, $1, 'member' FROM projects WHERE id = ANY($2)
@@ -145,7 +135,7 @@ pub struct Person {
 }
 
 async fn directory(user: User, State(state): State<AppState>) -> ApiResult<Json<Vec<Person>>> {
-    if !user.can(Permission::ProjectsEdit) && !user.has_any_project_admin() {
+    if !user.can(Permission::ProjectsEdit) && !user.has_any_project_owner() {
         return Err(ApiError::Forbidden);
     }
     let people = sqlx::query_scalar(
@@ -173,12 +163,14 @@ pub struct AccountWithPassword {
     pub account: Account,
     /// Shown once; only its hash is stored.
     pub one_time_password: String,
+    // None when using manual handoff.
+    pub email_sent: Option<bool>,
 }
 
 const USERNAME_TAKEN: &str = "Tên đăng nhập này đã có người dùng.";
 
 /// Must accept exactly what the `users_username_check` constraint accepts.
-fn clean_username(value: &str) -> ApiResult<String> {
+pub(crate) fn clean_username(value: &str) -> ApiResult<String> {
     let username = text("username", value, 1, 64)?.to_lowercase();
     let valid = username.starts_with(|c: char| c.is_ascii_alphanumeric())
         && username.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
@@ -192,7 +184,7 @@ fn clean_username(value: &str) -> ApiResult<String> {
     }
 }
 
-fn clean_email(value: &str) -> ApiResult<String> {
+pub(crate) fn clean_email(value: &str) -> ApiResult<String> {
     let email = text("email", value, 1, 254)?.to_lowercase();
     let valid = email.split_once('@').is_some_and(|(local, domain)| {
         !local.is_empty()
@@ -245,7 +237,7 @@ pub(crate) async fn insert(
         "name": account.name, "role": account.role,
     });
     audit::record(cipher, db, actor, "create", "user", account.id, detail).await?;
-    Ok(AccountWithPassword { account, one_time_password: password })
+    Ok(AccountWithPassword { account, one_time_password: password, email_sent: None })
 }
 
 async fn create(
@@ -257,7 +249,7 @@ async fn create(
     let mut tx = state.db.begin().await?;
     let created = insert(&state.cipher, &mut tx, Some(&user), &input).await?;
     tx.commit().await?;
-    Ok((StatusCode::CREATED, Json(created)))
+    Ok((StatusCode::CREATED, Json(crate::mail::credentials(&state, &user, created, false).await)))
 }
 
 /// Used by the `create-admin` command.
@@ -395,7 +387,7 @@ async fn remove(
 }
 
 /// Gives an account a new one-time password and signs it out everywhere.
-async fn issue_password(
+pub(crate) async fn issue_password(
     cipher: &crate::crypto::Cipher,
     db: &mut PgConnection,
     actor: Actor<'_>,
@@ -417,15 +409,19 @@ async fn issue_password(
     account.name = cipher.decrypt_text(&format!("users.name:{id}"), &account.name)?;
     let detail = json!({ "email": account.email });
     audit::record(cipher, db, actor, "reset_password", "user", id, detail).await?;
-    Ok(AccountWithPassword { account, one_time_password: password })
+    Ok(AccountWithPassword { account, one_time_password: password, email_sent: None })
 }
 
 /// Whoever resets an account can sign in as its owner. An admin may therefore only reset
 /// ordinary accounts that cannot reach server credentials the admin cannot reach.
-async fn require_may_reset(user: &User, db: &mut PgConnection, id: Uuid) -> ApiResult<()> {
+pub(crate) async fn require_may_reset(
+    user: &User,
+    db: &mut PgConnection,
+    id: Uuid,
+) -> ApiResult<()> {
     let (role, sees_secrets): (Role, bool) = sqlx::query_as(
         "SELECT role,
-                EXISTS (SELECT 1 FROM project_members WHERE user_id = users.id AND role = 'admin')
+                EXISTS (SELECT 1 FROM project_members WHERE user_id = users.id AND role IN ('owner', 'infra_bo', 'app_bo'))
                 OR EXISTS (SELECT 1 FROM permission_groups g
                            JOIN permission_group_members m ON m.group_id = g.id
                            WHERE m.user_id = users.id
@@ -455,7 +451,7 @@ async fn reset_password(
     require_may_reset(&user, &mut tx, id).await?;
     let account = issue_password(&state.cipher, &mut tx, Some(&user), id).await?;
     tx.commit().await?;
-    Ok(Json(account))
+    Ok(Json(crate::mail::credentials(&state, &user, account, true).await))
 }
 
 /// For someone who lost both their phone and their recovery codes.

@@ -56,6 +56,8 @@ fn normalise(code: &str) -> String {
 #[derive(Deserialize)]
 struct Code {
     code: String,
+    #[serde(default)]
+    email: bool,
 }
 
 fn wrong_code() -> ApiError {
@@ -86,7 +88,7 @@ pub async fn use_app_code(
     if updated.rows_affected() == 1 { Ok(()) } else { Err(wrong_code()) }
 }
 
-/// Second step of signing in. Accepts an app code or a recovery code.
+/// Second step of signing in. Accepts an app code, a recovery code, or a requested email OTP.
 async fn verify(
     State(state): State<AppState>,
     session: PendingUser,
@@ -110,34 +112,43 @@ async fn verify(
     let secret = secret.ok_or(ApiError::Unauthenticated)?;
     let secret = state.cipher.decrypt(&context(user.id), &secret)?;
 
-    let (accepted, method) = match matching_step(&secret, &code) {
-        // Each code works once, even inside its 30 seconds.
-        Some(step) => {
-            let updated = sqlx::query(
-                "UPDATE users SET totp_last_step = $2 WHERE id = $1 AND totp_last_step < $2",
-            )
-            .bind(user.id)
-            .bind(step)
-            .execute(&mut *tx)
-            .await?;
-            (updated.rows_affected() == 1, "app")
-        }
-        None => {
-            let deleted =
-                sqlx::query("DELETE FROM recovery_codes WHERE user_id = $1 AND code_hash = $2")
-                    .bind(user.id)
-                    .bind(Sha256::digest(code.as_bytes()).to_vec())
-                    .execute(&mut *tx)
-                    .await?;
-            (deleted.rows_affected() == 1, "recovery_code")
+    let (accepted, method) = if input.email {
+        (crate::mail::consume(&state, &mut tx, &session, &code).await?, "email")
+    } else {
+        match matching_step(&secret, &code) {
+            // Each code works once, even inside its 30 seconds.
+            Some(step) => {
+                let updated = sqlx::query(
+                    "UPDATE users SET totp_last_step = $2 WHERE id = $1 AND totp_last_step < $2",
+                )
+                .bind(user.id)
+                .bind(step)
+                .execute(&mut *tx)
+                .await?;
+                (updated.rows_affected() == 1, "app")
+            }
+            None => {
+                let deleted =
+                    sqlx::query("DELETE FROM recovery_codes WHERE user_id = $1 AND code_hash = $2")
+                        .bind(user.id)
+                        .bind(Sha256::digest(code.as_bytes()).to_vec())
+                        .execute(&mut *tx)
+                        .await?;
+                (deleted.rows_affected() == 1, "recovery_code")
+            }
         }
     };
     if !accepted {
+        tx.commit().await?;
         return Err(wrong_code());
     }
-    sqlx::query("UPDATE sessions SET verified = true WHERE token_hash = $1")
+    sqlx::query("DELETE FROM email_challenges WHERE token_hash=$1")
         .bind(&session.token_hash)
         .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE sessions SET verified = true WHERE token_hash = $1 AND NOT verified RETURNING user_id")
+        .bind(&session.token_hash)
+        .fetch_one(&mut *tx)
         .await?;
     throttle.clear(&mut tx).await?;
     let detail = json!({ "method": method });

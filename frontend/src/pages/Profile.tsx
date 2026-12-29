@@ -49,7 +49,7 @@ export function device(agent: string, lang: Lang = getLang()) {
 
 export function Profile() {
   const { lang, setLang, t } = useI18n();
-  const { user, can, adminProjects } = useMe();
+  const { user, can, isProjectEditor, isProjectOwner } = useMe();
   const reload = useReloadMe();
   const projects = useProjects();
   const [theme] = usePreference("theme");
@@ -65,7 +65,7 @@ export function Profile() {
   const granted = permissionGroups(lang)
     .flatMap(([, items]) => items)
     .filter(([key]) => can(key));
-  const managedProjects = (projects.data ?? []).filter((project) => adminProjects.includes(project.id));
+  const managedProjects = (projects.data ?? []).filter((project) => isProjectEditor(project.id));
   const nameDirty = displayName.trim().length > 0 && displayName.trim() !== user.name;
 
   const saveProfile = async () => {
@@ -338,11 +338,11 @@ export function Profile() {
               </div>
               {managedProjects.length > 0 && (
                 <div className="flex flex-col gap-1.5">
-                  <span className="text-[12px] font-medium text-muted">{t("Admin dự án", "Project Admin")}</span>
+                  <span className="text-[12px] font-medium text-muted">{t("Vai trò dự án", "Project roles")}</span>
                   <div className="flex flex-wrap gap-1.5">
                     {managedProjects.map((project) => (
                       <span key={project.id} className="tag">
-                        {project.name}
+                        {project.name} · {isProjectOwner(project.id) ? "Owner" : "BO"}
                       </span>
                     ))}
                   </div>

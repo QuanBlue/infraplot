@@ -1,3 +1,5 @@
+import { ProfileHover } from "../components/ProfileCard";
+import { useMe } from "../me";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { useRefresh } from "../api/queries";
@@ -9,17 +11,19 @@ import { useT } from "../lib/i18n";
 
 export function MyAssets() {
   const t = useT();
+  const { user } = useMe();
   const refresh = useRefresh();
   const assets = useQuery({ queryKey: ["my-assets"], queryFn: () => api<MyAsset[]>("GET", "/my/assets") });
   return (
     <Panel>
       <h1>{t("Thiết bị của tôi", "My devices")}</h1>
+      <div className="text-muted"><ProfileHover userId={user.id} name={user.name} /></div>
       <Loaded query={assets}>
         {(data) =>
           data.length ? (
             <ul className="flex max-w-[720px] flex-col">
               {data.map((asset) => (
-                <li key={asset.assignment_id} className="cluster list-none border-b border-border py-3">
+                <li id={asset.id} key={asset.assignment_id} className="target:bg-subtle cluster list-none border-b border-border py-3">
                   <span className="min-w-0 flex-1">
                     <b className="mono">{asset.tag}</b> <span>{deviceName(asset.type, asset.model)}</span>
                     <span className="block text-muted">

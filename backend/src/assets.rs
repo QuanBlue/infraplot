@@ -124,6 +124,7 @@ async fn list(user: User, State(state): State<AppState>) -> ApiResult<Json<Vec<A
 #[derive(Serialize, Deserialize, sqlx::FromRow, TS)]
 #[ts(export, export_to = "types.ts")]
 pub struct Assignment {
+    contact_id: Uuid,
     id: Uuid,
     contact: String,
     note: String,
@@ -421,6 +422,7 @@ async fn qr(
 #[derive(Serialize, Deserialize, sqlx::FromRow, TS)]
 #[ts(export, export_to = "types.ts")]
 pub struct MyAsset {
+    id: Uuid,
     assignment_id: Uuid,
     tag: String,
     #[serde(rename = "type")]
@@ -567,6 +569,7 @@ pub enum CheckResult {
 #[derive(Serialize, Deserialize, sqlx::FromRow, TS)]
 #[ts(export, export_to = "types.ts")]
 pub struct InventoryItem {
+    holder_id: Option<Uuid>,
     asset_id: Uuid,
     tag: String,
     #[serde(rename = "type")]

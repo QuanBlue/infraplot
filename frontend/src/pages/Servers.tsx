@@ -1,3 +1,4 @@
+import { ProfileHover } from "../components/ProfileCard";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
@@ -208,7 +209,8 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
       .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name, lang));
   }, [sorted, projectGroups, filtered, lang, t]);
   const owners = [...new Map(inScope.map((server) => [server.owner_id, server.owner]))].sort((a, b) => a[1].localeCompare(b[1], lang));
-  const chosen = found.filter((server) => checked.has(server.id));
+  const selectable = found.filter((server) => canEditServers(server.project_id));
+  const chosen = selectable.filter((server) => checked.has(server.id));
   const current = inScope.find((server) => server.id === selected);
   const visibleColumns = embedded ? COLUMNS.filter(([key]) => key !== "proj") : COLUMNS;
   const effectiveHidden = embedded ? `${hidden} proj`.trim() : hidden;
@@ -568,13 +570,13 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
                   <thead>
                     <tr>
                       <th className="w-[34px] !pr-0 !text-clip">
-                        {editable && (
+                        {selectable.length > 0 && (
                           <input
                             type="checkbox"
                             className="checkbox"
                             aria-label={t("Chọn tất cả kết quả", "Select all results")}
-                            checked={chosen.length === found.length}
-                            onChange={() => setChecked(new Set(chosen.length === found.length ? [] : found.map((server) => server.id)))}
+                            checked={chosen.length === selectable.length}
+                            onChange={() => setChecked(new Set(chosen.length === selectable.length ? [] : selectable.map((server) => server.id)))}
                           />
                         )}
                       </th>
@@ -623,7 +625,7 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
                           onDoubleClick={() => navigate(`/servers/${server.id}`)}
                         >
                           <td className="!pr-0 !text-clip">
-                            {editable && (
+                            {canEditServers(server.project_id) && (
                               <input
                                 type="checkbox"
                                 className="checkbox"
@@ -673,11 +675,11 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
                           <td className="col-env">
                             <span className="tag">{ENVIRONMENTS[server.environment]}</span>
                           </td>
-                          <td className="col-own" title={server.owner}>
-                            {server.owner}
+                          <td className="col-own">
+                            <ProfileHover contactId={server.owner_id} projectId={server.project_id} name={server.owner} />
                           </td>
-                          <td className="col-bo" title={server.bo}>
-                            {server.bo}
+                          <td className="col-bo">
+                            <ProfileHover contactId={server.bo_id} projectId={server.project_id} name={server.bo} />
                           </td>
                           <td>
                             <ServerStatusLabel server={server} />

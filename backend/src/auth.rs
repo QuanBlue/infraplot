@@ -56,24 +56,31 @@ pub fn avatar_upload_routes() -> Router<AppState> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, sqlx::Type, TS)]
-#[serde(rename_all = "lowercase")]
-#[sqlx(type_name = "text", rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
 #[ts(export, export_to = "types.ts")]
 pub enum Role {
     /// Full access, including the system settings, backups and permission groups.
+    #[serde(rename = "superadmin")]
+    #[sqlx(rename = "superadmin")]
     SuperAdmin,
     /// Every project and ordinary accounts, but no server credentials.
-    Admin,
+    ProjectAdmin,
+    OfficeAdmin,
     User,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, sqlx::Type, TS)]
-#[serde(rename_all = "lowercase")]
-#[sqlx(type_name = "text", rename_all = "lowercase")]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, sqlx::Type, TS,
+)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
 #[ts(export, export_to = "types.ts")]
 pub enum ProjectRole {
+    Owner,
+    InfraBo,
+    AppBo,
     Member,
-    Admin,
 }
 
 /// What someone may do. Roles grant a fixed set; permission groups add to it.
@@ -163,16 +170,34 @@ pub struct User {
     /// Permissions from groups, on top of the role.
     #[serde(skip)]
     pub granted: Vec<String>,
-    /// Projects where this user is a Project Admin.
     #[serde(skip)]
-    pub admin_projects: Vec<Uuid>,
+    pub owner_projects: Vec<Uuid>,
+    #[serde(skip)]
+    pub bo_projects: Vec<Uuid>,
 }
 
 impl User {
     pub fn can(&self, permission: Permission) -> bool {
         let from_role = match self.role {
             Role::SuperAdmin => true,
-            Role::Admin => !matches!(permission, Permission::SecretsView | Permission::SecretsEdit),
+            Role::ProjectAdmin => matches!(
+                permission,
+                Permission::ProjectsView
+                    | Permission::ProjectsEdit
+                    | Permission::ServersEdit
+                    | Permission::MapsEdit
+                    | Permission::VulnerabilitiesView
+                    | Permission::VulnerabilitiesEdit
+                    | Permission::ReportsEdit
+            ),
+            Role::OfficeAdmin => matches!(
+                permission,
+                Permission::AssetsView
+                    | Permission::AssetsEdit
+                    | Permission::NetworksView
+                    | Permission::NetworksEdit
+                    | Permission::ReportsEdit
+            ),
             Role::User => false,
         };
         from_role
@@ -200,7 +225,6 @@ impl User {
         if self.is_super_admin() { Ok(()) } else { Err(ApiError::Forbidden) }
     }
 
-    /// Administrators of either level.
     pub fn require_admin(&self) -> ApiResult<()> {
         if self.role == Role::User { Err(ApiError::Forbidden) } else { Ok(()) }
     }
@@ -211,16 +235,32 @@ impl User {
         if role == Role::User { Ok(()) } else { self.require_super_admin() }
     }
 
-    pub fn is_project_admin(&self, project_id: Uuid) -> bool {
-        self.admin_projects.contains(&project_id)
+    pub fn can_assign_project_owner(&self) -> bool {
+        self.is_super_admin() || self.role == Role::ProjectAdmin
     }
 
-    pub fn has_any_project_admin(&self) -> bool {
-        !self.admin_projects.is_empty()
+    pub fn is_project_owner(&self, project_id: Uuid) -> bool {
+        self.owner_projects.contains(&project_id)
+    }
+
+    pub fn is_project_bo(&self, project_id: Uuid) -> bool {
+        self.bo_projects.contains(&project_id)
+    }
+
+    pub fn is_project_editor(&self, project_id: Uuid) -> bool {
+        self.is_project_owner(project_id) || self.is_project_bo(project_id)
+    }
+
+    pub fn has_any_project_owner(&self) -> bool {
+        !self.owner_projects.is_empty()
+    }
+
+    pub fn has_any_project_editor(&self) -> bool {
+        self.has_any_project_owner() || !self.bo_projects.is_empty()
     }
 
     pub fn can_manage_project(&self, project_id: Uuid) -> bool {
-        self.can(Permission::ProjectsEdit) || self.is_project_admin(project_id)
+        self.can(Permission::ProjectsEdit) || self.is_project_owner(project_id)
     }
 
     pub fn can_view_all_vulnerabilities(&self) -> bool {
@@ -228,36 +268,36 @@ impl User {
     }
 
     pub fn can_manage_project_vulnerabilities(&self, project_id: Uuid) -> bool {
-        self.can(Permission::VulnerabilitiesEdit) || self.is_project_admin(project_id)
+        self.can(Permission::VulnerabilitiesEdit) || self.is_project_editor(project_id)
     }
 
     pub fn can_edit_project_servers(&self, project_id: Uuid) -> bool {
-        self.can(Permission::ServersEdit) || self.is_project_admin(project_id)
+        self.can(Permission::ServersEdit) || self.is_project_editor(project_id)
     }
 
     pub fn can_edit_project_maps(&self, project_id: Uuid) -> bool {
-        self.can(Permission::MapsEdit) || self.is_project_admin(project_id)
+        self.can(Permission::MapsEdit) || self.is_project_editor(project_id)
     }
 
     pub fn can_view_project_secrets(&self, project_id: Uuid) -> bool {
         self.can(Permission::SecretsView)
             || self.can(Permission::SecretsEdit)
-            || self.is_project_admin(project_id)
+            || self.is_project_editor(project_id)
     }
 
     pub fn can_edit_project_secrets(&self, project_id: Uuid) -> bool {
-        self.can(Permission::SecretsEdit) || self.is_project_admin(project_id)
+        self.can(Permission::SecretsEdit) || self.is_project_editor(project_id)
     }
 
     pub fn can_view_ipam(&self) -> bool {
         self.can(Permission::NetworksView)
             || self.can(Permission::ServersEdit)
-            || self.has_any_project_admin()
+            || self.has_any_project_editor()
     }
 
     /// Accounts that can change or reveal more than their own things.
     fn is_staff(&self) -> bool {
-        self.role != Role::User || !self.granted.is_empty() || !self.admin_projects.is_empty()
+        self.role != Role::User || !self.granted.is_empty() || self.has_any_project_editor()
     }
 }
 
@@ -282,12 +322,14 @@ impl PendingUser {
     fn into_me(self, state: &AppState) -> Me {
         let permissions =
             Permission::ALL.iter().map(|(p, _)| *p).filter(|p| self.user.can(*p)).collect();
-        let admin_projects = self.user.admin_projects.clone();
+        let owner_projects = self.user.owner_projects.clone();
+        let bo_projects = self.user.bo_projects.clone();
         Me {
             next_step: self.next_step(state.require_two_factor),
             user: self.user,
             permissions,
-            admin_projects,
+            owner_projects,
+            bo_projects,
         }
     }
 
@@ -331,7 +373,9 @@ impl FromRequestParts<AppState> for PendingUser {
                           JOIN permission_group_members m ON m.group_id = g.id
                           WHERE m.user_id = u.id) AS granted,
                     ARRAY(SELECT project_id FROM project_members
-                          WHERE user_id = u.id AND role = 'admin') AS admin_projects
+                          WHERE user_id = u.id AND role = 'owner') AS owner_projects,
+                    ARRAY(SELECT project_id FROM project_members
+                          WHERE user_id = u.id AND role IN ('infra_bo', 'app_bo')) AS bo_projects
              FROM sessions s JOIN users u ON u.id = s.user_id
              WHERE s.token_hash = $1 AND u.active
                AND s.expires_at > now() AND s.last_seen_at > now() - interval '8 hours'",
@@ -527,7 +571,8 @@ pub struct Me {
     user: User,
     next_step: Option<NextStep>,
     permissions: Vec<Permission>,
-    admin_projects: Vec<Uuid>,
+    owner_projects: Vec<Uuid>,
+    bo_projects: Vec<Uuid>,
 }
 
 #[derive(Deserialize)]
@@ -573,7 +618,9 @@ async fn login(
                           JOIN permission_group_members m ON m.group_id = g.id
                           WHERE m.user_id = users.id) AS granted,
                 ARRAY(SELECT project_id FROM project_members
-                      WHERE user_id = users.id AND role = 'admin') AS admin_projects
+                      WHERE user_id = users.id AND role = 'owner') AS owner_projects,
+                ARRAY(SELECT project_id FROM project_members
+                      WHERE user_id = users.id AND role IN ('infra_bo', 'app_bo')) AS bo_projects
          FROM users
          WHERE id = $1 AND active AND password_hash = $2 FOR UPDATE",
     )

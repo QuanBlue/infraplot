@@ -7,7 +7,7 @@ Run inside the `app` container (e.g., `docker compose exec app infraplot <comman
 | Command | Description |
 | :--- | :--- |
 | `infraplot serve` | Start the HTTP server (default port `8200`), run pending migrations and encryption backfill. |
-| `infraplot rotate-key --new-key-file <path>` | Transactionally re-encrypt all 128 protected columns and 17 blind indexes with a new 32-byte master key. |
+| `infraplot rotate-key --new-key-file <path>` | Transactionally re-encrypt protected columns and blind indexes with a new 32-byte master key. |
 | `infraplot backup` | Trigger an immediate encrypted database backup. |
 | `infraplot restore <file>` | Restore an encrypted backup archive and verify cryptographic integrity. |
 
@@ -21,6 +21,9 @@ All endpoints are mounted under `/api/v1` and return JSON (except binary file/ex
 | :--- | :--- | :--- |
 | **Health** | `/api/v1/health` | Database connectivity probe (`200 { "status": "ok" }`). |
 | **Auth & Profile** | `/api/v1/auth/*` | Login, 2FA verify, session list/revoke, password change, avatar upload. |
+| **Account requests** | `/api/v1/auth/requests`, `/api/v1/mail/inbox` | Public POST, admin GET and POST to `/mail/inbox/{id}` with an `approve` boolean. |
+| **Login OTP** | `/api/v1/auth/2fa/email` | Check availability with GET and send with POST. Submit `email: true` and `code` to the 2FA verification endpoint. |
+| **SMTP** | `/api/v1/mail/boxes`, `/api/v1/mail/logs` | Super Admin list, save, delete, POST to `/mail/boxes/{id}/test` and read delivery logs. See [email configuration](Security-and-RBAC.md#email-delivery-and-sign-in). |
 | **Projects** | `/api/v1/projects/*` | CRUD, project types, custom server groups, members, cloud & network, cloud services, exports. |
 | **Servers** | `/api/v1/servers/*` | Inventory CRUD, open ports, credentials vault, attachments, history. |
 | **Server Maps** | `/api/v1/maps/*` | Topology CRUD, auto-generate from Cloud & Network, version snapshots. |

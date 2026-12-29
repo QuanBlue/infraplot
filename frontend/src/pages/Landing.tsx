@@ -544,7 +544,7 @@ function MapSection() {
 const SAFETY: Record<Lang, [IconName, string, string][]> = {
   vi: [
     ["shield", "Xác thực hai lớp (2FA)", "TOTP chuẩn RFC 6238 cùng mã khôi phục khi mất thiết bị."],
-    ["user", "Phân quyền theo dự án", "Super Admin quản lý toàn hệ thống; mỗi dự án có Admin dự án và Thành viên riêng."],
+    ["user", "Phân quyền theo dự án", "Mỗi dự án có thể phân quyền riêng cho Owner, BO hạ tầng, BO ứng dụng và Thành viên."],
     ["lock", "Mã hóa toàn bộ DB (AES-256-GCM)", "Mã hóa 128 cột trên 36 bảng PostgreSQL với AAD theo từng dòng, blind index HKDF và xoay khóa an toàn."],
     ["list", "Nhật ký chỉ đọc", "Lưu mọi thay đổi trước và sau — không thể sửa hay xóa từ ứng dụng."],
     ["database", "Sao lưu mã hóa hằng đêm", "Tự động sao lưu toàn bộ dữ liệu, xác minh toàn vẹn và khôi phục bằng một lệnh."],
@@ -552,7 +552,7 @@ const SAFETY: Record<Lang, [IconName, string, string][]> = {
   ],
   en: [
     ["shield", "Two-factor authentication", "Standard RFC 6238 TOTP with recovery codes if a device is lost."],
-    ["user", "Per-project RBAC", "Super Admins manage the app; each project has its own Project Admins and read-only Members."],
+    ["user", "Per-project RBAC", "Each project can assign Owners, Infra BOs, App BOs and read-only Members."],
     ["lock", "Full At-Rest DB Encryption", "AES-256-GCM across 128 columns in 36 PostgreSQL tables with per-row AAD binding, HKDF blind indexes, and key rotation."],
     ["list", "Append-only audit log", "Tracks who changed what with before/after values—immutable from the app."],
     ["database", "Nightly encrypted backups", "Automatic full backups verified after writing and restorable with one command."],

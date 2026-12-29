@@ -18,7 +18,7 @@ async fn startup_backfill_is_atomic_and_idempotent(db: PgPool) {
     let attachment = Uuid::now_v7();
     let totp = cipher.encrypt(&infraplot::two_factor::context(user), b"existing secret").unwrap();
     sqlx::query("INSERT INTO users(id,username,email,name,role,password_hash,totp_secret,avatar_original,avatar_mime)
-                 VALUES($1,'old','old@example.com','Legacy admin','admin','hash',$2,$3,'image/png')")
+                 VALUES($1,'old','old@example.com','Legacy admin','project_admin','hash',$2,$3,'image/png')")
         .bind(user).bind(&totp).bind(b"legacy pixels".as_slice()).execute(&db).await.unwrap();
     sqlx::query("INSERT INTO projects(id,code,name,links) VALUES($1,'LEG','Legacy project',$2)")
         .bind(project)

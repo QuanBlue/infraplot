@@ -1,3 +1,4 @@
+import { useMe } from "../me";
 import { type MutableRefObject, useRef, useState } from "react";
 import { Link } from "react-router";
 import { api } from "../api/client";
@@ -418,6 +419,7 @@ function CatalogView({
 }) {
   const t = useT();
   const items = useCatalog(kind);
+  const editable = useMe().canEditCatalogKind(kind);
   const [selectedId, setSelectedId] = useState("");
   const [adding, setAdding] = useState(false);
   const [name, note, sample] = catalogs(t)[kind];
@@ -438,9 +440,9 @@ function CatalogView({
         {tabs}
         <div className="cluster">
           <p className="flex-1 text-muted">{note}</p>
-          <Button variant="primary" onClick={() => setAdding(true)}>
+          {editable && <Button variant="primary" onClick={() => setAdding(true)}>
             {t("Thêm", "Add")}
-          </Button>
+          </Button>}
         </div>
         <Loaded query={items}>
           {() =>
@@ -491,7 +493,7 @@ function CatalogView({
               </>
             ) : (
               <Empty title={t("Chưa có mục nào", "No items yet")}>
-                {kind === "source" && (
+                {editable && kind === "source" && (
                   <span>
                     {t(
                       <>
@@ -520,7 +522,7 @@ function CatalogView({
         />
       )}
 
-      {adding && (
+      {editable && adding && (
         <RecordDialog<CatalogItem>
           path="catalog"
           title={t(`Thêm: ${name.toLowerCase()}`, `Add: ${name.toLowerCase()}`)}
@@ -561,6 +563,7 @@ function CatalogPanel({
 }) {
   const t = useT();
   const refresh = useRefresh();
+  const editable = useMe().canEditCatalogKind(kind);
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(item.name);
   const [cloud, setCloud] = useState(item.cloud);
@@ -611,7 +614,7 @@ function CatalogPanel({
   return (
     <>
       <QuickPanel label={item.name} title={item.name} status={<ActiveStatus value={item.active} />} onClose={() => guard(onClose)} width={344}>
-        {editing ? (
+        {editable && editing ? (
           <form
             className="flex flex-col gap-3.5"
             onSubmit={(event) => {
@@ -661,7 +664,7 @@ function CatalogPanel({
           </form>
         ) : (
           <>
-            <div className="cluster">
+            {editable && <div className="cluster">
               <Button onClick={() => setEditing(true)}>
                 <Icon name="edit" size={14} />
                 {t("Chỉnh sửa", "Edit")}
@@ -678,7 +681,7 @@ function CatalogPanel({
               >
                 {t("Xóa", "Delete")}
               </ActionButton>
-            </div>
+            </div>}
             <div>
               <Row label={t("Tên", "Name")}>{item.name}</Row>
               {kind === "source" && <Row label="VMID">{item.cloud ? t("Bắt buộc", "Required") : t("Không bắt buộc", "Optional")}</Row>}

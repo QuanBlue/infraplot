@@ -1,3 +1,4 @@
+import { ProfileHover } from "../components/ProfileCard";
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { api } from "../api/client";
@@ -122,8 +123,14 @@ export function Projects() {
         </td>
       )}
       <td>{project.servers}</td>
-      <td>{project.owner ?? <Status tone="warn">{t("Chưa có", "Unassigned")}</Status>}</td>
-      <td>{project.bo ?? <Status tone="warn">{t("Chưa có", "Unassigned")}</Status>}</td>
+      <td>
+        {project.owner ? <ProfileHover contactId={project.owner_id} projectId={project.id} name={project.owner} /> : <Status tone="warn">{t("Chưa có", "Unassigned")}</Status>}
+        {project.pm && <div className="truncate text-[12px] text-muted">PM · <ProfileHover contactId={project.pm_id} projectId={project.id} name={project.pm} /></div>}
+      </td>
+      <td>
+        {project.bo ? <ProfileHover contactId={project.bo_id} projectId={project.id} name={project.bo} /> : <Status tone="warn">{t("Chưa có", "Unassigned")}</Status>}
+        {project.app_bo && <div className="truncate text-[12px] text-muted">{t("BO ứng dụng", "App BO")} · <ProfileHover contactId={project.app_bo_id} projectId={project.id} name={project.app_bo} /></div>}
+      </td>
       <td>
         {project.maps ? (
           t(`${project.maps} sơ đồ`, `${project.maps} ${project.maps === 1 ? "map" : "maps"}`)

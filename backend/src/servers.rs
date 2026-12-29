@@ -832,7 +832,7 @@ async fn bulk(
     State(state): State<AppState>,
     Body(input): Body<BulkChange>,
 ) -> ApiResult<StatusCode> {
-    if !user.can(Permission::ServersEdit) && !user.has_any_project_admin() {
+    if !user.can(Permission::ServersEdit) && !user.has_any_project_editor() {
         return Err(ApiError::Forbidden);
     }
     let mut tx = state.db.begin().await?;

@@ -1,3 +1,4 @@
+import { MailSettings } from "../components/MailSettings";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Link } from "react-router";
@@ -17,11 +18,12 @@ import { Select } from "./Servers";
 
 export function System() {
   const t = useT();
-  const [tab, setTab] = useState<"audit" | "backups" | "appearance" | "alerts" | "sla">("audit");
+  const [tab, setTab] = useState<"audit" | "backups" | "appearance" | "alerts" | "mail" | "sla">("audit");
   const subtitle = {
     audit: t("Theo dõi mọi thao tác thay đổi trên toàn hệ thống theo thời gian thực.", "Track every administrative and infrastructure change across the platform."),
     backups: t("Quản lý lịch sao lưu mã hóa tự động, sao lưu thủ công và trạng thái bản sao dự phòng.", "Manage encrypted automated backups, manual snapshots, and offsite redundancy."),
     appearance: t("Tùy chỉnh màu chủ đề và biểu tượng thương hiệu đồng bộ trên toàn ứng dụng.", "Customize the theme accent color and brand icon consistently across the workspace."),
+    mail: t("Quản lý hộp thư SMTP theo quản trị viên và theo dõi thư đã gửi.", "Manage administrator SMTP accounts and delivery logs."),
     alerts: t("Cấu hình ngưỡng cảnh báo hết hạn và kênh gửi thông báo nội bộ qua LAN.", "Configure expiry thresholds and internal LAN notification channels."),
     sla: t("Đặt thời hạn khắc phục theo mức độ lỗ hổng và thời điểm cảnh báo.", "Set remediation deadlines by severity and choose when to warn about upcoming deadlines."),
   }[tab];
@@ -42,6 +44,7 @@ export function System() {
           ["audit", t("Nhật ký", "Audit log")],
           ["backups", t("Sao lưu", "Backups")],
           ["appearance", t("Giao diện", "Appearance")],
+          ["mail", "Email"],
           ["alerts", t("Cảnh báo", "Alerts")],
           ["sla", t("SLA Lỗ hổng ATTT", "Vulnerability SLA")],
         ]}
@@ -50,6 +53,7 @@ export function System() {
         {tab === "audit" && <Audit />}
         {tab === "backups" && <Backups />}
         {tab === "appearance" && <AppearanceSettings />}
+        {tab === "mail" && <MailSettings />}
         {tab === "alerts" && <AlertSettingsTab />}
         {tab === "sla" && <VulnerabilitySlaTab />}
       </div>
@@ -1053,10 +1057,10 @@ function AlertSettingsTab() {
                     checked={form.enabled}
                     onChange={(e) => setForm({ ...form, enabled: e.target.checked })}
                   />
-                  <span>{t("Bật gửi cảnh báo ra kênh nội bộ (SMTP / Webhook)", "Enable outbound internal alerts (SMTP / Webhook)")}</span>
+                  <span>{t("Bật kênh nội bộ cũ (độc lập với tab Email)", "Enable legacy channels (separate from Email)")}</span>
                 </label>
                 <div className="form-field max-w-[220px]">
-                  <label htmlFor="warn-days">{t("Báo trước khi hết hạn (ngày)", "Warn before expiry (days)")}</label>
+                  <label htmlFor="warn-days">{t("Nhắc hạn email trước (ngày)", "Email reminder lead time (days)")}</label>
                   <input
                     id="warn-days"
                     type="number"
@@ -1104,7 +1108,7 @@ function AlertSettingsTab() {
               <div className="profile-card__head">
                 <div>
                   <h2>{t("SMTP Mail nội bộ (LAN)", "Internal SMTP Relay (LAN)")}</h2>
-                  <p>{t("Tùy chọn gửi email tổng hợp qua máy chủ SMTP nội bộ của doanh nghiệp (không cần internet).", "Optionally send summary emails via your internal corporate SMTP relay.")}</p>
+                  <p>{t("Cấu hình relay cũ chỉ kiểm tra kết nối. Dùng tab Email để tạo hộp thư gửi thông báo.", "Legacy relay settings only test connectivity. Set up a sender under Email.")}</p>
                 </div>
               </div>
               <div className="profile-card__body flex flex-col gap-4">

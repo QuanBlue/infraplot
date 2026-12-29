@@ -163,7 +163,7 @@ impl Row<'_> {
             Some(id) => Ok(Some(id)),
             // A new source is never guessed: whether it is a cloud decides if VMID is required.
             None if self.create_missing && kind != CatalogKind::Source => {
-                crate::directory::may_edit(self.user)?;
+                kind.may_edit(self.user)?;
                 let id = Uuid::now_v7();
                 let enc_name = self.cipher.encrypt_text(&format!("catalog.name:{id}"), &name)?;
                 sqlx::query(
@@ -484,7 +484,7 @@ macro_rules! importer {
 }
 importer!(
     servers,
-    |u: &User| u.can(Permission::ServersEdit) || u.has_any_project_admin(),
+    |u: &User| u.can(Permission::ServersEdit) || u.has_any_project_editor(),
     SERVER_COLUMNS,
     server
 );

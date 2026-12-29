@@ -110,7 +110,7 @@ impl App {
         // Since migration 0003 these test profiles are permission groups on user accounts.
         let (account_role, permissions): (&str, &[&str]) = match role {
             "superadmin" => ("superadmin", &[]),
-            "admin" => ("admin", &[]),
+            "project_admin" | "office_admin" => (role, &[]),
             "it" => (
                 "user",
                 &[

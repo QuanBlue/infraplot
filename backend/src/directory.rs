@@ -24,7 +24,7 @@ pub(crate) fn may_edit(user: &User) -> ApiResult<()> {
 }
 
 fn may_view(user: &User) -> ApiResult<()> {
-    if user.has_any_project_admin() {
+    if user.has_any_project_editor() {
         return Ok(());
     }
     user.require_any(&[
@@ -92,6 +92,18 @@ pub enum CatalogKind {
     AssetType,
 }
 
+impl CatalogKind {
+    pub(crate) fn may_edit(self, user: &User) -> ApiResult<()> {
+        match self {
+            Self::Source | Self::ServerRole => {
+                user.require_any(&[Permission::ProjectsEdit, Permission::ServersEdit])
+            }
+            Self::AssetType => user.require(Permission::AssetsEdit),
+            Self::Location => may_edit(user),
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, TS)]
 #[ts(export, export_to = "types.ts")]
 pub struct CatalogItem {
@@ -115,6 +127,11 @@ impl Resource for CatalogItem {
     }
     fn may_edit(user: &User) -> ApiResult<()> {
         may_edit(user)
+    }
+    fn may_edit_record(user: &User, row: &serde_json::Value) -> ApiResult<()> {
+        let kind = serde_json::from_value::<CatalogKind>(row["kind"].clone())
+            .map_err(|_| ApiError::Forbidden)?;
+        kind.may_edit(user)
     }
     fn clean(&mut self) -> ApiResult<()> {
         self.name = text("name", &self.name, 1, 100)?;

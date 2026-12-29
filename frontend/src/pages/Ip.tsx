@@ -65,7 +65,7 @@ export function Ip() {
   const { sorted: sortedPrefixes, sort: prefixSort, toggle: togglePrefixSort } = useSort(
     shown,
     (prefix, key: "cidr" | "note" | "network" | "vlan" | "used" | "avail") => {
-      const count = used.get(prefix.id)?.length ?? 0;
+      const count = prefix.used;
       const usable = range(prefix.cidr)?.usable;
       switch (key) {
         case "cidr":
@@ -155,10 +155,10 @@ export function Ip() {
               )}
           </p>
         </div>
-        <ActionButton action={exportOfficeIps}>
+        {can("networks.view") && <ActionButton action={exportOfficeIps}>
           <Icon name="download" size={14} />
           {t("Xuất Excel", "Export Excel")}
-        </ActionButton>
+        </ActionButton>}
         {editable && (
           <>
             <Button variant="primary" disabled={!officeNetworks.length} onClick={() => setAssigningStaff(true)}>
@@ -209,7 +209,7 @@ export function Ip() {
                 <tbody>
                   {sortedPrefixes.map((prefix) => {
                     const prefixIps = used.get(prefix.id) ?? [];
-                    const count = prefixIps.length;
+                    const count = prefix.used;
                     const prefixInactive = prefixIps.filter(isInactiveStaffIp).length;
                     const usable = range(prefix.cidr)?.usable;
                     const share = usable ? count / usable : 0;
@@ -284,7 +284,7 @@ export function Ip() {
         />
       )}
 
-      <section className="flex flex-col gap-3 rounded-lg border border-border bg-subtle p-4">
+      {can("networks.view") && <section className="flex flex-col gap-3 rounded-lg border border-border bg-subtle p-4">
         <div className="cluster">
           <div className="flex-1">
             <h2 className="text-[15px] font-semibold">
@@ -398,7 +398,7 @@ export function Ip() {
               : t('Chưa có IP văn phòng nào gắn với nhân viên. Bấm "Gán IP nhân viên" hoặc chọn ô trống trong dải mạng bên trên.', 'No office IPs assigned to employees yet. Click "Assign staff IP" or pick an available cell above.')}
           </p>
         )}
-      </section>
+      </section>}
 
       {loose.length > 0 && (
         <section>

@@ -194,14 +194,16 @@ async fn main() -> Result<()> {
                 tokio::spawn(backup::nightly_loop(config));
             }
             tokio::spawn(auth::cleanup_loop(db.clone()));
-            let app = router(AppState {
+            let state = AppState {
                 db,
                 secure_cookies: !insecure_cookies,
                 trust_proxy,
                 require_two_factor: require_2fa,
                 cipher,
                 backup,
-            });
+            };
+            tokio::spawn(infraplot::mail::run(state.clone()));
+            let app = router(state);
             let listener = TcpListener::bind(listen).await?;
             tracing::info!("listening on {listen}");
             axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())

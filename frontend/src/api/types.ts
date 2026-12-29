@@ -2,6 +2,8 @@
 
 export type Account = { id: string, username: string, email: string, name: string, role: Role, active: boolean, must_change_password: boolean, two_factor: boolean, version: number, created_at: string, last_login_at: string | null, };
 
+export type AccountRequest = { id: string, created_at: string, status: string, details: RequestDetails, };
+
 export type AccountRow = { project_ids: Array<string>, id: string, username: string, email: string, name: string, role: Role, active: boolean, must_change_password: boolean, two_factor: boolean, version: number, created_at: string, last_login_at: string | null, };
 
 export type AccountUpdate = { username: string, name: string, role: Role, active: boolean, version: number, };
@@ -10,7 +12,7 @@ export type AccountWithPassword = { account: Account,
 /**
  * Shown once; only its hash is stored.
  */
-one_time_password: string, };
+one_time_password: string, email_sent: boolean | null, };
 
 export type AlertSettings = { enabled: boolean, warn_days: number, smtp_enabled: boolean, smtp_host: string, smtp_port: number, smtp_from: string, smtp_to: string, webhook_enabled: boolean, webhook_url: string, updated_at: string | null, };
 
@@ -43,7 +45,7 @@ export type AssignedIp = { network_id: string, address: string, mac: string, is_
  */
 external_id: string, };
 
-export type Assignment = { id: string, contact: string, note: string, assigned_by: string, assigned_at: string, confirmed_at: string | null, returned_by: string | null, returned_at: string | null, return_note: string, };
+export type Assignment = { contact_id: string, id: string, contact: string, note: string, assigned_by: string, assigned_at: string, confirmed_at: string | null, returned_by: string | null, returned_at: string | null, return_note: string, };
 
 export type Attachment = { id: string, name: string, size: number, category: string, uploaded_by: string, created_at: string, };
 
@@ -162,7 +164,7 @@ saved: boolean, };
 
 export type InternetLink = { name: string, provider: string, public_ips: string, bandwidth: string, note: string, };
 
-export type InventoryItem = { asset_id: string, tag: string, type: string, model: string, holder: string | null, location: string | null, result: CheckResult, note: string, checked_by: string | null, };
+export type InventoryItem = { holder_id: string | null, asset_id: string, tag: string, type: string, model: string, holder: string | null, location: string | null, result: CheckResult, note: string, checked_by: string | null, };
 
 export type InventorySummary = { id: string, name: string, created_by: string, created_at: string, closed_at: string | null, total: number, checked: number, problems: number, };
 
@@ -180,6 +182,14 @@ export type LbListener = { protocol: string, port: string, target_port: string, 
  * The other end of a dependency. The name is missing when the user may not see it.
  */
 export type LinkedServer = { server_id: string, name: string | null, primary_ip: string | null, note: string, };
+
+export type MailConfig = { email: string, display_name: string, host: string, port: number, security: MailSecurity, username: string, site_url: string, };
+
+export type MailLog = { id: string, created_at: string, mailbox_id: string | null, recipient: string, kind: string, error: string | null, };
+
+export type MailSecurity = "starttls" | "ssl" | "none";
+
+export type Mailbox = { id: string, user_id: string, config: MailConfig, has_password: boolean, enabled: boolean, is_default: boolean, };
 
 export type MapData = { nodes: Array<MapNode>, edges: Array<MapEdge>, };
 
@@ -208,13 +218,13 @@ export type MapVersion = { version: number, saved_by: string, saved_at: string, 
 
 export type MapView = { map: MapSummary, data: MapData, servers: Array<MapServer>, };
 
-export type Me = { user: User, next_step: NextStep | null, permissions: Array<Permission>, admin_projects: Array<string>, };
+export type Me = { user: User, next_step: NextStep | null, permissions: Array<Permission>, owner_projects: Array<string>, bo_projects: Array<string>, };
 
 export type MemberEntry = { user_id: string, role: ProjectRole, };
 
 export type MemberList = { user_ids: Array<string>, };
 
-export type MyAsset = { assignment_id: string, tag: string, type: string, model: string, serial: string, assigned_at: string, confirmed_at: string | null, };
+export type MyAsset = { id: string, assignment_id: string, tag: string, type: string, model: string, serial: string, assigned_at: string, confirmed_at: string | null, };
 
 export type Network = { name: string, note: string, };
 
@@ -269,6 +279,14 @@ allowed_from: string, };
 
 export type Prefix = { network_id: string, project_id: string | null, cidr: string, vlan: number | null, gateway: string | null, note: string, };
 
+export type Profile = { user_id: string | null, username: string | null, name: string, email: string, role: Role | null, active: boolean, avatar_version: number, contact_id: string | null, contact_kind: ContactKind | null, department: string, phone: string, employee_code: string, project_role: ProjectRole | null, can_view_assets: boolean, projects: Array<ProfileProject>, servers: Array<ProfileServer>, assets: Array<ProfileAsset>, };
+
+export type ProfileAsset = { id: string, tag: string, asset_type: string, model: string, serial: string, status: AssetStatus, };
+
+export type ProfileProject = { id: string, code: string, name: string, archived: boolean, member_role: ProjectRole | null, contact_roles: Array<string>, };
+
+export type ProfileServer = { id: string, name: string, project_id: string, project_code: string, project_name: string, environment: Environment, status: ServerStatus, primary_ip: string | null, relation: string, };
+
 export type Project = { id: string, code: string, name: string, category: string, summary: string, description: string, icon_name: string | null, icon_color: string | null, icon_data: string | null, links: Array<ProjectLink>, archived: boolean, 
 /**
  * Suggested owner, PM, infra BO, and application BO contacts for the project.
@@ -287,7 +305,7 @@ export type ProjectMemberList = { members: Array<MemberEntry>, };
 
 export type ProjectPeering = { id: string, project_id: string, name: string, kind: "peering" | "transit_gw" | "vpn" | "direct_connect", local_vpc: string, remote_vpc: string, remote_cidr: string, status: "active" | "pending" | "inactive", note: string, version: number, created_at: string, updated_at: string, };
 
-export type ProjectRole = "member" | "admin";
+export type ProjectRole = "owner" | "infra_bo" | "app_bo" | "member";
 
 export type ProjectRow = { owner: string | null, bo: string | null, pm: string | null, app_bo: string | null, servers: number, maps: number, id: string, code: string, name: string, category: string, summary: string, description: string, icon_name: string | null, icon_color: string | null, icon_data: string | null, links: Array<ProjectLink>, archived: boolean, 
 /**
@@ -325,6 +343,10 @@ export type ReportField = { field: string, title: string, };
 
 export type ReportTemplate = { name: string, definition: ReportDefinition, };
 
+export type RequestDetails = { kind: RequestKind, email: string, username: string, name: string, message: string, };
+
+export type RequestKind = "account" | "password_reset";
+
 export type Reservation = { network_id: string, address: string, contact_id: string | null, note: string, };
 
 export type Return = { 
@@ -335,7 +357,7 @@ status: AssetStatus, note: string, version: number, };
 
 export type RevealedSecret = { value: string, passphrase: string, file_name: string, };
 
-export type Role = "superadmin" | "admin" | "user";
+export type Role = "superadmin" | "project_admin" | "office_admin" | "user";
 
 export type SavedAsset = { id: string, };
 

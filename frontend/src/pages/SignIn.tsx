@@ -1,11 +1,24 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useState } from "react";
 import { Link } from "react-router";
 import { ApiError, api } from "../api/client";
 import type { Me, NextStep, RecoveryCodes, TwoFactorSetup } from "../api/types";
 import { Logo } from "../components/Icon";
 import { signOut } from "../components/Shell";
-import { Button, Field, Form, LangSwitch, Loading, OtpField, Secret, useField } from "../components/ui";
+import {
+  ActionButton,
+  Dialog,
+  TextField,
+  UsernameField,
+  Button,
+  Field,
+  Form,
+  LangSwitch,
+  Loading,
+  OtpField,
+  Secret,
+  useField,
+} from "../components/ui";
 import { useT } from "../lib/i18n";
 
 function Card({ title, note, children, wide }: { title: string; note?: string; children: ReactNode; wide?: boolean }) {
@@ -35,20 +48,74 @@ export const useReloadMe = () => {
 };
 
 export function Login() {
+  const [request, setRequest] = useState<"account" | "password_reset" | null>(null);
+  const [sent, setSent] = useState(false);
   const t = useT();
   const client = useQueryClient();
   return (
-    <Card title={t("Đăng nhập", "Sign in")} note={t("Dùng tên đăng nhập hoặc email và mật khẩu được cấp.", "Use your username or email and your password.")}>
+    <Card
+      title={t("Đăng nhập", "Sign in")}
+      note={t("Dùng tên đăng nhập hoặc email và mật khẩu được cấp.", "Use your username or email and your password.")}
+    >
       <Form
         submit={t("Tiếp tục", "Continue")}
         onSubmit={async (values) => client.setQueryData(["me"], await api<Me>("POST", "/auth/login", values))}
       >
-        <Field label={t("Tên đăng nhập hoặc email", "Username or email")} name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} maxLength={254} required autoFocus />
+        <Field
+          label={t("Tên đăng nhập hoặc email", "Username or email")}
+          name="username"
+          autoComplete="username"
+          autoCapitalize="none"
+          spellCheck={false}
+          maxLength={254}
+          required
+          autoFocus
+        />
         <Field label={t("Mật khẩu", "Password")} name="password" type="password" autoComplete="current-password" required />
       </Form>
-      <p className="text-muted">
-        {t("Quên mật khẩu? Nhờ quản trị viên cấp lại mật khẩu dùng một lần.", "Forgot your password? Ask an administrator for a one-time password.")}
-      </p>
+      <div className="flex flex-wrap justify-between gap-2">
+        <button type="button" className="link" onClick={() => setRequest("password_reset")}>
+          {t("Quên mật khẩu?", "Forgot password?")}
+        </button>
+        <button type="button" className="link" onClick={() => setRequest("account")}>
+          {t("Yêu cầu tài khoản", "Request an account")}
+        </button>
+      </div>
+      {sent && (
+        <p role="status" className="notice">
+          {t("Đã gửi yêu cầu tới quản trị viên để xét duyệt.", "Request sent for administrator review.")}
+        </p>
+      )}
+      {request && (
+        <Dialog
+          title={
+            request === "account"
+              ? t("Yêu cầu cấp tài khoản", "Request an account")
+              : t("Yêu cầu đặt lại mật khẩu", "Request a password reset")
+          }
+          onClose={() => setRequest(null)}
+        >
+          <Form
+            submit={t("Gửi yêu cầu", "Submit request")}
+            onSubmit={async (values) => {
+              await api("POST", "/auth/requests", { name: "", ...values, kind: request });
+              setRequest(null);
+              setSent(true);
+            }}
+          >
+            {request === "account" && <Field name="name" label={t("Họ tên", "Full name")} required maxLength={100} />}
+            <UsernameField />
+            <Field name="email" label="Email" type="email" required maxLength={254} />
+            <TextField
+              name="message"
+              rows={3}
+              maxLength={1000}
+              label={t("Ghi chú cho quản trị viên", "Message for administrators")}
+              hint={t("Không gửi mật khẩu hoặc mã OTP.", "Do not include passwords or OTPs.")}
+            />
+          </Form>
+        </Dialog>
+      )}
     </Card>
   );
 }
@@ -74,7 +141,13 @@ export function ChangePasswordForm({ onDone, actions }: { onDone: (newPassword?:
         await onDone(values.new_password);
       }}
     >
-      <Field label={t("Mật khẩu hiện tại", "Current password")} name="current_password" type="password" autoComplete="current-password" required />
+      <Field
+        label={t("Mật khẩu hiện tại", "Current password")}
+        name="current_password"
+        type="password"
+        autoComplete="current-password"
+        required
+      />
       <Field
         label={t("Mật khẩu mới", "New password")}
         name="new_password"
@@ -156,8 +229,7 @@ export function TwoFactorForm({
         <p>
           {t(
             <>
-              Lưu các mã khôi phục này ở nơi an toàn. Mỗi mã dùng được một lần khi bạn mất điện thoại, và{" "}
-              <b>chúng sẽ không hiện lại</b>.
+              Lưu các mã khôi phục này ở nơi an toàn. Mỗi mã dùng được một lần khi bạn mất điện thoại, và <b>chúng sẽ không hiện lại</b>.
             </>,
             <>
               Save these recovery codes in a safe place. Each code works once if you lose your phone, and{" "}
@@ -224,6 +296,20 @@ export function PendingStep({ step }: { step: NextStep }) {
   const t = useT();
   const reload = useReloadMe();
   const [backup, setBackup] = useState(false);
+  const [email, setEmail] = useState(false);
+  const [seconds, setSeconds] = useState(0);
+  const available = useQuery({
+    queryKey: ["login-email-otp"],
+    queryFn: () => api<boolean>("GET", "/auth/2fa/email"),
+    enabled: step === "enter_code",
+    retry: false,
+    gcTime: 0,
+  });
+  useEffect(() => {
+    if (seconds <= 0) return;
+    const timer = window.setTimeout(() => setSeconds(seconds - 1), 1000);
+    return () => window.clearTimeout(timer);
+  }, [seconds]);
   const [recentPassword, setRecentPassword] = useState<string | null>(null);
   const leave = (
     <button type="button" className="link self-start" onClick={signOut}>
@@ -235,17 +321,48 @@ export function PendingStep({ step }: { step: NextStep }) {
       return (
         <Card title={t("Xác thực hai lớp", "Two-factor authentication")} note={t("Bước 2 trong 2.", "Step 2 of 2.")}>
           <Form
+            key={email ? "email" : backup ? "backup" : "app"}
             submit={t("Đăng nhập", "Sign in")}
             onSubmit={async (values) => {
-              await api("POST", "/auth/2fa/verify", values);
+              await api("POST", "/auth/2fa/verify", { ...values, email });
               await reload();
             }}
           >
-            <CodeField backup={backup} />
+            {email ? (
+              <OtpField label={t("Mã 6 số gửi qua email · hiệu lực 5 phút", "6-digit email code · valid for 5 minutes")} />
+            ) : (
+              <CodeField backup={backup} />
+            )}
           </Form>
+          {available.data && (
+            <ActionButton
+              disabled={seconds > 0 && email}
+              action={async () => {
+                if (!seconds) {
+                  await api("POST", "/auth/2fa/email");
+                  setSeconds(60);
+                }
+                setBackup(false);
+                setEmail(true);
+              }}
+            >
+              {email
+                ? t("Gửi lại mã", "Resend code") + (seconds ? ` (${seconds}s)` : "")
+                : seconds
+                  ? t("Nhập mã đã gửi qua email", "Enter emailed code")
+                  : t("Nhận mã qua email", "Send code by email")}
+            </ActionButton>
+          )}
           <div className="flex flex-wrap justify-between gap-x-4 gap-y-2">
-            <button type="button" className="link" onClick={() => setBackup(!backup)}>
-              {backup ? t("Dùng mã trong ứng dụng", "Use authenticator code") : t("Dùng mã khôi phục", "Use recovery code")}
+            <button
+              type="button"
+              className="link"
+              onClick={() => {
+                setEmail(false);
+                setBackup(!email && !backup);
+              }}
+            >
+              {backup || email ? t("Dùng mã trong ứng dụng", "Use authenticator code") : t("Dùng mã khôi phục", "Use recovery code")}
             </button>
             {leave}
           </div>
@@ -279,11 +396,7 @@ export function PendingStep({ step }: { step: NextStep }) {
           note={t("Tài khoản của bạn bắt buộc dùng xác thực hai lớp.", "Two-factor authentication is required for your account.")}
           wide
         >
-          <TwoFactorForm
-            onDone={reload}
-            initialPassword={recentPassword}
-            onConsumeInitialPassword={() => setRecentPassword(null)}
-          />
+          <TwoFactorForm onDone={reload} initialPassword={recentPassword} onConsumeInitialPassword={() => setRecentPassword(null)} />
           {leave}
         </Card>
       );

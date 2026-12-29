@@ -1,3 +1,4 @@
+import { ProfileHover } from "../components/ProfileCard";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
@@ -206,7 +207,7 @@ export function Assets() {
                               </th>
                               <td>{asset.type}</td>
                               <td title={asset.model}>{asset.model}</td>
-                              <td title={asset.holder ?? ""}>{asset.holder ?? <span className="text-muted">{t("Chưa giao", "Unassigned")}</span>}</td>
+                              <td>{asset.holder ? <ProfileHover contactId={asset.holder_id} name={asset.holder} /> : <span className="text-muted">{t("Chưa giao", "Unassigned")}</span>}</td>
                               <td>
                                 <AssetStatusLabel status={asset.status} />
                               </td>
@@ -314,7 +315,7 @@ function AssetPanel({ id, editable, onClose }: { id: string; editable: boolean; 
         <Row label="Serial" mono>
           {asset.serial}
         </Row>
-        <Row label={t("Người giữ", "Holder")}>{asset.holder}</Row>
+        <Row label={t("Người giữ", "Holder")}><ProfileHover contactId={asset.holder_id} name={asset.holder} /></Row>
         <Row label={t("Phòng ban", "Department")}>{asset.department}</Row>
         <Row label={t("Vị trí", "Location")}>{asset.location}</Row>
         <Row label={t("Ngày mua", "Purchase date")}>{date(asset.purchased_on)}</Row>
@@ -350,7 +351,7 @@ function AssetPanel({ id, editable, onClose }: { id: string; editable: boolean; 
         <h3 className="pb-1">{t("Người đã giữ", "Assignment history")}</h3>
         {assignments.map((item) => (
           <div key={item.id} className="border-b border-border py-1.5">
-            <b>{item.contact}</b>
+            <b><ProfileHover contactId={item.contact_id} name={item.contact} /></b>
             <span className="block text-muted">
               {date(item.assigned_at)}{" "}
               {item.returned_at

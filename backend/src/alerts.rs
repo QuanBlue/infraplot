@@ -69,7 +69,7 @@ async fn get_settings(user: User, State(state): State<AppState>) -> ApiResult<Js
     Ok(Json(row.decrypt(&state.cipher)?))
 }
 
-fn valid_smtp_host(host: &str) -> bool {
+pub(crate) fn valid_smtp_host(host: &str) -> bool {
     if host.parse::<IpAddr>().is_ok() {
         return true;
     }
@@ -96,7 +96,7 @@ fn webhook_target(value: &str) -> ApiResult<(String, u16)> {
     Ok((host, port))
 }
 
-fn allowed_address(ip: IpAddr) -> bool {
+pub(crate) fn allowed_address(ip: IpAddr) -> bool {
     let ip = ip.to_canonical();
     if ip.is_loopback() || ip.is_unspecified() {
         return false;

@@ -61,7 +61,9 @@ pub async fn authenticate(
                       JOIN permission_group_members m ON m.group_id = g.id
                       WHERE m.user_id = u.id) AS granted,
                 ARRAY(SELECT project_id FROM project_members
-                      WHERE user_id = u.id AND role = 'admin') AS admin_projects
+                      WHERE user_id = u.id AND role = 'owner') AS owner_projects,
+                ARRAY(SELECT project_id FROM project_members
+                      WHERE user_id = u.id AND role IN ('infra_bo', 'app_bo')) AS bo_projects
          FROM api_tokens t JOIN users u ON u.id = t.user_id
          WHERE t.token_hash = $1 AND t.expires_at > now() AND u.active",
     )

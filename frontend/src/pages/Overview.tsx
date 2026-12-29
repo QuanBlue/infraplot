@@ -1,3 +1,4 @@
+import { ProfileHover } from "../components/ProfileCard";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router";
@@ -24,7 +25,7 @@ export function Overview() {
   const { lang, t } = useI18n();
   const navigate = useNavigate();
   const issueMap = issueLabels(lang);
-  const { canEditServers } = useMe();
+  const { can, canEditServers } = useMe();
   const [scope] = useProjectScope();
   const servers = useServers();
   const projects = useProjects();
@@ -32,7 +33,7 @@ export function Overview() {
   const changes = useQuery({
     queryKey: ["changes"],
     queryFn: () => api<AuditEntry[]>("GET", "/changes"),
-    enabled: canEditServers(),
+    enabled: can("servers.edit"),
   });
   const [tab, setTab] = useState("all");
   const [query, setQuery] = useState("");
@@ -195,7 +196,7 @@ export function Overview() {
               ]}
             />
           </div>
-          {canEditServers() && (
+          {canEditServers(scope || undefined) && (
             <Link className="btn btn--primary btn--small flex-none" to="/servers/new">
               <Icon name="plus" size={13} />
               {t("Thêm server", "Add server")}
@@ -298,8 +299,8 @@ export function Overview() {
                                   {project.category && <span className="tag hide-mobile !text-[10.5px]">{project.category}</span>}
                                 </div>
                               </th>
-                              <td className="col-own truncate text-[12.5px] text-muted" title={project.owner ?? ""}>
-                                {project.owner || "—"}
+                              <td className="col-own truncate text-[12.5px] text-muted">
+                                <ProfileHover contactId={project.owner_id} projectId={project.id} name={project.owner || "—"} />
                               </td>
                               <td className="col-iss">
                                 {broken > 0 && (
@@ -413,8 +414,8 @@ function ServerLine(props: {
       <td className="col-env">
         <span className="tag">{ENVIRONMENTS[server.environment]}</span>
       </td>
-      <td className="col-own" title={server.owner}>
-        {server.owner}
+      <td className="col-own">
+        <ProfileHover contactId={server.owner_id} projectId={server.project_id} name={server.owner} />
       </td>
       <td className="col-iss" title={issue}>
         {issue && <Status tone="warn">{issue}</Status>}

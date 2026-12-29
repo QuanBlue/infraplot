@@ -124,7 +124,7 @@ export function App() {
           <Route path="assets/:id" element={<Screen of={Assets} need={["assets.view"]} />} />
           <Route path="my-assets" element={<Screen of={MyAssets} />} />
           <Route path="reports" element={<Screen of={Reports} />} />
-          <Route path="lists" element={<Screen of={Lists} need={["servers.edit", "assets.edit"]} />} />
+          <Route path="lists" element={<Screen of={Lists} need={["projects.edit", "servers.edit", "assets.edit"]} />} />
           <Route path="profile" element={<Screen of={Profile} />} />
           <Route path="users" element={<Screen of={Users} need="admin" />} />
           <Route path="system" element={<Screen of={System} need="superadmin" />} />

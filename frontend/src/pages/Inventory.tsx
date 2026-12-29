@@ -1,3 +1,4 @@
+import { ProfileHover } from "../components/ProfileCard";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
@@ -122,7 +123,7 @@ export function Inventory() {
                         </Link>
                       </th>
                       <td title={item.model}>{deviceName(item.type, item.model)}</td>
-                      <td>{item.holder}</td>
+                      <td><ProfileHover contactId={item.holder_id} name={item.holder} /></td>
                       <td>{item.location}</td>
                       <td>
                         {open ? (

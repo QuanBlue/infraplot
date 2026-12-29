@@ -89,13 +89,15 @@ export const attachmentCategories = (lang: Lang = getLang()): Record<string, str
 const ROLES_BY_LANG: Record<Lang, Record<Role, [string, string]>> = {
   vi: {
     superadmin: ["Super Admin", "Toàn quyền quản lý ứng dụng, người dùng, sao lưu và tất cả dự án."],
-    admin: ["Admin", "Quản lý mọi dự án, thiết bị và tài khoản Người dùng. Không vào được Hệ thống, không sửa nhóm quyền, không xem mật khẩu server."],
-    user: ["Người dùng", "Quyền theo từng dự án được gán (Thành viên hoặc Admin dự án) và nhóm quyền bổ sung."],
+    project_admin: ["Admin Dự án", "Quản lý mọi dự án, server, sơ đồ, lỗ hổng, báo cáo và tài khoản người dùng."],
+    office_admin: ["Admin Văn phòng IT", "Quản lý thiết bị, mạng, báo cáo và tài khoản người dùng. Chỉ xem các dự án được gán."],
+    user: ["Người dùng", "Quyền theo từng dự án được gán và nhóm quyền bổ sung."],
   },
   en: {
     superadmin: ["Super Admin", "Full access to application settings, users, backups, and all projects."],
-    admin: ["Admin", "Manages all projects, devices and User accounts. No access to System, permission group changes, or server secrets."],
-    user: ["User", "Permissions based on assigned projects (Member or Project Admin) and additional permission groups."],
+    project_admin: ["Project Admin", "Manages all projects, servers, maps, vulnerabilities, reports and ordinary user accounts."],
+    office_admin: ["Office IT Admin", "Manages assets, networks, reports and ordinary user accounts. Sees assigned projects."],
+    user: ["User", "Permissions based on assigned projects and additional permission groups."],
   },
 };
 
@@ -104,11 +106,15 @@ export const ROLES = ROLES_BY_LANG.vi;
 
 const PROJECT_ROLES_BY_LANG: Record<Lang, Record<ProjectRole, [string, string]>> = {
   vi: {
-    admin: ["Admin dự án", "Quản lý thành viên, server, sơ đồ, thông tin và mật khẩu của dự án này."],
+    owner: ["Owner", "Quản lý thông tin, lưu trữ dự án, phân quyền BO và thành viên, quản lý hạ tầng và mật khẩu."],
+    infra_bo: ["BO hạ tầng", "Quản lý hạ tầng, sơ đồ, lỗ hổng và mật khẩu trong dự án."],
+    app_bo: ["BO ứng dụng", "Quản lý hạ tầng, sơ đồ, lỗ hổng và mật khẩu trong dự án."],
     member: ["Thành viên", "Xem server, sơ đồ và xuất báo cáo của dự án này."],
   },
   en: {
-    admin: ["Project Admin", "Manage members, servers, maps, details, and secrets for this project."],
+    owner: ["Owner", "Manage project details, archiving, BOs, members, infrastructure and secrets."],
+    infra_bo: ["Infra BO", "Manage infrastructure, maps, vulnerabilities and secrets in this project."],
+    app_bo: ["App BO", "Manage infrastructure, maps, vulnerabilities and secrets in this project."],
     member: ["Member", "View servers, maps, and export reports for this project."],
   },
 };
@@ -205,7 +211,8 @@ export const PERMISSIONS = PERMISSIONS_BY_LANG.vi;
 /** Mirrors `User::can` on the server, only to explain what each role includes. */
 export const ROLE_PERMISSIONS: Record<Role, (permission: Permission) => boolean> = {
   superadmin: () => true,
-  admin: (permission) => !permission.startsWith("secrets."),
+  project_admin: (permission) => ["projects.view", "projects.edit", "servers.edit", "maps.edit", "vulnerabilities.view", "vulnerabilities.edit", "reports.edit"].includes(permission),
+  office_admin: (permission) => ["assets.view", "assets.edit", "networks.view", "networks.edit", "reports.edit"].includes(permission),
   user: () => false,
 };
 

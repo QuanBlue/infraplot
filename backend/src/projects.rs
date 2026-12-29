@@ -386,9 +386,6 @@ async fn update(
             .fetch_one(&mut *tx)
             .await?;
     let before: Project = state.cipher.decode("projects", before)?;
-    if !user.can(Permission::ProjectsEdit) && archived != before.archived {
-        return Err(ApiError::Forbidden);
-    }
     if before.version != version {
         return Err(ApiError::Stale);
     }
@@ -483,7 +480,7 @@ async fn members(
     .fetch_all(&state.db)
     .await?;
     let mut people: Vec<ProjectMember> = state.cipher.decode_all("users", people)?;
-    people.sort_by_key(|r| (r.role != ProjectRole::Admin, r.name.clone(), r.email.clone()));
+    people.sort_by_key(|r| (r.role, r.name.clone(), r.email.clone()));
     Ok(Json(people))
 }
 
@@ -534,15 +531,14 @@ async fn set_members(
         desired.insert(entry.user_id, entry.role);
     }
 
-    // Only Super Admin may assign, demote, or remove Project Admins.
-    if !user.is_super_admin() {
+    if !user.can_assign_project_owner() {
         for (&uid, &old_role) in &existing_map {
-            if old_role == ProjectRole::Admin && desired.get(&uid) != Some(&ProjectRole::Admin) {
+            if old_role == ProjectRole::Owner && desired.get(&uid) != Some(&ProjectRole::Owner) {
                 return Err(ApiError::Forbidden);
             }
         }
         for (&uid, &new_role) in &desired {
-            if new_role == ProjectRole::Admin && existing_map.get(&uid) != Some(&ProjectRole::Admin)
+            if new_role == ProjectRole::Owner && existing_map.get(&uid) != Some(&ProjectRole::Owner)
             {
                 return Err(ApiError::Forbidden);
             }
@@ -650,5 +646,5 @@ async fn create_member_user(
     audit::record(&state.cipher, &mut tx, Some(&user), "set_members", "project", id, detail)
         .await?;
     tx.commit().await?;
-    Ok((StatusCode::CREATED, Json(created)))
+    Ok((StatusCode::CREATED, Json(crate::mail::credentials(&state, &user, created, false).await)))
 }

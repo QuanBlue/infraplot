@@ -20,7 +20,7 @@ function useMenuGroups(): MenuGroup[] {
   const { can, isAdmin, isSuperAdmin, canViewIpam } = useMe();
   const projects = useProjects();
   const seesProjects = can("projects.view") || !!projects.data?.length;
-  const lists = can("servers.edit") || can("assets.edit");
+  const lists = can("projects.edit") || can("servers.edit") || can("assets.edit");
   const projectItems: Item[] = seesProjects
     ? [
         ["/overview", t("Tổng quan", "Overview"), t("Tổng quan", "Overview"), "home"],

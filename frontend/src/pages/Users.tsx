@@ -1,10 +1,12 @@
+import { AccountDelivery, RequestInbox, useInbox } from "../components/AccountMail";
+import { ProfileHover } from "../components/ProfileCard";
 import { useRef, useState } from "react";
 import { api } from "../api/client";
 import { type Saved, useAccounts, useGroups, useProjects, useRefresh } from "../api/queries";
 import type { AccountRow, AccountWithPassword, Group, Permission, Role } from "../api/types";
 import { Icon } from "../components/Icon";
 import { toast } from "../components/toast";
-import { ActionButton, Button, Dialog, Empty, ErrorMessage, Field, Form, Loaded, Pagination, Panel, QuickPanel, Row, Secret, SelectField, SortTh, Status, Tabs, UsernameField, usePagination, useSort, useUnsavedGuard } from "../components/ui";
+import { ActionButton, Button, Dialog, Empty, ErrorMessage, Field, Form, Loaded, Pagination, Panel, QuickPanel, Row, SelectField, SortTh, Status, Tabs, UsernameField, usePagination, useSort, useUnsavedGuard } from "../components/ui";
 import { ago, date, dateTime, matches } from "../lib/format";
 import { useI18n, useT } from "../lib/i18n";
 import { ROLE_PERMISSIONS, permissionGroups, roleLabels } from "../lib/labels";
@@ -16,9 +18,10 @@ const roles = Object.keys(ROLE_PERMISSIONS) as Role[];
 const seesAll = (role: Role) => ROLE_PERMISSIONS[role]("projects.view");
 
 export function Users() {
-  const [tab, setTab] = useState<"users" | "groups">("users");
+  const [tab, setTab] = useState<"users" | "groups" | "inbox">("users");
   const guardRef = useRef<(action: () => void) => void>((fn) => fn());
-  const switchTab = (next: "users" | "groups") => guardRef.current(() => setTab(next));
+  const switchTab = (next: "users" | "groups" | "inbox") => guardRef.current(() => setTab(next));
+  if (tab === "inbox") return <RequestInbox tabs={<Views value={tab} onChange={switchTab} />} />;
   return (
     <>
       {tab === "users" ? (
@@ -30,9 +33,10 @@ export function Users() {
   );
 }
 
-function Views({ value, onChange }: { value: "users" | "groups"; onChange: (value: "users" | "groups") => void }) {
+function Views({ value, onChange }: { value: "users" | "groups" | "inbox"; onChange: (value: "users" | "groups" | "inbox") => void }) {
   const t = useT();
-  return <Tabs label={t("Người dùng và quyền", "Users and permissions")} value={value} onChange={onChange} items={[["users", t("Người dùng", "Users")], ["groups", t("Phân quyền", "Permissions")]]} />;
+  const pending = useInbox().data?.filter(r => r.status === "pending").length;
+  return <Tabs label={t("Người dùng và quyền", "Users and permissions")} value={value} onChange={onChange} items={[["users", t("Người dùng", "Users")], ["groups", t("Phân quyền", "Permissions")], ["inbox", t("Hộp thư", "Inbox") + (pending ? ` (${pending})` : "")]]} />;
 }
 
 function AccountState({ account }: { account: AccountRow }) {
@@ -60,7 +64,7 @@ function Accounts({ tabs, guardRef }: { tabs: React.ReactNode; guardRef: React.M
   const scope = (account: AccountRow) => {
     if (seesAll(account.role)) return t("Mọi dự án", "All projects");
     const names = account.project_ids.map((id) => projects.data?.find((project) => project.id === id)?.name).filter(Boolean);
-    return names.length ? names.join(", ") : "";
+    return names.length === account.project_ids.length ? names.join(", ") : t(`${account.project_ids.length} dự án`, `${account.project_ids.length} projects`);
   };
   const { sorted, sort, toggle: toggleSort } = useSort(
     found,
@@ -162,9 +166,9 @@ function Accounts({ tabs, guardRef }: { tabs: React.ReactNode; guardRef: React.M
                           onClick={() => guardRef.current(() => setSelected(account.id === selected ? "" : account.id))}
                         >
                           <th>
-                            <button type="button" className="cursor-pointer">
-                              {account.name}
-                            </button>
+                            <ProfileHover userId={account.id}>
+                              <button type="button" className="cursor-pointer">{account.name}</button>
+                            </ProfileHover>
                           </th>
                           <td title={account.username}>{account.username}</td>
                           <td title={account.email}>{account.email}</td>
@@ -224,28 +228,11 @@ function Accounts({ tabs, guardRef }: { tabs: React.ReactNode; guardRef: React.M
             <UsernameField />
             <Field label="Email" name="email" type="email" required />
             <RoleField value="user" />
+            <p className="text-muted">{t("Nếu đã cấu hình hộp thư, hệ thống sẽ gửi mật khẩu tạm tới địa chỉ trên.", "If a mailbox is configured, the temporary password will be sent to this address.")}</p>
           </Form>
         </Dialog>
       )}
-      {password && (
-        <Dialog title={t(`Mật khẩu cho ${password.account.name}`, `Password for ${password.account.name}`)} onClose={() => setPassword(null)}>
-          <p>
-            {t(
-              <>
-                Gửi mật khẩu này cho {password.account.name} qua kênh riêng. Mật khẩu <b>chỉ hiện một lần</b> và phải đổi ngay khi đăng nhập.
-              </>,
-              <>
-                Send this password to {password.account.name} through a private channel. It is <b>shown only once</b> and must be changed on first sign-in.
-              </>,
-            )}
-          </p>
-          <Row label={t("Tên đăng nhập", "Username")}>{password.account.username}</Row>
-          <Secret value={password.one_time_password} />
-          <Button variant="primary" className="self-start" onClick={() => setPassword(null)}>
-            {t("Đã gửi", "Done")}
-          </Button>
-        </Dialog>
-      )}
+      {password && <AccountDelivery result={password} close={() => setPassword(null)} />}
     </>
   );
 }
@@ -290,7 +277,7 @@ function AccountPanel({
 }) {
   const { lang, t } = useI18n();
   const roleMap = roleLabels(lang);
-  const { user, isSuperAdmin } = useMe();
+  const { user, isSuperAdmin, can } = useMe();
   const refresh = useRefresh();
   const projects = useProjects();
   const groups = useGroups();
@@ -306,7 +293,7 @@ function AccountPanel({
   const me = account.id === user.id;
   const manages = isSuperAdmin || account.role === "user";
   const own = groups.data?.filter((group) => group.user_ids.includes(account.id)) ?? [];
-  const projectsChanged = [...chosen].sort().join() !== [...account.project_ids].sort().join();
+  const projectsChanged = can("projects.edit") && [...chosen].sort().join() !== [...account.project_ids].sort().join();
   const dirty = editing && (name !== account.name || username !== account.username || role !== account.role || (!seesAll(role) && projectsChanged));
 
   const update = (change: Partial<Pick<AccountRow, "username" | "name" | "role" | "active">>) =>
@@ -350,7 +337,9 @@ function AccountPanel({
 
   const projectNames = seesAll(account.role)
     ? t("Mọi dự án", "All projects")
-    : account.project_ids
+    : account.project_ids.some((id) => !projects.data?.some((project) => project.id === id))
+      ? t(`${account.project_ids.length} dự án`, `${account.project_ids.length} projects`)
+      : account.project_ids
         .map((pid) => projects.data?.find((p) => p.id === pid)?.name)
         .filter(Boolean)
         .join(", ") || t("Chưa gán", "Unassigned");
@@ -406,7 +395,7 @@ function AccountPanel({
             <RoleField value={role} disabled={me} onChange={setRole} />
             {seesAll(role) ? (
               <p className="text-muted">{t("Vai trò này xem được mọi dự án.", "This role can view all projects.")}</p>
-            ) : (
+            ) : can("projects.edit") && (
               <fieldset>
                 <legend className="pb-1 font-semibold">{t("Dự án được xem", "Visible projects")}</legend>
                 <div className="scroll-hover max-h-52 overflow-auto rounded-[7px] border border-border px-2.5 py-1">
@@ -459,7 +448,7 @@ function AccountPanel({
             {!me && manages && (
               <div className="cluster border-t border-border pt-3.5 [&>.notice]:basis-full [&>[role=alertdialog]]:basis-full">
                 <ActionButton
-                  ask={t("Cấp mật khẩu mới dùng một lần? Người này bị đăng xuất khỏi mọi thiết bị.", "Issue a new one-time password? This user will be signed out of all devices.")}
+                  ask={t("Cấp mật khẩu tạm và gửi qua email nếu đã cấu hình? Mọi phiên đăng nhập sẽ kết thúc.", "Issue a temporary password and email it if configured? All sessions will end.")}
                   action={async () => {
                     const result = await api<AccountWithPassword>("POST", `/users/${account.id}/reset-password`);
                     await refresh();
@@ -579,7 +568,7 @@ function Groups({ tabs }: { tabs: React.ReactNode }) {
                       <th className="!font-normal">{name}</th>
                       {roles.map((role) => (
                         <td key={role}>
-                          <Allowed yes={ROLE_PERMISSIONS[role](key)} own={role === "user" && key === "projects.view"} />
+                          <Allowed yes={ROLE_PERMISSIONS[role](key)} own={!seesAll(role) && key === "projects.view"} />
                         </td>
                       ))}
                       {list.map((group) => (
@@ -597,8 +586,8 @@ function Groups({ tabs }: { tabs: React.ReactNode }) {
       </Loaded>
       <p className="max-w-[720px] text-muted">
         {t(
-          "Người chỉ xem được một số dự án thì các quyền trong nhóm cũng chỉ áp dụng cho những dự án đó. Mật khẩu server không nằm trong vai trò nào ngoài Super Admin, nên phải cấp riêng và mỗi lần xem đều được ghi lại.",
-          "If a user only has access to specific projects, group permissions apply only to those projects. Server secrets are only included in Super Admin by default, must be granted explicitly, and every view is logged.",
+          "Người chỉ xem được một số dự án thì các quyền trong nhóm cũng chỉ áp dụng cho những dự án đó. Super Admin, Owner và BO có quyền xem mật khẩu server trong phạm vi quản lý. Mỗi lần xem đều được ghi lại.",
+          "If a user only has access to specific projects, group permissions apply only to those projects. Super Admins, Owners and BOs can access secrets within their scope. Every view is logged.",
         )}
       </p>
       {editing && <GroupDialog key={editing === "new" ? "new" : editing.id} group={editing === "new" ? null : editing} onClose={() => setEditing(null)} />}

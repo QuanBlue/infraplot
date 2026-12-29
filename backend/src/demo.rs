@@ -229,7 +229,8 @@ pub async fn load(cipher: &Cipher, db: &PgPool) -> ApiResult<()> {
         two_factor: false,
         avatar_version: 0,
         granted: Vec::new(),
-        admin_projects: Vec::new(),
+        owner_projects: Vec::new(),
+        bo_projects: Vec::new(),
     };
 
     let mut contacts = Vec::new();

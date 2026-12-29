@@ -1,0 +1,72 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { MemoryRouter } from "react-router";
+import { expect, test, vi } from "vitest";
+import { Login, PendingStep } from "../pages/SignIn";
+import { AccountDelivery } from "./AccountMail";
+import type { AccountWithPassword } from "../api/types";
+
+test("login request is sent to review, email challenge is opt-in and keeps app codes available", async () => {
+  const original = HTMLDialogElement.prototype.showModal;
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const fetcher = vi.fn(async (_url: string, options: RequestInit) =>
+    options.method === "GET" ? Response.json(true) : new Response(null, { status: 204 }),
+  );
+  vi.stubGlobal("fetch", fetcher);
+  const box = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(box);
+  const client = new QueryClient();
+  const render = (page: React.ReactNode) =>
+    act(() =>
+      root.render(
+        <MemoryRouter>
+          <QueryClientProvider client={client}>{page}</QueryClientProvider>
+        </MemoryRouter>,
+      ),
+    );
+  const find = (name: RegExp) => Array.from(box.querySelectorAll("button")).find((el) => name.test(el.textContent ?? ""))!;
+  try {
+    render(<Login />);
+    act(() => find(/Forgot password|Quên mật khẩu/).click());
+    const form = box.querySelector("dialog form") as HTMLFormElement;
+    form.querySelector<HTMLInputElement>("[name=username]")!.value = "example";
+    form.querySelector<HTMLInputElement>("[name=email]")!.value = "example@example.org";
+    await act(async () => form.requestSubmit());
+    expect(fetcher.mock.calls[0]?.[0]).toBe("/api/v1/auth/requests");
+    expect(JSON.parse(String(fetcher.mock.calls[0]?.[1].body))).toMatchObject({
+      kind: "password_reset",
+      username: "example",
+      email: "example@example.org",
+    });
+    render(<PendingStep step="enter_code" />);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(fetcher.mock.calls.at(-1)?.[1].method).toBe("GET");
+    await act(async () => find(/Send code by email|Nhận mã qua email/).click());
+    expect(fetcher.mock.calls.at(-1)?.[0]).toBe("/api/v1/auth/2fa/email");
+    expect(fetcher.mock.calls.at(-1)?.[1].method).toBe("POST");
+    expect(find(/Resend code|Gửi lại mã/).disabled).toBe(true);
+    act(() => find(/Use authenticator code|Dùng mã trong ứng dụng/).click());
+    expect(find(/Use recovery code|Dùng mã khôi phục/)).toBeTruthy();
+    const result = {
+      account: { name: "Example", email: "example@example.org", username: "example" },
+      email_sent: true,
+      one_time_password: "temporary-example",
+    } as AccountWithPassword;
+    render(<AccountDelivery result={result} close={() => {}} />);
+    expect(box.textContent).not.toContain(result.one_time_password);
+    render(<AccountDelivery result={{ ...result, email_sent: false }} close={() => {}} />);
+    expect(box.textContent).toContain(result.one_time_password);
+  } finally {
+    act(() => root.unmount());
+    client.clear();
+    box.remove();
+    HTMLDialogElement.prototype.showModal = original;
+    vi.unstubAllGlobals();
+  }
+});

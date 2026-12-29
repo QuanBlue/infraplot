@@ -16,6 +16,21 @@ pub(crate) struct Layout {
 
 pub(crate) const TABLES: &[Layout] = &[
     Layout {
+        table: "mailboxes",
+        keys: &["id"],
+        text: &["password"],
+        json: &["config"],
+        indexes: &[],
+    },
+    Layout { table: "mail_logs", keys: &["id"], text: &["recipient"], json: &[], indexes: &[] },
+    Layout {
+        table: "account_requests",
+        keys: &["id"],
+        text: &[],
+        json: &["details"],
+        indexes: &[],
+    },
+    Layout {
         table: "servers",
         keys: &["id"],
         text: &[
@@ -431,6 +446,7 @@ impl Cipher {
                 ("verified_by_name", "users.name", "verified_by"),
             ],
             "servers" => &[
+                ("project_code", "projects.code", "project_id"),
                 ("project", "projects.code", "project_id"),
                 ("project_name", "projects.name", "project_id"),
                 ("source", "catalog.name", "source_id"),
@@ -442,6 +458,7 @@ impl Cipher {
                 ("server_group_name", "project_server_groups.name", "server_group_id"),
             ],
             "assets" => &[
+                ("asset_type", "catalog.name", "type_id"),
                 ("type", "catalog.name", "type_id"),
                 ("location", "catalog.name", "location_id"),
                 ("holder", "contacts.name", "holder_id"),

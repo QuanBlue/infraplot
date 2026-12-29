@@ -128,6 +128,10 @@ pub trait Resource: Serialize + DeserializeOwned + Send + Sync + 'static {
     const TABLE: Table;
     fn may_view(user: &User) -> ApiResult<()>;
     fn may_edit(user: &User) -> ApiResult<()>;
+    /// Check both the locked row and its proposed replacement for restricted resources.
+    fn may_edit_record(_user: &User, _row: &Value) -> ApiResult<()> {
+        Ok(())
+    }
     /// Trims and checks the values.
     fn clean(&mut self) -> ApiResult<()>;
 }
@@ -168,6 +172,7 @@ async fn create<R: Resource>(
     Body(mut input): Body<R>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     R::may_edit(&user)?;
+    R::may_edit_record(&user, &json!(input))?;
     input.clean()?;
     let id = Uuid::now_v7();
     let mut tx = state.db.begin().await?;
@@ -193,9 +198,11 @@ async fn change<R: Resource>(
     Body(mut input): Body<Edit<R>>,
 ) -> ApiResult<Json<Value>> {
     R::may_edit(&user)?;
+    R::may_edit_record(&user, &json!(input.data))?;
     input.data.clean()?;
     let mut tx = state.db.begin().await?;
     let before = lock(&state.cipher, &mut tx, &R::TABLE, id, input.version).await?;
+    R::may_edit_record(&user, &before)?;
     let after = update(&state.cipher, &mut tx, &R::TABLE, id, &input.data).await?;
     let detail = json!({ "before": before, "after": after });
     audit::record(&state.cipher, &mut tx, Some(&user), "update", R::TABLE.entity, id, detail)
@@ -219,6 +226,7 @@ async fn remove<R: Resource>(
     R::may_edit(&user)?;
     let mut tx = state.db.begin().await?;
     let before = lock(&state.cipher, &mut tx, &R::TABLE, id, version).await?;
+    R::may_edit_record(&user, &before)?;
     sqlx::query(R::TABLE.delete).bind(id).execute(&mut *tx).await?;
     audit::record(&state.cipher, &mut tx, Some(&user), "delete", R::TABLE.entity, id, before)
         .await?;

@@ -1529,7 +1529,7 @@ mod tests {
         let b = app.project(&admin, "BB").await;
         let (uid, manager) = app.account(&admin, "manager@example.com", "user").await;
         let members = format!("/projects/{}/members", id(&a));
-        app.call(&admin, "PUT", &members, json!({"members":[{"user_id":uid,"role":"admin"}]}))
+        app.call(&admin, "PUT", &members, json!({"members":[{"user_id":uid,"role":"app_bo"}]}))
             .await
             .expect(StatusCode::NO_CONTENT);
         let sla = "/settings/vulnerability-sla";

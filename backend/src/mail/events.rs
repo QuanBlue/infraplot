@@ -15,7 +15,8 @@ struct Event {
 #[derive(Default)]
 struct Notice {
     title: &'static str,
-    body: String,
+    content: EmailContent,
+    button: Option<(&'static str, String)>,
     users: HashSet<Uuid>,
 }
 
@@ -86,18 +87,54 @@ async fn resolve(state: &AppState, e: &Event) -> ApiResult<Notice> {
     let id = e.resource;
     match e.kind.as_str() {
         "request" => {
-            n.title = "Yêu cầu tài khoản mới";
-            n.body =
-                "Vào Người dùng → Hộp thư để kiểm tra yêu cầu cấp tài khoản hoặc đặt lại mật khẩu."
-                    .into();
+            let row: Option<Value> = sqlx::query_scalar(
+                "SELECT details FROM account_requests WHERE id=$1 AND status='pending'",
+            )
+            .bind(id)
+            .fetch_optional(db)
+            .await?;
+            let Some(raw) = row else { return Ok(n) };
+            let details =
+                state.cipher.decrypt_json(&format!("account_requests.details:{id}"), &raw)?;
+            let kind = details.get("kind").and_then(Value::as_str).unwrap_or("account");
+            let req_name = details.get("name").and_then(Value::as_str).unwrap_or("");
+            let req_username = details.get("username").and_then(Value::as_str).unwrap_or("");
+            let req_email = details.get("email").and_then(Value::as_str).unwrap_or("");
+            let req_message = details.get("message").and_then(Value::as_str).unwrap_or("");
+            let (title, kind_label) = if kind == "password_reset" {
+                ("Yêu cầu đặt lại mật khẩu", "Đặt lại mật khẩu")
+            } else {
+                ("Yêu cầu tài khoản mới", "Cấp tài khoản mới")
+            };
+            n.title = title;
+            let mut rows = vec![Row::new("Loại yêu cầu", kind_label)];
+            if !req_name.is_empty() {
+                rows.push(Row::new("Họ tên", req_name));
+            }
+            if !req_username.is_empty() {
+                rows.push(Row::new("Tên đăng nhập", req_username));
+            }
+            if !req_email.is_empty() {
+                rows.push(Row::mailto("Email", req_email));
+            }
+            n.content = EmailContent {
+                preheader: format!("{title}: {req_username} ({req_email})"),
+                title: title.into(),
+                paragraphs: vec![
+                    "Có yêu cầu mới đang chờ quản trị viên xét duyệt trong mục Người dùng → Hộp thư."
+                        .into(),
+                ],
+                rows,
+                quote_label: (!req_message.is_empty()).then(|| "Lời nhắn".into()),
+                quote: (!req_message.is_empty()).then(|| req_message.into()),
+                footer: "Email này được gửi tới các quản trị viên InfraPlot.".into(),
+                ..Default::default()
+            };
+            n.button = Some(("Mở hộp thư duyệt yêu cầu", "/users".into()));
             n.users.extend(
-                sqlx::query_scalar::<_, Uuid>(
-                    "SELECT id FROM users WHERE active AND role<>'user' AND EXISTS
-                (SELECT FROM account_requests WHERE id=$1 AND status='pending')",
-                )
-                .bind(id)
-                .fetch_all(db)
-                .await?,
+                sqlx::query_scalar::<_, Uuid>("SELECT id FROM users WHERE active AND role<>'user'")
+                    .fetch_all(db)
+                    .await?,
             );
         }
         "project_role" | "project_removed" => {
@@ -120,10 +157,21 @@ async fn resolve(state: &AppState, e: &Event) -> ApiResult<Notice> {
                     "infra_bo" => "BO hạ tầng",
                     _ => "Thành viên",
                 };
-                n.body = format!(
-                    "Vai trò của bạn trong dự án {} hiện là {label}.",
-                    state.cipher.decrypt_text(&format!("projects.name:{id}"), &name)?
-                );
+                let project_name =
+                    state.cipher.decrypt_text(&format!("projects.name:{id}"), &name)?;
+                n.content = EmailContent {
+                    preheader: format!(
+                        "Vai trò của bạn trong dự án {project_name} hiện là {label}."
+                    ),
+                    title: n.title.into(),
+                    paragraphs: vec![
+                        "Quyền truy cập dự án của bạn trên InfraPlot vừa được cập nhật.".into(),
+                    ],
+                    rows: vec![Row::new("Dự án", &project_name), Row::new("Vai trò mới", label)],
+                    footer: "Email thông báo tự động từ hệ thống InfraPlot.".into(),
+                    ..Default::default()
+                };
+                n.button = Some(("Mở dự án", format!("/projects/{id}")));
                 n.users.extend(e.person);
             } else if e.kind == "project_removed" {
                 // Membership no longer implies visibility. Notify current managers.
@@ -135,8 +183,22 @@ async fn resolve(state: &AppState, e: &Event) -> ApiResult<Notice> {
                 else {
                     return Ok(n);
                 };
-                let name = state.cipher.decrypt_text(&format!("projects.name:{id}"), &name)?;
-                n.body = format!("Một thành viên đã được gỡ khỏi dự án {name}.");
+                let project_name =
+                    state.cipher.decrypt_text(&format!("projects.name:{id}"), &name)?;
+                n.content = EmailContent {
+                    preheader: format!("Một thành viên đã được gỡ khỏi dự án {project_name}."),
+                    title: n.title.into(),
+                    paragraphs: vec![
+                        "Danh sách thành viên của dự án trên InfraPlot vừa được thay đổi.".into(),
+                    ],
+                    rows: vec![
+                        Row::new("Dự án", &project_name),
+                        Row::new("Thay đổi", "Đã gỡ thành viên khỏi dự án"),
+                    ],
+                    footer: "Email thông báo tự động từ hệ thống InfraPlot.".into(),
+                    ..Default::default()
+                };
+                n.button = Some(("Xem dự án", format!("/projects/{id}")));
                 let managers:Vec<Uuid> = sqlx::query_scalar(
                     "SELECT u.id FROM users u WHERE u.active AND
                      (u.role IN ('superadmin','project_admin') OR EXISTS
@@ -169,7 +231,21 @@ async fn resolve(state: &AppState, e: &Event) -> ApiResult<Notice> {
                 "warranty_due" => "Hết hạn bảo hành",
                 _ => "Sắp hết bảo hành",
             };
-            n.body = format!("{} · {tag}", n.title);
+            let intro = match e.kind.as_str() {
+                "handover" => "Thiết bị văn phòng vừa được bàn giao trên InfraPlot.",
+                "returned" => "Thiết bị văn phòng vừa được thu hồi trên InfraPlot.",
+                "warranty_due" => "Thiết bị văn phòng đã đến hạn hết bảo hành.",
+                _ => "Thiết bị văn phòng sắp hết hạn bảo hành.",
+            };
+            n.content = EmailContent {
+                preheader: format!("{} · {tag}", n.title),
+                title: n.title.into(),
+                paragraphs: vec![intro.into()],
+                rows: vec![Row::new("Mã thiết bị", &tag), Row::new("Sự kiện", n.title)],
+                footer: "Email thông báo quản lý thiết bị văn phòng từ InfraPlot.".into(),
+                ..Default::default()
+            };
+            n.button = Some(("Xem thiết bị", "/assets".into()));
             n.users.extend(
                 sqlx::query_scalar::<_, Uuid>(
                     "SELECT id FROM users WHERE active AND role IN ('office_admin','superadmin')",
@@ -194,17 +270,25 @@ async fn resolve(state: &AppState, e: &Event) -> ApiResult<Notice> {
             else {
                 return Ok(n);
             };
+            let kind_label = if kind == "ssl" { "Chứng chỉ SSL" } else { "Tên miền" };
             n.title = match (kind.as_str(), e.kind.as_str()) {
                 ("ssl", "domain_due") => "Chứng chỉ SSL hết hạn",
                 ("ssl", _) => "Chứng chỉ SSL sắp hết hạn",
                 (_, "domain_due") => "Tên miền hết hạn",
                 _ => "Tên miền sắp hết hạn",
             };
-            n.body = format!(
-                "{} · {}",
-                n.title,
-                state.cipher.decrypt_text(&format!("domains.name:{id}"), &name)?
-            );
+            let domain_name = state.cipher.decrypt_text(&format!("domains.name:{id}"), &name)?;
+            n.content = EmailContent {
+                preheader: format!("{} · {domain_name}", n.title),
+                title: n.title.into(),
+                paragraphs: vec![
+                    "Vui lòng kiểm tra và gia hạn kịp thời để tránh gián đoạn dịch vụ.".into(),
+                ],
+                rows: vec![Row::new("Loại", kind_label), Row::new("Tên miền / SSL", &domain_name)],
+                footer: "Email nhắc hạn tự động từ InfraPlot.".into(),
+                ..Default::default()
+            };
+            n.button = Some(("Xem Tên miền & SSL", "/domains".into()));
             if let Some(pid) = pid {
                 n.users.extend(project_team(state, pid).await?);
             }
@@ -260,12 +344,27 @@ async fn resolve(state: &AppState, e: &Event) -> ApiResult<Notice> {
                 .fetch_one(db)
                 .await?;
             let code = state.cipher.decrypt_text(&format!("projects.code:{pid}"), &code)?;
-            n.body = format!("{} · {code}-V-{seq:03}\nTrạng thái: {status}", n.title);
+            let vuln_code = format!("{code}-V-{seq:03}");
+            n.content = EmailContent {
+                preheader: format!("{} · {vuln_code}", n.title),
+                title: n.title.into(),
+                paragraphs: vec![
+                    "Có cập nhật liên quan đến lỗ hổng an toàn thông tin mà bạn đang theo dõi hoặc phụ trách."
+                        .into(),
+                ],
+                rows: vec![
+                    Row::new("Mã lỗ hổng", &vuln_code),
+                    Row::new("Trạng thái", &status),
+                ],
+                footer: "Email thông báo ATTT tự động từ InfraPlot.".into(),
+                ..Default::default()
+            };
+            n.button = Some(("Xem Lỗ hổng ATTT", "/vulnerabilities".into()));
         }
         _ => return Err(ApiError::internal("unknown mail event")),
     }
     if let Some(date) = e.deadline {
-        n.body.push_str(&format!("\nNgày hết hạn: {}", date.format("%d/%m/%Y")));
+        n.content.rows.push(Row::new("Ngày hết hạn", date.format("%d/%m/%Y").to_string()));
     }
     Ok(n)
 }
@@ -291,7 +390,20 @@ async fn process(state: &AppState, e: &Event) -> ApiResult<bool> {
         .await?;
         let Some(to) = email else { continue };
         let Some(row) = sender(state, None).await? else { return Ok(false) };
-        if send(state, &row, &to, &e.kind, notice.title, &notice.body).await.is_ok() {
+        let button = notice.button.as_ref().map(|(label, path)| (*label, path.as_str()));
+        if send(
+            state,
+            &row,
+            &to,
+            &e.kind,
+            notice.title,
+            notice.content.clone(),
+            button,
+            "Hệ thống thông báo tự động",
+        )
+        .await
+        .is_ok()
+        {
             sqlx::query(
                 "INSERT INTO mail_delivered(event_id,user_id) VALUES($1,$2) ON CONFLICT DO NOTHING",
             )

@@ -1,5 +1,5 @@
 use super::*;
-use crate::auth::{PendingUser, Throttle};
+use crate::auth::{ClientIp, PendingUser, Throttle};
 use crate::security::random_bytes;
 
 fn pending(s: &PendingUser) -> ApiResult<()> {
@@ -25,6 +25,7 @@ fn hash(state: &AppState, s: &PendingUser, code: &str) -> [u8; 32] {
 
 pub(super) async fn request(
     session: PendingUser,
+    ClientIp(ip): ClientIp,
     State(state): State<AppState>,
 ) -> ApiResult<StatusCode> {
     pending(&session)?;
@@ -51,10 +52,39 @@ pub(super) async fn request(
         return Err(ApiError::TooManyRequests);
     }
 
-    let body = format!(
-        "Mã đăng nhập của bạn: {code}\n\nMã dùng một lần, có hiệu lực trong 5 phút. Không chia sẻ mã này. Nếu không yêu cầu mã, hãy đổi mật khẩu."
-    );
-    if let Err(e) = send(&state, &row, &user.email, "otp", "Mã xác thực đăng nhập", &body).await
+    let requested_at = Utc::now().format("%d/%m/%Y, %H:%M UTC").to_string();
+    let content = EmailContent {
+        preheader: format!("Mã xác thực đăng nhập của bạn là {code} (hiệu lực 5 phút)."),
+        title: "Mã xác thực đăng nhập".into(),
+        paragraphs: vec![format!(
+            "Xin chào {}, sử dụng mã xác thực dùng một lần bên dưới để hoàn tất đăng nhập vào InfraPlot.",
+            user.username
+        )],
+        rows: vec![
+            Row::new("Tài khoản", &user.username),
+            Row::new("Thời điểm", requested_at),
+            Row::new("Địa chỉ IP", ip),
+        ],
+        credentials: vec![
+            Row::new("Mã xác thực", &code),
+            Row::new("Hiệu lực", "5 phút"),
+        ],
+        notice: Some(
+            "Nhập mã này trên màn hình đăng nhập. Mã chỉ dùng được một lần. Nếu bạn không yêu cầu đăng nhập, có thể mật khẩu của bạn đã bị lộ — hãy đổi mật khẩu ngay trong phần Hồ sơ."
+                .into(),
+        ),
+        signature: Some(Signature {
+            name: "InfraPlot Security".into(),
+            title: "Xác thực đăng nhập tự động".into(),
+            email: None,
+            url: None,
+        }),
+        footer: "Mã xác thực này được gửi vì tài khoản InfraPlot của bạn đang bật xác thực hai lớp."
+            .into(),
+        ..Default::default()
+    };
+    if let Err(e) =
+        send(&state, &row, &user.email, "otp", "Mã xác thực đăng nhập", content, None, "").await
     {
         sqlx::query("DELETE FROM email_challenges WHERE user_id=$1 AND code_hash=$2")
             .bind(user.id)

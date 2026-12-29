@@ -1,4 +1,7 @@
-use super::{MailConfig, MailSecurity};
+use super::{
+    MailConfig, MailSecurity,
+    template::{self, EmailContent},
+};
 use lettre::{
     Address, AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
     message::{Mailbox, MultiPart},
@@ -21,22 +24,10 @@ pub(super) async fn send(
     password: Option<String>,
     to: &str,
     subject: &str,
-    body: &str,
+    content: &EmailContent,
 ) -> Result<(), &'static str> {
     let subject = format!("[InfraPlot] {subject}");
-    let body = if c.site_url.is_empty() {
-        body.into()
-    } else {
-        format!("{body}\n\nInfraPlot: {}", c.site_url)
-    };
-    let escape = |v: &str| {
-        v.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
-    };
-    let html = format!(
-        "<div style='font:16px/1.6 sans-serif;max-width:580px;margin:auto;border-top:4px solid #11675e;padding:20px'><b>InfraPlot</b><h2>{}</h2><p>{}</p></div>",
-        escape(subject.trim_start_matches("[InfraPlot] ")),
-        escape(&body).replace('\n', "<br>")
-    );
+    let (body, html) = template::render(content);
     let msg = Message::builder()
         .from(Mailbox::new(Some(c.display_name.clone()), address(&c.email)?))
         .to(Mailbox::new(None, address(to)?))

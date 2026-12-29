@@ -3,6 +3,9 @@ mod events;
 mod inbox;
 mod otp;
 mod smtp;
+mod template;
+
+use template::{EmailContent, Row, Signature};
 
 pub use events::run;
 pub(crate) use otp::consume;
@@ -274,19 +277,48 @@ async fn sender(state: &AppState, actor: Option<Uuid>) -> ApiResult<Option<Store
     .await?)
 }
 
+fn site_link(c: &MailConfig, path: &str) -> Option<String> {
+    if c.site_url.is_empty() {
+        None
+    } else {
+        Some(format!("{}{path}", c.site_url.trim_end_matches('/')))
+    }
+}
+
+fn default_signature(c: &MailConfig, title: &str) -> Signature {
+    let name = if c.display_name.trim().is_empty() { "InfraPlot" } else { c.display_name.trim() };
+    Signature {
+        name: name.into(),
+        title: title.into(),
+        email: Some(c.email.clone()),
+        url: (!c.site_url.is_empty()).then(|| c.site_url.clone()),
+    }
+}
+
 async fn send(
     state: &AppState,
     row: &Stored,
     to: &str,
     kind: &str,
     subject: &str,
-    body: &str,
+    mut content: EmailContent,
+    button_path: Option<(&str, &str)>,
+    sig_title: &str,
 ) -> ApiResult<()> {
     let c = row.config(&state.cipher)?;
+    if content.button.is_none()
+        && let Some((label, path)) = button_path
+        && let Some(url) = site_link(&c, path)
+    {
+        content.button = Some((label.into(), url));
+    }
+    if content.signature.is_none() {
+        content.signature = Some(default_signature(&c, sig_title));
+    }
     let password = state
         .cipher
         .decrypt_opt(&format!("mailboxes.password:{}", row.id), row.password.as_deref())?;
-    let result = smtp::send(&c, password, to, subject, body).await;
+    let result = smtp::send(&c, password, to, subject, &content).await;
     let id = Uuid::now_v7();
     // Never persist the message, OTP, password or an SMTP response containing private details.
     if let Err(e) = sqlx::query(
@@ -313,13 +345,34 @@ async fn test(
     user.require_super_admin()?;
     let row: Stored =
         sqlx::query_as("SELECT * FROM mailboxes WHERE id=$1").bind(id).fetch_one(&state.db).await?;
+    let c = row.config(&state.cipher)?;
+    let content = EmailContent {
+        preheader: "Thư kiểm tra cấu hình SMTP từ InfraPlot.".into(),
+        title: "Kiểm tra cấu hình SMTP".into(),
+        paragraphs: vec![
+            "Thư thử từ InfraPlot. Máy chủ SMTP đã nhận và chuyển phát thành công yêu cầu gửi thư."
+                .into(),
+        ],
+        rows: vec![
+            Row::new("Máy chủ SMTP", format!("{}:{}", c.host, c.port)),
+            Row::mailto("Địa chỉ gửi", &c.email),
+            Row::mailto("Người nhận", &user.email),
+        ],
+        notice: Some(
+            "Nếu bạn nhận được email này, hộp thư SMTP của InfraPlot đã sẵn sàng hoạt động.".into(),
+        ),
+        footer: "Email kiểm tra được gửi từ trang Hệ thống → Email của InfraPlot.".into(),
+        ..Default::default()
+    };
     send(
         &state,
         &row,
         &user.email,
         "test",
         "Kiểm tra SMTP",
-        "Thư thử từ InfraPlot. Máy chủ SMTP đã nhận yêu cầu gửi thư.",
+        content,
+        Some(("Mở InfraPlot", "")),
+        "Hệ thống thông báo tự động",
     )
     .await?;
     Ok(StatusCode::NO_CONTENT)
@@ -344,16 +397,54 @@ pub(crate) async fn credentials(
             return result;
         }
     };
-    let (kind, subject) = if reset {
-        ("password_reset", "Mật khẩu tạm mới")
+    let (kind, subject, intro, footer) = if reset {
+        (
+            "password_reset",
+            "Mật khẩu tạm mới",
+            format!(
+                "Xin chào {}, quản trị viên đã đặt lại mật khẩu cho tài khoản InfraPlot của bạn.",
+                a.name
+            ),
+            "Email này được gửi vì quản trị viên vừa đặt lại mật khẩu tài khoản InfraPlot của bạn.",
+        )
     } else {
-        ("account_created", "Tài khoản mới")
+        (
+            "account_created",
+            "Tài khoản mới",
+            format!(
+                "Xin chào {}, tài khoản InfraPlot của bạn đã được tạo. Sử dụng thông tin bên dưới để đăng nhập lần đầu.",
+                a.name
+            ),
+            "Email này được gửi vì quản trị viên vừa tạo tài khoản InfraPlot cho bạn.",
+        )
     };
-    let body = format!(
-        "Tên đăng nhập: {}\nMật khẩu tạm: {}\n\nBạn phải đổi mật khẩu ngay khi đăng nhập. Không chia sẻ thông tin này với bất kỳ ai.",
-        a.username, result.one_time_password
-    );
-    let sent = send(state, &row, &a.email, kind, subject, &body).await.is_ok();
+    let content = EmailContent {
+        preheader: format!("{subject} cho tài khoản {}", a.username),
+        title: subject.into(),
+        paragraphs: vec![intro],
+        credentials: vec![
+            Row::new("Tên đăng nhập", &a.username),
+            Row::new("Mật khẩu tạm", &result.one_time_password),
+        ],
+        notice: Some(
+            "Bạn sẽ được yêu cầu đổi mật khẩu ngay khi đăng nhập. Không chia sẻ thông tin này với bất kỳ ai."
+                .into(),
+        ),
+        footer: footer.into(),
+        ..Default::default()
+    };
+    let sent = send(
+        state,
+        &row,
+        &a.email,
+        kind,
+        subject,
+        content,
+        Some(("Đăng nhập InfraPlot", "/login")),
+        "Quản trị hệ thống InfraPlot",
+    )
+    .await
+    .is_ok();
     if sent {
         result.one_time_password.clear();
     }

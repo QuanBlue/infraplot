@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useState } from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { MemoryRouter } from "react-router";
 import { expect, test, vi } from "vitest";
-import { Login, PendingStep } from "../pages/SignIn";
+import { Login, PendingStep, TwoFactorForm } from "../pages/SignIn";
 import { AccountDelivery } from "./AccountMail";
 import type { AccountWithPassword } from "../api/types";
 
@@ -67,6 +68,39 @@ test("login request is sent to review, email challenge is opt-in and keeps app c
     client.clear();
     box.remove();
     HTMLDialogElement.prototype.showModal = original;
+    vi.unstubAllGlobals();
+  }
+});
+
+test("TwoFactorForm finishes auto-setup even after parent clears initialPassword", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  let resolveSetup!: (res: Response) => void;
+  const fetcher = vi.fn(
+    (_url: string, _options?: RequestInit) =>
+      new Promise<Response>((resolve) => {
+        resolveSetup = resolve;
+      }),
+  );
+  vi.stubGlobal("fetch", fetcher);
+  const box = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(box);
+  function Wrapper() {
+    const [pw, setPw] = useState<string | null>("NewPassword123!");
+    return <TwoFactorForm onDone={() => {}} initialPassword={pw} onConsumeInitialPassword={() => setPw(null)} />;
+  }
+  try {
+    act(() => root.render(<Wrapper />));
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(fetcher.mock.calls[0]?.[0]).toBe("/api/v1/auth/2fa/setup");
+    await act(async () => {
+      resolveSetup(Response.json({ secret: "JBSWY3DPEHPK3PXP", qr_svg: "<svg></svg>" }));
+      await Promise.resolve();
+    });
+    expect(box.textContent).toContain("JBSWY3DPEHPK3PXP");
+    expect(box.querySelector("img")).toBeTruthy();
+  } finally {
+    act(() => root.unmount());
+    box.remove();
     vi.unstubAllGlobals();
   }
 });

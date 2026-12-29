@@ -1,5 +1,6 @@
 import { AccountDelivery, RequestInbox, useInbox } from "../components/AccountMail";
 import { ProfileHover } from "../components/ProfileCard";
+import { KeyRound, Lock, ShieldOff, Trash2, Unlock } from "lucide-react";
 import { useRef, useState } from "react";
 import { api } from "../api/client";
 import { type Saved, useAccounts, useGroups, useProjects, useRefresh } from "../api/queries";
@@ -289,6 +290,22 @@ function AccountPanel({
   const [chosen, setChosen] = useState(account.project_ids);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const [confirmAction, setConfirmAction] = useState<"reset-password" | "lock" | "delete" | "reset-2fa" | null>(null);
+  const [acting, setActing] = useState(false);
+  const [actionError, setActionError] = useState<unknown>(null);
+
+  const runAccountAction = async (fn: () => Promise<void>) => {
+    setActing(true);
+    setActionError(null);
+    try {
+      await fn();
+      setConfirmAction(null);
+    } catch (err) {
+      setActionError(err);
+    } finally {
+      setActing(false);
+    }
+  };
 
   const me = account.id === user.id;
   const manages = isSuperAdmin || account.role === "user";
@@ -446,57 +463,141 @@ function AccountPanel({
               <Row label={t("Đăng nhập cuối", "Last sign-in")}>{account.last_login_at ? dateTime(account.last_login_at) : t("Chưa có", "Never")}</Row>
             </div>
             {!me && manages && (
-              <div className="cluster border-t border-border pt-3.5 [&>.notice]:basis-full [&>[role=alertdialog]]:basis-full">
-                <ActionButton
-                  ask={t("Cấp mật khẩu tạm và gửi qua email nếu đã cấu hình? Mọi phiên đăng nhập sẽ kết thúc.", "Issue a temporary password and email it if configured? All sessions will end.")}
-                  action={async () => {
-                    const result = await api<AccountWithPassword>("POST", `/users/${account.id}/reset-password`);
-                    await refresh();
-                    onPassword(result);
-                  }}
-                >
-                  {t("Cấp lại mật khẩu", "Reset password")}
-                </ActionButton>
-                <ActionButton
-                  variant={account.active ? "danger" : "secondary"}
-                  title={account.active ? t("Khóa tài khoản", "Lock account") : t("Mở khóa tài khoản", "Unlock account")}
-                  ask={account.active ? t("Khóa tài khoản này? Người dùng bị đăng xuất ngay và không vào lại được.", "Lock this account? The user will be signed out immediately and unable to sign back in.") : undefined}
-                  action={async () => {
-                    await update({ active: !account.active });
-                    await refresh();
-                    toast(account.active ? t(`Đã khóa ${account.name}`, `Locked ${account.name}`) : t(`Đã mở khóa ${account.name}`, `Unlocked ${account.name}`));
-                  }}
-                >
-                  {account.active ? t("Khóa", "Lock") : t("Mở khóa", "Unlock")}
-                </ActionButton>
-                <ActionButton
-                  variant="danger"
-                  title={t("Xóa tài khoản", "Delete account")}
-                  ask={t(
-                    `Xóa vĩnh viễn tài khoản ${account.username}? Không hoàn tác được. Lịch sử thao tác vẫn được giữ.`,
-                    `Permanently delete ${account.username}? This cannot be undone. Their activity history is kept.`,
-                  )}
-                  action={async () => {
-                    await api("DELETE", `/users/${account.id}`);
-                    onClose();
-                    await refresh();
-                    toast(t(`Đã xóa ${account.name}`, `Deleted ${account.name}`));
-                  }}
-                >
-                  {t("Xóa", "Delete")}
-                </ActionButton>
-                {account.two_factor && (
-                  <ActionButton
-                    ask={t("Đặt lại xác thực hai lớp? Lần đăng nhập tới, người này phải quét mã QR mới.", "Reset 2FA? On next sign-in, this user must scan a new QR code.")}
-                    action={async () => {
-                      await api("POST", `/users/${account.id}/reset-2fa`);
-                      await refresh();
-                      toast(t("Đã đặt lại xác thực hai lớp", "2FA has been reset"));
+              <div className="flex flex-col gap-3 border-t border-border pt-3.5">
+                <div className="cluster">
+                  <Button
+                    active={confirmAction === "reset-password"}
+                    disabled={acting}
+                    onClick={() => {
+                      setActionError(null);
+                      setConfirmAction(confirmAction === "reset-password" ? null : "reset-password");
                     }}
                   >
-                    {t("Đặt lại hai lớp", "Reset 2FA")}
-                  </ActionButton>
+                    <KeyRound size={14} />
+                    {t("Cấp lại mật khẩu", "Reset password")}
+                  </Button>
+                  <Button
+                    variant={account.active ? "danger" : "secondary"}
+                    active={confirmAction === "lock"}
+                    disabled={acting}
+                    title={account.active ? t("Khóa tài khoản", "Lock account") : t("Mở khóa tài khoản", "Unlock account")}
+                    onClick={() => {
+                      setActionError(null);
+                      if (account.active) {
+                        setConfirmAction(confirmAction === "lock" ? null : "lock");
+                      } else {
+                        void runAccountAction(async () => {
+                          await update({ active: true });
+                          await refresh();
+                          toast(t(`Đã mở khóa ${account.name}`, `Unlocked ${account.name}`));
+                        });
+                      }
+                    }}
+                  >
+                    {account.active ? <Lock size={14} /> : <Unlock size={14} />}
+                    {account.active ? t("Khóa", "Lock") : t("Mở khóa", "Unlock")}
+                  </Button>
+                  <Button
+                    variant="danger"
+                    active={confirmAction === "delete"}
+                    disabled={acting}
+                    title={t("Xóa tài khoản", "Delete account")}
+                    onClick={() => {
+                      setActionError(null);
+                      setConfirmAction(confirmAction === "delete" ? null : "delete");
+                    }}
+                  >
+                    <Trash2 size={14} />
+                    {t("Xóa", "Delete")}
+                  </Button>
+                  {account.two_factor && (
+                    <Button
+                      active={confirmAction === "reset-2fa"}
+                      disabled={acting}
+                      onClick={() => {
+                        setActionError(null);
+                        setConfirmAction(confirmAction === "reset-2fa" ? null : "reset-2fa");
+                      }}
+                    >
+                      <ShieldOff size={14} />
+                      {t("Đặt lại hai lớp", "Reset 2FA")}
+                    </Button>
+                  )}
+                </div>
+                {confirmAction && (
+                  <div role="alertdialog" className="flex flex-col gap-2.5 rounded-[8px] border border-border bg-subtle p-3">
+                    <p className="text-[13px] leading-relaxed">
+                      {confirmAction === "reset-password" &&
+                        t(
+                          "Cấp mật khẩu tạm và gửi qua email nếu đã cấu hình? Mọi phiên đăng nhập sẽ kết thúc.",
+                          "Issue a temporary password and email it if configured? All sessions will end.",
+                        )}
+                      {confirmAction === "lock" &&
+                        t(
+                          "Khóa tài khoản này? Người dùng bị đăng xuất ngay và không vào lại được.",
+                          "Lock this account? The user will be signed out immediately and unable to sign back in.",
+                        )}
+                      {confirmAction === "delete" &&
+                        t(
+                          `Xóa vĩnh viễn tài khoản ${account.username}? Không hoàn tác được. Lịch sử thao tác vẫn được giữ.`,
+                          `Permanently delete ${account.username}? This cannot be undone. Their activity history is kept.`,
+                        )}
+                      {confirmAction === "reset-2fa" &&
+                        t(
+                          "Đặt lại xác thực hai lớp? Lần đăng nhập tới, người này phải quét mã QR mới.",
+                          "Reset 2FA? On next sign-in, this user must scan a new QR code.",
+                        )}
+                    </p>
+                    <div className="cluster">
+                      <Button
+                        variant={confirmAction === "lock" || confirmAction === "delete" ? "danger" : "primary"}
+                        disabled={acting}
+                        onClick={() => {
+                          if (confirmAction === "reset-password") {
+                            void runAccountAction(async () => {
+                              const result = await api<AccountWithPassword>("POST", `/users/${account.id}/reset-password`);
+                              await refresh();
+                              onPassword(result);
+                            });
+                          } else if (confirmAction === "lock") {
+                            void runAccountAction(async () => {
+                              await update({ active: false });
+                              await refresh();
+                              toast(t(`Đã khóa ${account.name}`, `Locked ${account.name}`));
+                            });
+                          } else if (confirmAction === "delete") {
+                            void runAccountAction(async () => {
+                              await api("DELETE", `/users/${account.id}`);
+                              onClose();
+                              await refresh();
+                              toast(t(`Đã xóa ${account.name}`, `Deleted ${account.name}`));
+                            });
+                          } else if (confirmAction === "reset-2fa") {
+                            void runAccountAction(async () => {
+                              await api("POST", `/users/${account.id}/reset-2fa`);
+                              await refresh();
+                              toast(t("Đã đặt lại xác thực hai lớp", "2FA has been reset"));
+                            });
+                          }
+                        }}
+                      >
+                        {acting
+                          ? t("Đang xử lý…", "Working…")
+                          : confirmAction === "reset-password"
+                            ? t("Xác nhận cấp lại", "Confirm reset")
+                            : confirmAction === "lock"
+                              ? t("Xác nhận khóa", "Confirm lock")
+                              : confirmAction === "delete"
+                                ? t("Xác nhận xóa", "Confirm delete")
+                                : t("Xác nhận đặt lại", "Confirm reset")}
+                      </Button>
+                      <Button disabled={acting} onClick={() => setConfirmAction(null)}>
+                        {t("Hủy", "Cancel")}
+                      </Button>
+                    </div>
+                  </div>
                 )}
+                <ErrorMessage error={actionError} />
               </div>
             )}
           </>

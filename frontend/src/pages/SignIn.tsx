@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { ApiError, api } from "../api/client";
 import type { Me, NextStep, RecoveryCodes, TwoFactorSetup } from "../api/types";
@@ -204,23 +204,29 @@ export function TwoFactorForm({
   const [setup, setSetup] = useState<TwoFactorSetup | null>(null);
   const [codes, setCodes] = useState<string[] | null>(null);
   const [autoLoading, setAutoLoading] = useState(!!initialPassword);
+  const mounted = useRef(true);
+  const started = useRef(false);
 
   useEffect(() => {
-    if (!initialPassword || setup) return;
-    let active = true;
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!initialPassword || setup || started.current) return;
+    started.current = true;
     const password = initialPassword;
     onConsumeInitialPassword?.();
     void api<TwoFactorSetup>("POST", "/auth/2fa/setup", { current_password: password })
       .then((res) => {
-        if (active) setSetup(res);
+        if (mounted.current) setSetup(res);
       })
       .catch(() => undefined)
       .finally(() => {
-        if (active) setAutoLoading(false);
+        if (mounted.current) setAutoLoading(false);
       });
-    return () => {
-      active = false;
-    };
   }, [initialPassword, onConsumeInitialPassword, setup]);
 
   if (codes) {

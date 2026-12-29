@@ -259,7 +259,7 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
                         </SortTh>
                         {isDomainTab && (
                           <>
-                            <SortTh col="proxied" sort={sort} onSort={toggleSort} className="w-[88px]">Proxy</SortTh>
+                            <SortTh col="proxied" sort={sort} onSort={toggleSort} className="w-[100px]">Proxy</SortTh>
                             <SortTh col="zero_trust" sort={sort} onSort={toggleSort} className="w-[96px]">Zero Trust</SortTh>
                           </>
                         )}
@@ -311,7 +311,11 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
                           {isDomainTab && (
                             <>
                               <td>
-                                <span className={`tag rounded-full ${item.proxied ? "border-warn/30 bg-warn/10 font-medium text-warn" : "text-muted"}`}>
+                                <span
+                                  className={`tag gap-1 rounded-full ${item.proxied ? "border-warn/35 bg-warn/12 font-medium text-warn" : "text-muted"}`}
+                                  title={item.proxied ? t("Đi qua Proxy (Cloudflare / CDN)", "Proxied (Cloudflare / CDN)") : t("Chỉ phân giải DNS (không qua Proxy)", "DNS only (direct)")}
+                                >
+                                  <Icon name={item.proxied ? "cloud" : "globe"} size={12} />
                                   {proxyLabel(item.proxied)}
                                 </span>
                               </td>
@@ -504,7 +508,14 @@ export function DomainDetailPanel({
         <Row label={item.kind === "domain" ? t("Nhà cung cấp DNS", "DNS Provider") : t("Nhà cung cấp / CA", "Provider / CA")}>
           {item.provider || "—"}
         </Row>
-        {item.kind === "domain" && <Row label="Proxy">{proxyLabel(item.proxied)}</Row>}
+        {item.kind === "domain" && (
+          <Row label="Proxy">
+            <span className={`tag gap-1 rounded-full ${item.proxied ? "border-warn/35 bg-warn/12 font-medium text-warn" : "text-muted"}`}>
+              <Icon name={item.proxied ? "cloud" : "globe"} size={12} />
+              {proxyLabel(item.proxied)}
+            </span>
+          </Row>
+        )}
         {isCloudflareDomain(item) && <Row label="Zero Trust">{item.zero_trust ? t("Có", "Yes") : t("Không", "No")}</Row>}
         <Row label={t("Ngày hết hạn", "Expires on")}>{item.expires_on ? date(item.expires_on) : "—"}</Row>
         <Row label={t("Tự gia hạn", "Auto-renew")}>{item.auto_renew ? t("Có", "Yes") : t("Không", "No")}</Row>

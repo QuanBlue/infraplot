@@ -108,6 +108,21 @@ export function ProjectSettings({
   const [savingLinks, setSavingLinks] = useState(false);
   const [linksError, setLinksError] = useState<unknown>(null);
 
+  const generalDirty =
+    name.trim() !== project.name ||
+    code.trim() !== project.code ||
+    category.trim() !== (project.category ?? "") ||
+    summary.trim() !== (project.summary ?? "") ||
+    description !== (project.description ?? "") ||
+    (iconData ?? null) !== (project.icon_data ?? null) ||
+    (!iconData && (iconName !== (project.icon_name ?? "folder") || iconColor !== (project.icon_color ?? ""))) ||
+    (owner || null) !== (project.owner_id ?? null) ||
+    (bo || null) !== (project.bo_id ?? null) ||
+    (pm || null) !== (project.pm_id ?? null) ||
+    (appBo || null) !== (project.app_bo_id ?? null);
+
+  const linksDirty = JSON.stringify(links) !== JSON.stringify(project.links ?? []);
+
   // Sync local form state when project version changes (e.g. after save or switching projects)
   useEffect(() => {
     setName(project.name);
@@ -231,8 +246,8 @@ export function ProjectSettings({
   };
 
   return (
-    <div className="flex flex-col gap-4 md:grid md:grid-cols-[214px_minmax(0,1fr)] md:items-start">
-      <nav aria-label={t("Mục cài đặt dự án", "Project settings sections")} className="subnav md:sticky md:top-4">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 md:grid md:grid-cols-[214px_minmax(0,1fr)]">
+      <nav aria-label={t("Mục cài đặt dự án", "Project settings sections")} className="subnav self-start">
         {navGroups.map((group) => (
           <div key={group.label} className="subnav-group">
             <div className="subnav-group__label">{group.label}</div>
@@ -256,7 +271,7 @@ export function ProjectSettings({
         ))}
       </nav>
 
-      <div className="min-w-0">
+      <div className="proj-subnav-pane flex min-h-0 min-w-0 flex-1 flex-col">
         {/* 1. General Info & Icon */}
         {section === "general" && (
         <form className="profile-card" onSubmit={saveGeneral}>
@@ -265,7 +280,7 @@ export function ProjectSettings({
             <h2>{t("Thông tin & biểu tượng dự án", "Project info & icon")}</h2>
             <p>{t("Chỉnh tên, mã, biểu tượng, tóm tắt và mục đích hoạt động của dự án.", "Configure name, code, icon, summary, and what this project does.")}</p>
           </div>
-          <Button type="submit" variant="primary" disabled={savingGeneral}>
+          <Button type="submit" variant="primary" disabled={savingGeneral || !generalDirty}>
             <Icon name="save" size={14} />
             {savingGeneral ? t("Đang lưu…", "Saving…") : t("Lưu thay đổi", "Save changes")}
           </Button>
@@ -439,7 +454,7 @@ export function ProjectSettings({
             <h2>{t("Liên kết tài liệu & công cụ", "Documentation & tool links")}</h2>
             <p>{t("Gắn đường dẫn Git repo, Wiki, URL chạy thật hoặc Grafana để cả nhóm truy cập nhanh.", "Attach Git repos, Wiki, live URLs, or monitoring dashboards for quick access.")}</p>
           </div>
-          <Button type="submit" variant="primary" disabled={savingLinks}>
+          <Button type="submit" variant="primary" disabled={savingLinks || !linksDirty}>
             <Icon name="save" size={14} />
             {savingLinks ? t("Đang lưu…", "Saving…") : t("Lưu liên kết", "Save links")}
           </Button>

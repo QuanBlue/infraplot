@@ -22,6 +22,7 @@ use crate::{
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/projects", get(list).post(create))
+        .route("/projects/categories/rename", patch(rename_category))
         .route("/projects/{id}", get(read).patch(update))
         .route("/projects/{id}/category", patch(set_category))
         .route("/projects/{id}/members", get(members).put(set_members))
@@ -97,7 +98,32 @@ async fn list(user: User, State(state): State<AppState>) -> ApiResult<Json<Vec<P
     .fetch_all(&state.db)
     .await?;
     let mut projects: Vec<ProjectRow> = state.cipher.decode_all("projects", projects)?;
-    projects.sort_by_key(|r| (r.project.archived, r.project.code.to_lowercase()));
+    let display_names = crate::directory::contact_display_names(&state.db, &state.cipher).await?;
+    for row in &mut projects {
+        if let Some(id) = row.project.owner_id
+            && let Some(full) = display_names.get(&id)
+        {
+            row.owner = Some(full.clone());
+        }
+        if let Some(id) = row.project.pm_id
+            && let Some(full) = display_names.get(&id)
+        {
+            row.pm = Some(full.clone());
+        }
+        if let Some(id) = row.project.bo_id
+            && let Some(full) = display_names.get(&id)
+        {
+            row.bo = Some(full.clone());
+        }
+        if let Some(id) = row.project.app_bo_id
+            && let Some(full) = display_names.get(&id)
+        {
+            row.app_bo = Some(full.clone());
+        }
+    }
+    projects.sort_by_key(|r| {
+        (r.project.archived, r.project.name.to_lowercase(), r.project.code.to_lowercase())
+    });
     Ok(Json(projects))
 }
 
@@ -428,6 +454,60 @@ async fn update(
 #[derive(Deserialize)]
 struct SetCategoryInput {
     category: String,
+}
+
+#[derive(Deserialize)]
+struct RenameCategoryInput {
+    from: String,
+    to: String,
+}
+
+#[derive(Serialize)]
+struct RenameCategoryResult {
+    updated: usize,
+}
+
+async fn rename_category(
+    user: User,
+    State(state): State<AppState>,
+    Body(input): Body<RenameCategoryInput>,
+) -> ApiResult<Json<RenameCategoryResult>> {
+    user.require(Permission::ProjectsEdit)?;
+    let from = text("from", &input.from, 1, 80)?;
+    let to = text("to", &input.to, 0, 80)?;
+    if from == to {
+        return Ok(Json(RenameCategoryResult { updated: 0 }));
+    }
+    let mut tx = state.db.begin().await?;
+    let rows: Vec<(Uuid, String)> =
+        sqlx::query_as("SELECT id, category FROM projects FOR UPDATE").fetch_all(&mut *tx).await?;
+    let mut updated = 0usize;
+    for (id, enc_cat) in rows {
+        let current = state.cipher.decrypt_text(&format!("projects.category:{id}"), &enc_cat)?;
+        if current.trim() != from {
+            continue;
+        }
+        sqlx::query(
+            "UPDATE projects SET category = $2, version = version + 1, updated_at = now() WHERE id = $1",
+        )
+        .bind(id)
+        .bind(state.cipher.encrypt_text(&format!("projects.category:{id}"), &to)?)
+        .execute(&mut *tx)
+        .await?;
+        audit::record(
+            &state.cipher,
+            &mut tx,
+            Some(&user),
+            "update",
+            "project",
+            id,
+            json!({ "category_from": from, "category_to": to }),
+        )
+        .await?;
+        updated += 1;
+    }
+    tx.commit().await?;
+    Ok(Json(RenameCategoryResult { updated }))
 }
 
 async fn set_category(

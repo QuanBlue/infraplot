@@ -69,7 +69,7 @@
   }
   .panel {
     background: var(--color-surface);
-    border: 1px solid color-mix(in srgb, var(--color-accent) 8%, var(--color-border));
+    border: 1px solid color-mix(in srgb, var(--color-accent) 10%, var(--color-border-strong));
     border-radius: 12px;
     box-shadow: var(--shadow-card);
     min-width: 0;

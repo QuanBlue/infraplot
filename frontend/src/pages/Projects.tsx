@@ -26,6 +26,7 @@ export function Projects() {
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const [archived, setArchived] = useState(false);
   const [editingCategoryProject, setEditingCategoryProject] = useState<ProjectRow | null>(null);
+  const [renamingGroup, setRenamingGroup] = useState<string | null>(null);
   const editable = can("projects.edit");
 
   const allInMode = (projects.data ?? []).filter((project) => project.archived === archived);
@@ -46,6 +47,7 @@ export function Projects() {
   const { sorted, sort, toggle: toggleSort } = useSort(
     found,
     (project, key: "name" | "code" | "category" | "servers" | "domains" | "owner" | "bo" | "maps" | "updated_at") => project[key],
+    { key: "name", dir: "asc" },
   );
   const paged = usePagination(sorted, 25);
 
@@ -66,7 +68,7 @@ export function Projects() {
       }
     }
     return [...map.values()].sort(
-      (a, b) => Number(a.uncategorized) - Number(b.uncategorized) || a.label.localeCompare(b.label, lang),
+      (a, b) => Number(a.uncategorized) - Number(b.uncategorized) || a.label.localeCompare(b.label, lang, { numeric: true, sensitivity: "base" }),
     );
   }, [sorted, lang, t]);
 
@@ -124,13 +126,57 @@ export function Projects() {
       )}
       <td>{project.servers}</td>
       <td>{project.domains}</td>
-      <td>
-        {project.owner ? <ProfileHover contactId={project.owner_id} projectId={project.id} name={project.owner} /> : <Status tone="warn">{t("Chưa có", "Unassigned")}</Status>}
-        {project.pm && <div className="truncate text-[12px] text-muted">PM · <ProfileHover contactId={project.pm_id} projectId={project.id} name={project.pm} /></div>}
+      <td className="leading-snug">
+        <div className="flex flex-col gap-1">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="inline-flex w-[44px] flex-none justify-center rounded bg-subtle px-1 py-0.5 text-[10.5px] font-medium text-muted">
+              Owner
+            </span>
+            <span className="min-w-0 truncate">
+              {project.owner ? (
+                <ProfileHover contactId={project.owner_id} projectId={project.id} name={project.owner} />
+              ) : (
+                <Status tone="warn">{t("Chưa có", "Unassigned")}</Status>
+              )}
+            </span>
+          </div>
+          {project.pm && (
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="inline-flex w-[44px] flex-none justify-center rounded bg-subtle px-1 py-0.5 text-[10.5px] font-medium text-muted">
+                PM
+              </span>
+              <span className="min-w-0 truncate">
+                <ProfileHover contactId={project.pm_id} projectId={project.id} name={project.pm} />
+              </span>
+            </div>
+          )}
+        </div>
       </td>
-      <td>
-        {project.bo ? <ProfileHover contactId={project.bo_id} projectId={project.id} name={project.bo} /> : <Status tone="warn">{t("Chưa có", "Unassigned")}</Status>}
-        {project.app_bo && <div className="truncate text-[12px] text-muted">{t("BO ứng dụng", "App BO")} · <ProfileHover contactId={project.app_bo_id} projectId={project.id} name={project.app_bo} /></div>}
+      <td className="leading-snug">
+        <div className="flex flex-col gap-1">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="inline-flex w-[54px] flex-none justify-center rounded bg-subtle px-1 py-0.5 text-[10.5px] font-medium text-muted">
+              {t("Hạ tầng", "Infra")}
+            </span>
+            <span className="min-w-0 truncate">
+              {project.bo ? (
+                <ProfileHover contactId={project.bo_id} projectId={project.id} name={project.bo} />
+              ) : (
+                <Status tone="warn">{t("Chưa có", "Unassigned")}</Status>
+              )}
+            </span>
+          </div>
+          {project.app_bo && (
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="inline-flex w-[54px] flex-none justify-center rounded bg-subtle px-1 py-0.5 text-[10.5px] font-medium text-muted">
+                {t("Ứng dụng", "App")}
+              </span>
+              <span className="min-w-0 truncate">
+                <ProfileHover contactId={project.app_bo_id} projectId={project.id} name={project.app_bo} />
+              </span>
+            </div>
+          )}
+        </div>
       </td>
       <td>
         {project.maps ? (
@@ -262,14 +308,14 @@ export function Projects() {
                 <table className="table min-w-[980px]">
                   <thead>
                     <tr>
-                      <th className="w-[24%]">{t("Dự án", "Project")}</th>
-                      <th className="w-[13%]">{t("Mã", "Code")}</th>
-                      <th className="w-[80px]">{t("Server", "Servers")}</th>
-                      <th className="w-[80px]">{t("Tên miền", "Domains")}</th>
-                      <th>Owner</th>
-                      <th>{t("BO hạ tầng", "Infra BO")}</th>
-                      <th className="w-[104px]">{t("Server map", "Server maps")}</th>
-                      <th className="w-[100px]">{t("Cập nhật", "Updated")}</th>
+                      <SortTh col="name" sort={sort} onSort={toggleSort} className="w-[24%]">{t("Dự án", "Project")}</SortTh>
+                      <SortTh col="code" sort={sort} onSort={toggleSort} className="w-[13%]">{t("Mã", "Code")}</SortTh>
+                      <SortTh col="servers" sort={sort} onSort={toggleSort} className="w-[80px]">{t("Server", "Servers")}</SortTh>
+                      <SortTh col="domains" sort={sort} onSort={toggleSort} className="w-[80px]">{t("Tên miền", "Domains")}</SortTh>
+                      <SortTh col="owner" sort={sort} onSort={toggleSort}>Owner / PM</SortTh>
+                      <SortTh col="bo" sort={sort} onSort={toggleSort}>BO</SortTh>
+                      <SortTh col="maps" sort={sort} onSort={toggleSort} className="w-[104px]">{t("Server map", "Server maps")}</SortTh>
+                      <SortTh col="updated_at" sort={sort} onSort={toggleSort} className="w-[100px]">{t("Cập nhật", "Updated")}</SortTh>
                       <th className="w-[72px]" aria-label={t("Thao tác", "Actions")} />
                     </tr>
                   </thead>
@@ -304,6 +350,18 @@ export function Projects() {
                                   {g.label}
                                 </span>
                                 <span className="text-[12px] font-medium text-muted tabular-nums">{g.items.length}</span>
+                                {!g.uncategorized && editable && (
+                                  <IconButton
+                                    small
+                                    label={t(`Đổi tên nhóm ${g.label}`, `Rename group ${g.label}`)}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setRenamingGroup(g.label);
+                                    }}
+                                  >
+                                    <Icon name="edit" size={12} />
+                                  </IconButton>
+                                )}
                               </div>
                               <span className="flex-none text-[11.5px] text-muted tabular-nums">
                                 {t(`${totalServers} server`, `${totalServers} ${totalServers === 1 ? "server" : "servers"}`)}
@@ -333,8 +391,8 @@ export function Projects() {
                       <SortTh col="category" sort={sort} onSort={toggleSort} className="w-[10%]">{t("Nhóm", "Group")}</SortTh>
                       <SortTh col="servers" sort={sort} onSort={toggleSort} className="w-[92px]">{t("Server", "Servers")}</SortTh>
                       <SortTh col="domains" sort={sort} onSort={toggleSort} className="w-[92px]">{t("Tên miền", "Domains")}</SortTh>
-                      <SortTh col="owner" sort={sort} onSort={toggleSort}>Owner</SortTh>
-                      <SortTh col="bo" sort={sort} onSort={toggleSort}>{t("BO hạ tầng", "Infra BO")}</SortTh>
+                      <SortTh col="owner" sort={sort} onSort={toggleSort}>Owner / PM</SortTh>
+                      <SortTh col="bo" sort={sort} onSort={toggleSort}>BO</SortTh>
                       <SortTh col="maps" sort={sort} onSort={toggleSort} className="w-[120px]">{t("Server map", "Server maps")}</SortTh>
                       <SortTh col="updated_at" sort={sort} onSort={toggleSort} className="w-[100px]">{t("Cập nhật", "Updated")}</SortTh>
                       <th className="w-[44px]" aria-label={t("Cài đặt", "Settings")} />
@@ -373,7 +431,86 @@ export function Projects() {
           }}
         />
       )}
+      {renamingGroup && (
+        <RenameGroupDialog
+          groupName={renamingGroup}
+          count={(projects.data ?? []).filter((p) => p.category?.trim() === renamingGroup).length}
+          onClose={() => setRenamingGroup(null)}
+          onSaved={async (nextName) => {
+            setCollapsed((prev) => {
+              if (!prev.has(renamingGroup)) return prev;
+              const next = new Set(prev);
+              next.delete(renamingGroup);
+              if (nextName) next.add(nextName);
+              return next;
+            });
+            if (categoryFilter === renamingGroup) setCategoryFilter(nextName);
+            await refresh();
+            setRenamingGroup(null);
+          }}
+        />
+      )}
     </Panel>
+  );
+}
+
+function RenameGroupDialog({
+  groupName,
+  count,
+  onClose,
+  onSaved,
+}: {
+  groupName: string;
+  count: number;
+  onClose: () => void;
+  onSaved: (nextName: string) => Promise<void>;
+}) {
+  const t = useT();
+  const [value, setValue] = useState(groupName);
+  return (
+    <Dialog title={t(`Đổi tên nhóm: ${groupName}`, `Rename group: ${groupName}`)} onClose={onClose}>
+      <Form
+        submit={t("Đổi tên", "Rename")}
+        actions={<Button onClick={onClose}>{t("Hủy", "Cancel")}</Button>}
+        onSubmit={async () => {
+          const nextName = value.trim();
+          if (!nextName || nextName === groupName) {
+            onClose();
+            return;
+          }
+          const res = await api<{ updated: number }>("PATCH", "/projects/categories/rename", {
+            from: groupName,
+            to: nextName,
+          });
+          toast(
+            t(
+              `Đã đổi tên nhóm thành "${nextName}" (${res.updated} dự án)`,
+              `Renamed group to "${nextName}" (${res.updated} ${res.updated === 1 ? "project" : "projects"})`,
+            ),
+          );
+          await onSaved(nextName);
+        }}
+      >
+        <div className="form-field">
+          <label htmlFor="rename-proj-group">{t("Tên nhóm mới", "New group name")}</label>
+          <input
+            id="rename-proj-group"
+            className="input"
+            autoFocus
+            required
+            maxLength={80}
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+          />
+          <span className="text-[11.5px] text-muted">
+            {t(
+              `Áp dụng hàng loạt cho ${count} dự án trong nhóm này (nhập trùng tên nhóm khác sẽ gộp chung).`,
+              `Updates all ${count} ${count === 1 ? "project" : "projects"} in this group (using an existing group name merges them).`,
+            )}
+          </span>
+        </div>
+      </Form>
+    </Dialog>
   );
 }
 

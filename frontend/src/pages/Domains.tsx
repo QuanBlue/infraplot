@@ -220,29 +220,29 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
             filtered.length ? (
               <>
                 <div className="table-scroll scroll-hover max-[860px]:max-h-[65dvh] max-[860px]:flex-auto max-[860px]:overflow-auto">
-                  <table className={embedded ? "table min-w-[1120px]" : "table min-w-[1230px]"}>
+                  <table className={embedded ? "table min-w-[980px]" : "table min-w-[1090px]"}>
                     <thead>
                       <tr>
-                        <SortTh col="name" sort={sort} onSort={toggleSort} className={embedded ? "w-[18%]" : "w-[17%]"}>
+                        <SortTh col="name" sort={sort} onSort={toggleSort} className="min-w-[260px]">
                           {t("Tên miền / Chứng chỉ", "Domain / Name")}
                         </SortTh>
-                        <SortTh col="kind" sort={sort} onSort={toggleSort} className="w-[120px]">{t("Loại", "Type")}</SortTh>
+                        <SortTh col="kind" sort={sort} onSort={toggleSort} className="w-[90px]">{t("Loại", "Type")}</SortTh>
                         {!embedded && (
                           <SortTh col="project" sort={sort} onSort={toggleSort} className="w-[110px]">{t("Dự án", "Project")}</SortTh>
                         )}
-                        <SortTh col="record_type" sort={sort} onSort={toggleSort} className="w-[94px]">
+                        <SortTh col="record_type" sort={sort} onSort={toggleSort} className="w-[74px]">
                           {t("Bản ghi", "Record")}
                         </SortTh>
-                        <SortTh col="target" sort={sort} onSort={toggleSort}>
+                        <SortTh col="target" sort={sort} onSort={toggleSort} className="w-[155px]">
                           {t("Trỏ tới / Giá trị", "Target / Value")}
                         </SortTh>
-                        <SortTh col="provider" sort={sort} onSort={toggleSort} className="w-[144px]">
+                        <SortTh col="provider" sort={sort} onSort={toggleSort} className="w-[126px]">
                           {t("Nhà cung cấp", "Provider")}
                         </SortTh>
-                        <SortTh col="proxied" sort={sort} onSort={toggleSort} className="w-[98px]">Proxy</SortTh>
-                        <SortTh col="zero_trust" sort={sort} onSort={toggleSort} className="w-[122px]">Zero Trust</SortTh>
-                        <SortTh col="expires_on" sort={sort} onSort={toggleSort} className="w-[144px]">{t("Hết hạn", "Expires")}</SortTh>
-                        <SortTh col="file_count" sort={sort} onSort={toggleSort} className="w-[72px]">Cert</SortTh>
+                        <SortTh col="proxied" sort={sort} onSort={toggleSort} className="w-[96px]">Proxy</SortTh>
+                        <SortTh col="zero_trust" sort={sort} onSort={toggleSort} className="w-[116px]">Zero Trust</SortTh>
+                        <SortTh col="expires_on" sort={sort} onSort={toggleSort} className="w-[118px]">{t("Hết hạn", "Expires")}</SortTh>
+                        <SortTh col="file_count" sort={sort} onSort={toggleSort} className="w-[64px]">Cert</SortTh>
                       </tr>
                     </thead>
                     <tbody>

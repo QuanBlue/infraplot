@@ -210,15 +210,13 @@ export function ProjectDetail() {
       </header>
 
       {activeTab === "settings" ? (
-        <div key={activeTab} className="proj-body scroll-hover">
-          <ProjectSettings
-            project={project}
-            members={members.data}
-            membersError={members.error}
-            canArchive={editable}
-            onManageMembers={() => setDialog("members")}
-          />
-        </div>
+        <ProjectSettings
+          project={project}
+          members={members.data}
+          membersError={members.error}
+          canArchive={editable}
+          onManageMembers={() => setDialog("members")}
+        />
       ) : activeTab === "servers" ? (
         <Servers projectId={id} />
       ) : activeTab === "domains" ? (
@@ -226,9 +224,7 @@ export function ProjectDetail() {
       ) : activeTab === "security" ? (
         <VulnerabilityListView projectId={project.id} />
       ) : activeTab === "network" ? (
-        <div key={activeTab} className="proj-body scroll-hover">
-          <ProjectCloudNetwork project={project} editable={editable || canServers} />
-        </div>
+        <ProjectCloudNetwork project={project} editable={editable || canServers} />
       ) : (
         <div key={activeTab} className="proj-body scroll-hover">
           {/* 4-column Compact KPI Strip */}

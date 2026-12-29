@@ -199,10 +199,10 @@ export function ProjectCloudNetwork({ project, editable }: { project: ProjectRow
   };
 
   return (
-    <div className="flex flex-col gap-3 md:grid md:grid-cols-[214px_minmax(0,1fr)] md:items-start">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 md:grid md:grid-cols-[214px_minmax(0,1fr)]">
       <nav
         aria-label={t("Mục mạng & cloud", "Cloud & network sections")}
-        className="subnav md:sticky md:top-4"
+        className="subnav self-start"
       >
         {NAV.map((group) => (
           <div key={group.en} className="subnav-group">
@@ -226,7 +226,7 @@ export function ProjectCloudNetwork({ project, editable }: { project: ProjectRow
           </div>
         ))}
       </nav>
-      <div className="min-w-0">
+      <div className="proj-subnav-pane flex min-h-0 min-w-0 flex-1 flex-col">
       {/* 1. VPC & Subnets */}
       {section === "vpcs" && (
       <section className="profile-card">

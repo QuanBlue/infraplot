@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { useT } from "../lib/i18n";
+import { Icon } from "./Icon";
 import { useField } from "./ui";
 
 const COMMON = [
@@ -132,6 +133,7 @@ export function ServiceTagsInput({ value, onChange }: { value: string; onChange:
               }
             }}
           />
+          <Icon name="down" size={14} className={`dd-trigger__chev pointer-events-none ml-auto flex-none ${show ? "is-open" : ""}`} />
         </div>
         {show && (
           <div id={listId} className="dd-menu !absolute inset-x-0 top-full mt-1 flex flex-wrap gap-1" role="listbox">

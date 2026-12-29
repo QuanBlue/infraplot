@@ -108,45 +108,52 @@ export function Picker(props: {
         {props.label}
         {props.required && <span className="font-normal text-muted"> {t("(bắt buộc)", "(required)")}</span>}
       </label>
-      <input
-        ref={input}
-        {...field.props}
-        className="input"
-        role="combobox"
-        autoComplete="off"
-        aria-expanded={open}
-        aria-controls={listId}
-        aria-activedescendant={open && total ? `${listId}-${at}` : undefined}
-        required={props.required}
-        placeholder={props.placeholder ?? t("Gõ để tìm", "Type to search")}
-        value={query ?? selected?.name ?? ""}
-        onFocus={() => {
-          setQuery("");
-          setAt(0);
-        }}
-        onChange={(event) => {
-          setQuery(event.target.value);
-          setAt(0);
-        }}
-        onBlur={() => setQuery(null)}
-        onKeyDown={(event) => {
-          if (!open) {
-            if (event.key === "ArrowDown") setQuery("");
-            return;
-          }
-          if (event.key === "Escape") {
-            event.preventDefault();
-            event.stopPropagation();
-            setQuery(null);
-          } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-            event.preventDefault();
-            if (total) setAt((at + (event.key === "ArrowDown" ? 1 : total - 1)) % total);
-          } else if (event.key === "Enter") {
-            event.preventDefault();
-            void choose(at);
-          }
-        }}
-      />
+      <div className="relative">
+        <input
+          ref={input}
+          {...field.props}
+          className="input !pr-8"
+          role="combobox"
+          autoComplete="off"
+          aria-expanded={open}
+          aria-controls={listId}
+          aria-activedescendant={open && total ? `${listId}-${at}` : undefined}
+          required={props.required}
+          placeholder={props.placeholder ?? t("Gõ để tìm", "Type to search")}
+          value={query ?? selected?.name ?? ""}
+          onFocus={() => {
+            setQuery("");
+            setAt(0);
+          }}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setAt(0);
+          }}
+          onBlur={() => setQuery(null)}
+          onKeyDown={(event) => {
+            if (!open) {
+              if (event.key === "ArrowDown") setQuery("");
+              return;
+            }
+            if (event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              setQuery(null);
+            } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+              event.preventDefault();
+              if (total) setAt((at + (event.key === "ArrowDown" ? 1 : total - 1)) % total);
+            } else if (event.key === "Enter") {
+              event.preventDefault();
+              void choose(at);
+            }
+          }}
+        />
+        <Icon
+          name="down"
+          size={14}
+          className={`dd-trigger__chev pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 ${open ? "is-open" : ""}`}
+        />
+      </div>
       {open &&
         rect &&
         createPortal(

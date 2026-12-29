@@ -203,11 +203,27 @@ async fn profile(
         None
     };
     let contact = matches.into_iter().next().map(|(_, c)| c);
+    let user_name = match user {
+        Some(u) => Some(state.cipher.decrypt_text(&format!("users.name:{}", u.id), &u.name)?),
+        None => None,
+    };
     let (name, active) = match (&kind, user, &contact) {
-        (Target::User, Some(u), _) => {
-            (state.cipher.decrypt_text(&format!("users.name:{}", u.id), &u.name)?, u.active)
+        (Target::User, Some(u), _) => (user_name.unwrap_or_default(), u.active),
+        (_, _, Some(c)) => {
+            let mut display = c.name.clone();
+            if c.kind == ContactKind::Person && !crate::directory::is_full_name(&display) {
+                if let Some(full) = user_name.as_deref().filter(|n| !n.trim().is_empty()) {
+                    display = full.trim().to_string();
+                } else if let Some(cid) = ids.first() {
+                    let names =
+                        crate::directory::contact_display_names(&state.db, &state.cipher).await?;
+                    if let Some(full) = names.get(cid) {
+                        display = full.clone();
+                    }
+                }
+            }
+            (display, user.map_or(c.active, |u| u.active))
         }
-        (_, _, Some(c)) => (c.name.clone(), user.map_or(c.active, |u| u.active)),
         _ => return Err(ApiError::NotFound),
     };
     let mut result = Profile {

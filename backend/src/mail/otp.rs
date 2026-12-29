@@ -83,8 +83,22 @@ pub(super) async fn request(
             .into(),
         ..Default::default()
     };
-    if let Err(e) =
-        send(&state, &row, &user.email, "otp", "Mã xác thực đăng nhập", content, None, "").await
+    let subject = format!("Mã xác thực đăng nhập · @{}", user.username);
+    if let Err(e) = send(
+        &state,
+        &row,
+        &user.email,
+        SendMeta {
+            kind: "otp",
+            subject: &subject,
+            button_path: None,
+            sig_title: "",
+            actor_name: Some(&user.username),
+            batch_id: None,
+        },
+        content,
+    )
+    .await
     {
         sqlx::query("DELETE FROM email_challenges WHERE user_id=$1 AND code_hash=$2")
             .bind(user.id)

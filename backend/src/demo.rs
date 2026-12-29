@@ -250,11 +250,13 @@ pub async fn load(cipher: &Cipher, db: &PgPool) -> ApiResult<()> {
         let contact = json!(Contact {
             kind: ContactKind::Person,
             employee_code: format!("NV-{:03}", contacts.len() + 1),
+            username: email.split('@').next().unwrap_or("").to_lowercase(),
             name: name.into(),
             email: email.into(),
             phone: String::new(),
             department: department.into(),
             active,
+            avatar_version: 0,
         });
         contacts.push(add::<Contact>(cipher, &mut tx, contact).await?);
     }
@@ -404,6 +406,7 @@ pub async fn load(cipher: &Cipher, db: &PgPool) -> ApiResult<()> {
                 .into_iter()
                 .collect(),
             disks: Vec::new(),
+            running_services: Vec::new(),
             review_months: 3,
             depends_on: sample
                 .depends_on

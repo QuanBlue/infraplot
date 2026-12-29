@@ -283,3 +283,50 @@ async fn events_check_current_access_match_contacts_and_deduplicate_deadlines(db
             .unwrap();
     assert_eq!(count, 3);
 }
+
+#[sqlx::test]
+async fn manual_account_actions_auto_resolve_pending_inbox_requests(db: PgPool) {
+    let app = App::new(db, TwoFactorPolicy::Optional);
+    let admin = app.admin().await;
+    app.call(
+        "",
+        "POST",
+        "/auth/requests",
+        json!({"kind":"account","name":"Thong NM","username":"thongnm1","email":"thongnm1@example.org","message":"Need account"}),
+    )
+    .await
+    .expect(S::ACCEPTED);
+    let pending = app.get(&admin, "/mail/inbox").await.expect(S::OK);
+    assert_eq!(pending[0]["status"], "pending");
+
+    // Creating the account manually resolves the matching pending account request.
+    let created = app
+        .call(
+            &admin,
+            "POST",
+            "/users",
+            json!({"username":"thongnm1","email":"thongnm1@example.org","name":"Thong NM","role":"user"}),
+        )
+        .await
+        .expect(S::CREATED);
+    let uid = created["account"]["id"].as_str().unwrap().to_owned();
+    let after_create = app.get(&admin, "/mail/inbox").await.expect(S::OK);
+    assert_eq!(after_create[0]["status"], "approved");
+
+    // Resetting the password manually resolves a pending password reset request.
+    app.call(
+        "",
+        "POST",
+        "/auth/requests",
+        json!({"kind":"password_reset","name":"Thong NM","username":"thongnm1","email":"thongnm1@example.org","message":"Forgot"}),
+    )
+    .await
+    .expect(S::ACCEPTED);
+    let before_reset = app.get(&admin, "/mail/inbox").await.expect(S::OK);
+    assert_eq!(before_reset[0]["status"], "pending");
+    app.call(&admin, "POST", &format!("/users/{uid}/reset-password"), Value::Null)
+        .await
+        .expect(S::OK);
+    let after_reset = app.get(&admin, "/mail/inbox").await.expect(S::OK);
+    assert!(after_reset.as_array().unwrap().iter().all(|r| r["status"] == "approved"));
+}

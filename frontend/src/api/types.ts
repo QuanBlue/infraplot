@@ -86,7 +86,7 @@ export type CheckResult = "pending" | "found" | "missing" | "mismatch";
 
 export type Column = { field: string, title: string, };
 
-export type Contact = { kind: ContactKind, employee_code?: string, name: string, email: string, phone: string, department: string, active: boolean, };
+export type Contact = { kind: ContactKind, employee_code?: string, username?: string, name: string, email: string, phone: string, department: string, active: boolean, avatar_version?: number, };
 
 export type ContactKind = "person" | "team";
 
@@ -96,7 +96,7 @@ export type CreatedToken = {
  */
 token: string, };
 
-export type Dataset = "servers" | "ips" | "assets" | "issues" | "vulnerabilities";
+export type Dataset = "projects" | "servers" | "server_services" | "domains" | "firewall" | "ips" | "assets" | "contacts" | "issues" | "vulnerabilities";
 
 export type Dependency = { server_id: string, note: string, };
 
@@ -185,7 +185,7 @@ export type LinkedServer = { server_id: string, name: string | null, primary_ip:
 
 export type MailConfig = { email: string, display_name: string, host: string, port: number, security: MailSecurity, username: string, site_url: string, };
 
-export type MailLog = { id: string, created_at: string, mailbox_id: string | null, recipient: string, kind: string, error: string | null, };
+export type MailLog = { id: string, created_at: string, mailbox_id: string | null, recipient: string, kind: string, error: string | null, subject: string, sender_email: string, actor_name: string, batch_id: string | null, };
 
 export type MailSecurity = "starttls" | "ssl" | "none";
 
@@ -238,7 +238,7 @@ location_id: string | null, };
 
 export type NewMap = { name: string, data: MapData | null, };
 
-export type NewProject = { code: string, name: string, category: string, summary: string, description: string, icon_name: string | null, icon_color: string | null, icon_data: string | null, links: Array<ProjectLink>, owner_id: string | null, bo_id: string | null, pm_id: string | null, app_bo_id: string | null, };
+export type NewProject = { code: string, name: string, category: string, summary: string, description: string, icon_name: string | null, icon_color: string | null, icon_data: string | null, links: Array<ProjectLink>, owner_id: string | null, bo_id: string | null, pm_id: string | null, app_bo_id: string | null, deploy_dev_id: string | null, };
 
 export type NewProjectMemberUser = { username: string, email: string, name: string, };
 
@@ -279,7 +279,7 @@ allowed_from: string, };
 
 export type Prefix = { network_id: string, project_id: string | null, cidr: string, vlan: number | null, gateway: string | null, note: string, };
 
-export type Profile = { user_id: string | null, username: string | null, name: string, email: string, role: Role | null, active: boolean, avatar_version: number, contact_id: string | null, contact_kind: ContactKind | null, department: string, phone: string, employee_code: string, project_role: ProjectRole | null, can_view_assets: boolean, projects: Array<ProfileProject>, servers: Array<ProfileServer>, assets: Array<ProfileAsset>, };
+export type Profile = { user_id: string | null, username: string | null, name: string, email: string, role: Role | null, active: boolean, avatar_version: number, contact_id: string | null, contact_avatar_version: number, contact_kind: ContactKind | null, department: string, phone: string, employee_code: string, project_role: ProjectRole | null, can_view_assets: boolean, projects: Array<ProfileProject>, servers: Array<ProfileServer>, assets: Array<ProfileAsset>, };
 
 export type ProfileAsset = { id: string, tag: string, asset_type: string, model: string, serial: string, status: AssetStatus, };
 
@@ -289,9 +289,9 @@ export type ProfileServer = { id: string, name: string, project_id: string, proj
 
 export type Project = { id: string, code: string, name: string, category: string, summary: string, description: string, icon_name: string | null, icon_color: string | null, icon_data: string | null, links: Array<ProjectLink>, archived: boolean, 
 /**
- * Suggested owner, PM, infra BO, and application BO contacts for the project.
+ * Suggested owner, PM, infra BO, application BO, and deployment dev contacts for the project.
  */
-owner_id: string | null, bo_id: string | null, pm_id: string | null, app_bo_id: string | null, version: number, updated_at: string, };
+owner_id: string | null, bo_id: string | null, pm_id: string | null, app_bo_id: string | null, deploy_dev_id: string | null, version: number, updated_at: string, };
 
 export type ProjectDependency = { server_id: string, depends_on_id: string, note: string, };
 
@@ -307,11 +307,11 @@ export type ProjectPeering = { id: string, project_id: string, name: string, kin
 
 export type ProjectRole = "owner" | "infra_bo" | "app_bo" | "member";
 
-export type ProjectRow = { owner: string | null, bo: string | null, pm: string | null, app_bo: string | null, servers: number, domains: number, maps: number, id: string, code: string, name: string, category: string, summary: string, description: string, icon_name: string | null, icon_color: string | null, icon_data: string | null, links: Array<ProjectLink>, archived: boolean, 
+export type ProjectRow = { owner: string | null, bo: string | null, pm: string | null, app_bo: string | null, deploy_dev: string | null, servers: number, domains: number, maps: number, id: string, code: string, name: string, category: string, summary: string, description: string, icon_name: string | null, icon_color: string | null, icon_data: string | null, links: Array<ProjectLink>, archived: boolean, 
 /**
- * Suggested owner, PM, infra BO, and application BO contacts for the project.
+ * Suggested owner, PM, infra BO, application BO, and deployment dev contacts for the project.
  */
-owner_id: string | null, bo_id: string | null, pm_id: string | null, app_bo_id: string | null, version: number, updated_at: string, };
+owner_id: string | null, bo_id: string | null, pm_id: string | null, app_bo_id: string | null, deploy_dev_id: string | null, version: number, updated_at: string, };
 
 export type ProjectSecurityGroup = { id: string, project_id: string, name: string, sg_id: string, vpc_name: string, description: string, rules: Array<SgRule>, version: number, created_at: string, updated_at: string, };
 
@@ -321,7 +321,7 @@ export type ProjectService = { id: string, project_id: string, kind: "load_balan
 
 export type ProjectSubnet = { id: string, vpc_id: string, vpc_name: string, network_id: string, name: string, external_id: string, cidr: string, note: string, };
 
-export type ProjectUpdate = { code: string, name: string, category: string, summary: string, description: string, icon_name: string | null, icon_color: string | null, icon_data: string | null, links: Array<ProjectLink>, owner_id: string | null, bo_id: string | null, pm_id: string | null, app_bo_id: string | null, archived: boolean, version: number, };
+export type ProjectUpdate = { code: string, name: string, category: string, summary: string, description: string, icon_name: string | null, icon_color: string | null, icon_data: string | null, links: Array<ProjectLink>, owner_id: string | null, bo_id: string | null, pm_id: string | null, app_bo_id: string | null, deploy_dev_id: string | null, archived: boolean, version: number, };
 
 export type ProjectVpc = { id: string, project_id: string, name: string, provider: string, region: string, vpc_id: string, cidr: string, subnets: string, note: string, version: number, created_at: string, updated_at: string, };
 
@@ -380,7 +380,7 @@ export type SecretUpdate = { kind?: SecretKind | null, label: string, username: 
 
 export type SecurityGroupInput = { name: string, sg_id: string, vpc_name: string, description: string, rules: Array<SgRule>, };
 
-export type ServerDetail = { server: ServerRow, ips: Array<AssignedIp>, ports: Array<Port>, disks: Array<ServerDisk>, depends_on: Array<LinkedServer>, used_by: Array<LinkedServer>, };
+export type ServerDetail = { server: ServerRow, ips: Array<AssignedIp>, ports: Array<Port>, disks: Array<ServerDisk>, running_services: Array<ServerService>, depends_on: Array<LinkedServer>, used_by: Array<LinkedServer>, };
 
 export type ServerDisk = { disk_id: string, partition: string, size_gb: number | null, kind: DiskKind, note: string, };
 
@@ -394,12 +394,20 @@ elastic_ip: string,
 /**
  * The provider's IDs of those addresses.
  */
-elastic_ip_id: string, vpc_id: string | null, security_group_ids: Array<string>, server_group_id: string | null, access: string, note: string, review_months: number, ips: Array<AssignedIp>, ports: Array<Port>, disks?: Array<ServerDisk>, depends_on: Array<Dependency>, };
+elastic_ip_id: string, vpc_id: string | null, security_group_ids: Array<string>, server_group_id: string | null, access: string, note: string, review_months: number, ips: Array<AssignedIp>, ports: Array<Port>, disks?: Array<ServerDisk>, running_services?: Array<ServerService>, depends_on: Array<Dependency>, };
 
 /**
  * A server with every name resolved, as in the `server_rows` view.
  */
 export type ServerRow = { id: string, name: string, vmid: string, source_id: string, source: string, project_id: string, project: string, project_name: string, owner_id: string | null, owner: string, bo_id: string | null, bo: string, role_id: string, role: string, location_id: string | null, location: string | null, environment: Environment, status: ServerStatus, primary_ip: string | null, ips: string, ports: string, os: string, services: string, cpu: number | null, ram_gb: number | null, disk_gb: number | null, bandwidth: string, bandwidth_mbps?: number | null, zone: string, gpu: number | null, gpu_ram_gb: number | null, vip_ip: string, elastic_ip: string, elastic_ip_id: string, vpc_id: string | null, vpc_name: string | null, security_group_ids: Array<string>, server_group_id: string | null, server_group_name: string | null, server_group_icon: string | null, access: string, note: string, reviewed_at: string, review_months: number, review_due: string, created_at: string, version: number, updated_at: string, };
+
+export type ServerService = { id?: string, name: string, kind: ServerServiceKind, version: string, port: string, status: ServerServiceStatus, config_path: string, note: string, };
+
+export type ServerServiceKind = "systemd" | "docker" | "k8s" | "pm2" | "supervisor" | "web" | "database" | "queue" | "cache" | "monitoring" | "binary" | "other";
+
+export type ServerServiceRow = { id: string, server_id: string, server_name: string, primary_ip: string | null, project: string, project_name: string, environment: Environment, name: string, kind: ServerServiceKind, version: string, port: string, status: ServerServiceStatus, config_path: string, note: string, };
+
+export type ServerServiceStatus = "running" | "stopped" | "degraded";
 
 export type ServerStatus = "planned" | "active" | "maintenance" | "retired";
 

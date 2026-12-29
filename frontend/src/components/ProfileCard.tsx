@@ -189,13 +189,19 @@ function Identity({ profile: p, detail = false }: { profile: Profile; detail?: b
     .join("")
     .toUpperCase();
   const status = p.active ? t("Hoạt động", "Active") : t("Đã khóa", "Locked");
+  const avatarSrc =
+    p.user_id && p.avatar_version > 0
+      ? `/api/v1/users/${p.user_id}/avatar?v=${p.avatar_version}`
+      : p.contact_id && p.contact_avatar_version > 0
+        ? `/api/v1/contacts/${p.contact_id}/avatar?v=${p.contact_avatar_version}`
+        : null;
   return (
     <div className="person-info">
       <div className="person-banner">{p.contact_kind === "team" && <span>{t("Nhóm", "Team")}</span>}</div>
       <div className="flex gap-3 px-4">
         <div className="person-avatar">
-          {p.user_id && p.avatar_version > 0 && !failed ? (
-            <img alt="" src={`/api/v1/users/${p.user_id}/avatar?v=${p.avatar_version}`} onError={() => setFailed(true)} />
+          {avatarSrc && !failed ? (
+            <img alt="" src={avatarSrc} onError={() => setFailed(true)} />
           ) : (
             initials
           )}
@@ -247,6 +253,7 @@ function Related({ profile: p, close }: { profile: Profile; close: () => void })
     pm: "PM",
     infra_bo: t("BO hạ tầng", "Infra BO"),
     app_bo: t("BO ứng dụng", "App BO"),
+    deploy_dev: t("Dev triển khai", "Deploy dev"),
   };
   const items: [Section, string, number][] = [
     ["projects", t("Dự án", "Projects"), p.projects.length],

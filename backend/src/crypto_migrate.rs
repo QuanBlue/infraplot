@@ -60,6 +60,8 @@ pub(crate) async fn migrate(
         ("attachments", "data"),
         ("users", "avatar_original"),
         ("users", "avatar_cropped"),
+        ("contacts", "avatar_original"),
+        ("contacts", "avatar_cropped"),
     ] {
         count += binary(&mut tx, table, column, old, rotate, verify_all).await?;
     }
@@ -207,10 +209,10 @@ async fn binary(
         (false, "attachments", _) => {
             "AND (size IS NULL OR substring(data FROM 1 FOR 1) <> decode('01','hex'))"
         }
-        (false, "users", "avatar_original") => {
+        (false, "users", "avatar_original") | (false, "contacts", "avatar_original") => {
             "AND substring(avatar_original FROM 1 FOR 1) <> decode('01','hex')"
         }
-        (false, "users", "avatar_cropped") => {
+        (false, "users", "avatar_cropped") | (false, "contacts", "avatar_cropped") => {
             "AND substring(avatar_cropped FROM 1 FOR 1) <> decode('01','hex')"
         }
         _ => return Ok(0),

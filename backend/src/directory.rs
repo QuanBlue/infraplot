@@ -1,7 +1,15 @@
 //! Contacts and the short lists used by servers and assets.
 
-use axum::Router;
+use axum::{
+    Json, Router,
+    body::Bytes,
+    extract::{DefaultBodyLimit, Path, Query, State},
+    http::{StatusCode, header},
+    response::IntoResponse,
+    routing::{get, put},
+};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 use std::collections::HashMap;
 use ts_rs::TS;
@@ -9,7 +17,10 @@ use uuid::Uuid;
 
 use crate::{
     AppState,
-    auth::{Permission, User},
+    auth::{
+        AvatarCrop, AvatarMeta, MAX_AVATAR_CROPPED, MAX_AVATAR_ORIGINAL, Permission, User,
+        detect_image_mime,
+    },
     crud::{self, Resource, Table},
     crypto::Cipher,
     error::{ApiError, ApiResult, text},
@@ -17,7 +28,18 @@ use crate::{
 };
 
 pub fn routes() -> Router<AppState> {
-    crud::routes::<Contact>("/contacts").merge(crud::routes::<CatalogItem>("/catalog"))
+    crud::routes::<Contact>("/contacts")
+        .merge(crud::routes::<CatalogItem>("/catalog"))
+        .route("/contacts/{id}/avatar", get(get_contact_avatar).delete(delete_contact_avatar))
+        .route("/contacts/{id}/avatar/meta", get(contact_avatar_meta))
+        .route("/contacts/{id}/avatar/original", get(get_contact_avatar_original))
+}
+
+pub fn avatar_upload_routes() -> Router<AppState> {
+    Router::new()
+        .route("/contacts/{id}/avatar/original", put(put_contact_avatar_original))
+        .route("/contacts/{id}/avatar/cropped", put(put_contact_avatar_cropped))
+        .layer(DefaultBodyLimit::max(MAX_AVATAR_ORIGINAL + 64 * 1024))
 }
 
 /// Anyone who can open a project or an asset sees these names already.
@@ -52,19 +74,25 @@ pub struct Contact {
     #[serde(default)]
     #[ts(optional, as = "Option<String>")]
     pub employee_code: String,
+    #[serde(default)]
+    #[ts(optional, as = "Option<String>")]
+    pub username: String,
     pub name: String,
     pub email: String,
     pub phone: String,
     pub department: String,
     pub active: bool,
+    #[serde(default)]
+    #[ts(optional, as = "Option<i32>")]
+    pub avatar_version: i32,
 }
 
 impl Resource for Contact {
     const TABLE: Table = table!(
         "contact",
         "contacts",
-        "kind, employee_code, name, email, phone, department, active, name_email_bidx, name_bidx, email_bidx",
-        "SELECT to_jsonb(t) FROM contacts t",
+        "kind, employee_code, username, name, email, phone, department, active, name_email_bidx, name_bidx, email_bidx",
+        "SELECT to_jsonb(r) FROM (SELECT id, kind, employee_code, username, name, email, phone, department, active, avatar_version, version, created_at, updated_at FROM contacts) r",
         ("name", "Đã có người hoặc nhóm này với cùng email.")
     );
     fn may_view(user: &User) -> ApiResult<()> {
@@ -77,6 +105,14 @@ impl Resource for Contact {
         self.employee_code = text("employee_code", &self.employee_code, 0, 40)?;
         self.name = text("name", &self.name, 1, 200)?;
         self.email = text("email", &self.email, 0, 254)?.to_lowercase();
+        self.username = text("username", &self.username, 0, 60)?.to_lowercase();
+        if self.kind == ContactKind::Team {
+            self.username.clear();
+        } else if self.username.is_empty()
+            && let Some(local) = email_local(&self.email)
+        {
+            self.username = local;
+        }
         self.phone = text("phone", &self.phone, 0, 50)?;
         self.department = text("department", &self.department, 0, 200)?;
         Ok(())
@@ -188,7 +224,7 @@ fn email_local(email: &str) -> Option<String> {
 
 fn resolve_contact_names(
     users: &[(String, String, String)],
-    contacts: &[(Uuid, String, String, String)],
+    contacts: &[(Uuid, String, String, String, String)],
 ) -> HashMap<Uuid, String> {
     let mut by_username: HashMap<String, String> = HashMap::new();
     let mut by_email: HashMap<String, String> = HashMap::new();
@@ -213,11 +249,20 @@ fn resolve_contact_names(
         }
     }
 
-    for (_, kind, name, email) in contacts {
+    for (_, kind, username, name, email) in contacts {
         if kind != "person" || !is_full_name(name) {
             continue;
         }
         let full = name.trim();
+        let uname = username.trim().to_ascii_lowercase();
+        if !uname.is_empty() {
+            match by_username.get(&uname) {
+                Some(existing) if is_full_name(existing) => {}
+                _ => {
+                    by_username.insert(uname, full.to_string());
+                }
+            }
+        }
         let mail = email.trim().to_ascii_lowercase();
         if mail.is_empty() {
             continue;
@@ -239,17 +284,19 @@ fn resolve_contact_names(
     }
 
     let mut out = HashMap::with_capacity(contacts.len());
-    for (id, kind, name, email) in contacts {
+    for (id, kind, username, name, email) in contacts {
         let trimmed = name.trim();
         if kind == "team" || is_full_name(trimmed) {
             out.insert(*id, trimmed.to_string());
             continue;
         }
         let mail = email.trim().to_ascii_lowercase();
+        let uname = username.trim().to_ascii_lowercase();
         let key = trimmed.to_ascii_lowercase();
         let resolved = (!mail.is_empty())
             .then(|| by_email.get(&mail))
             .flatten()
+            .or_else(|| (!uname.is_empty()).then(|| by_username.get(&uname)).flatten())
             .or_else(|| (!key.is_empty()).then(|| by_username.get(&key)).flatten())
             .or_else(|| (!key.is_empty()).then(|| by_local.get(&key)).flatten())
             .or_else(|| email_local(&mail).and_then(|local| by_local.get(&local)));
@@ -271,16 +318,244 @@ pub(crate) async fn contact_display_names(
         users.push((username, email, name));
     }
 
-    let raw_contacts: Vec<(Uuid, String, String, String)> =
-        sqlx::query_as("SELECT id, kind, name, email FROM contacts").fetch_all(db).await?;
+    let raw_contacts: Vec<(Uuid, String, String, String, String)> =
+        sqlx::query_as("SELECT id, kind, username, name, email FROM contacts")
+            .fetch_all(db)
+            .await?;
     let mut contacts = Vec::with_capacity(raw_contacts.len());
-    for (id, kind, enc_name, enc_email) in raw_contacts {
+    for (id, kind, username, enc_name, enc_email) in raw_contacts {
         let name = cipher.decrypt_text(&format!("contacts.name:{id}"), &enc_name)?;
         let email = cipher.decrypt_text(&format!("contacts.email:{id}"), &enc_email)?;
-        contacts.push((id, kind, name, email));
+        contacts.push((id, kind, username, name, email));
     }
 
     Ok(resolve_contact_names(&users, &contacts))
+}
+
+async fn contact_avatar_meta(
+    user: User,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<AvatarMeta>> {
+    may_edit(&user)?;
+    let row: (bool, Option<Value>) = sqlx::query_as(
+        "SELECT avatar_original IS NOT NULL, avatar_crop FROM contacts WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_one(&state.db)
+    .await?;
+    Ok(Json(AvatarMeta {
+        has_avatar: row.0,
+        crop: row
+            .1
+            .map(|v| {
+                state
+                    .cipher
+                    .decrypt_json(&format!("contacts.avatar_crop:{id}"), &v)
+                    .and_then(|v| serde_json::from_value(v).map_err(ApiError::internal))
+            })
+            .transpose()?,
+    }))
+}
+
+async fn get_contact_avatar_original(
+    user: User,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<impl IntoResponse> {
+    may_edit(&user)?;
+    let row: (Option<Vec<u8>>, Option<String>) =
+        sqlx::query_as("SELECT avatar_original, avatar_mime FROM contacts WHERE id = $1")
+            .bind(id)
+            .fetch_one(&state.db)
+            .await?;
+    let bytes = row.0.ok_or(ApiError::NotFound)?;
+    let bytes = state.cipher.decrypt(&format!("contacts.avatar_original:{id}"), &bytes)?;
+    let mime = state
+        .cipher
+        .decrypt_opt(&format!("contacts.avatar_mime:{id}"), row.1.as_deref())?
+        .unwrap_or_else(|| "image/png".into());
+    Ok(([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "no-store".into())], bytes))
+}
+
+async fn get_contact_avatar(
+    _user: User,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<impl IntoResponse> {
+    let bytes: Option<Vec<u8>> =
+        sqlx::query_scalar("SELECT avatar_cropped FROM contacts WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&state.db)
+            .await?
+            .flatten();
+    let bytes = state
+        .cipher
+        .decrypt(&format!("contacts.avatar_cropped:{id}"), &bytes.ok_or(ApiError::NotFound)?)?;
+    let mime = detect_image_mime(&bytes, false).unwrap_or("image/png");
+    Ok(([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "private, max-age=86400")], bytes))
+}
+
+async fn put_contact_avatar_original(
+    user: User,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    bytes: Bytes,
+) -> ApiResult<StatusCode> {
+    may_edit(&user)?;
+    if bytes.is_empty() || bytes.len() > MAX_AVATAR_ORIGINAL {
+        return Err(ApiError::invalid("avatar", "Ảnh đại diện tối đa 5 MB."));
+    }
+    let mime = detect_image_mime(&bytes, false)
+        .ok_or_else(|| ApiError::invalid("avatar", "Chỉ hỗ trợ ảnh PNG, JPG, WebP hoặc GIF."))?;
+    let updated = sqlx::query(
+        "UPDATE contacts SET avatar_original = $2, avatar_mime = $3, updated_at = now() WHERE id = $1",
+    )
+    .bind(id)
+    .bind(state.cipher.encrypt(&format!("contacts.avatar_original:{id}"), &bytes)?)
+    .bind(state.cipher.encrypt_text(&format!("contacts.avatar_mime:{id}"), mime)?)
+    .execute(&state.db)
+    .await?;
+    if updated.rows_affected() == 0 {
+        return Err(ApiError::NotFound);
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn put_contact_avatar_cropped(
+    user: User,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Query(crop): Query<AvatarCrop>,
+    bytes: Bytes,
+) -> ApiResult<Json<i32>> {
+    may_edit(&user)?;
+    if bytes.is_empty() || bytes.len() > MAX_AVATAR_CROPPED {
+        return Err(ApiError::invalid("avatar", "Ảnh cắt không hợp lệ."));
+    }
+    if detect_image_mime(&bytes, false).is_none() {
+        return Err(ApiError::invalid("avatar", "Định dạng ảnh không hợp lệ."));
+    }
+    if !crop.zoom.is_finite()
+        || !(1.0..=5.0).contains(&crop.zoom)
+        || !crop.x.is_finite()
+        || !crop.y.is_finite()
+    {
+        return Err(ApiError::invalid("avatar", "Thông số cắt ảnh không hợp lệ."));
+    }
+    let version: i32 = sqlx::query_scalar(
+        "UPDATE contacts
+         SET avatar_cropped = $2, avatar_crop = $3, avatar_version = avatar_version + 1, updated_at = now()
+         WHERE id = $1
+         RETURNING avatar_version",
+    )
+    .bind(id)
+    .bind(state.cipher.encrypt(&format!("contacts.avatar_cropped:{id}"), &bytes)?)
+    .bind(state.cipher.encrypt_json(&format!("contacts.avatar_crop:{id}"), &json!(crop))?)
+    .fetch_one(&state.db)
+    .await?;
+    Ok(Json(version))
+}
+
+async fn delete_contact_avatar(
+    user: User,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<StatusCode> {
+    may_edit(&user)?;
+    sqlx::query(
+        "UPDATE contacts
+         SET avatar_original = NULL, avatar_mime = NULL, avatar_cropped = NULL,
+             avatar_crop = NULL, avatar_version = 0, updated_at = now()
+         WHERE id = $1",
+    )
+    .bind(id)
+    .execute(&state.db)
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub(crate) struct CatalogAccountInfo {
+    pub full_name: Option<String>,
+    pub avatar_original: Option<Vec<u8>>,
+    pub avatar_mime: Option<String>,
+    pub avatar_cropped: Option<Vec<u8>>,
+    pub avatar_crop: Option<Value>,
+}
+
+/// Finds a matching person contact in the catalog by email or username so a newly created
+/// user account can automatically inherit their full name and avatar.
+pub(crate) async fn find_contact_for_account(
+    cipher: &Cipher,
+    db: &mut PgConnection,
+    username: &str,
+    email: &str,
+) -> ApiResult<Option<CatalogAccountInfo>> {
+    type Row = (
+        Uuid,
+        String,
+        String,
+        String,
+        Option<Vec<u8>>,
+        Option<String>,
+        Option<Vec<u8>>,
+        Option<Value>,
+        i32,
+    );
+    let email_lower = email.trim().to_ascii_lowercase();
+    let user_lower = username.trim().to_ascii_lowercase();
+    let email_idx =
+        (!email_lower.is_empty()).then(|| cipher.index("contacts", "email", &email_lower));
+    let candidates: Vec<Row> = sqlx::query_as(
+        "SELECT id, username, name, email, avatar_original, avatar_mime, avatar_cropped, avatar_crop, avatar_version
+         FROM contacts
+         WHERE kind = 'person'
+           AND (email_bidx = $1 OR lower(username) = $2)
+         ORDER BY active DESC, (avatar_version > 0) DESC, id",
+    )
+    .bind(email_idx)
+    .bind(&user_lower)
+    .fetch_all(&mut *db)
+    .await?;
+
+    let mut matched: Option<Row> = None;
+    for row in candidates {
+        let dec_email = cipher.decrypt_text(&format!("contacts.email:{}", row.0), &row.3)?;
+        let email_matches = !email_lower.is_empty() && dec_email.eq_ignore_ascii_case(&email_lower);
+        let uname_matches = !user_lower.is_empty() && row.1.eq_ignore_ascii_case(&user_lower);
+        if email_matches || uname_matches {
+            matched = Some(row);
+            break;
+        }
+    }
+    let Some((id, _, enc_name, _, orig, mime, cropped, crop, avatar_version)) = matched else {
+        return Ok(None);
+    };
+    let dec_name = cipher.decrypt_text(&format!("contacts.name:{id}"), &enc_name)?;
+    let full_name = is_full_name(&dec_name).then(|| dec_name.trim().to_string());
+    let (avatar_original, avatar_mime, avatar_cropped, avatar_crop) = if avatar_version > 0
+        && let Some(c_bytes) = cropped
+    {
+        let dec_cropped = cipher.decrypt(&format!("contacts.avatar_cropped:{id}"), &c_bytes)?;
+        let dec_orig = orig
+            .map(|b| cipher.decrypt(&format!("contacts.avatar_original:{id}"), &b))
+            .transpose()?;
+        let dec_mime =
+            cipher.decrypt_opt(&format!("contacts.avatar_mime:{id}"), mime.as_deref())?;
+        let dec_crop = crop
+            .map(|v| cipher.decrypt_json(&format!("contacts.avatar_crop:{id}"), &v))
+            .transpose()?;
+        (dec_orig, dec_mime, Some(dec_cropped), dec_crop)
+    } else {
+        (None, None, None, None)
+    };
+    Ok(Some(CatalogAccountInfo {
+        full_name,
+        avatar_original,
+        avatar_mime,
+        avatar_cropped,
+        avatar_crop,
+    }))
 }
 
 #[cfg(test)]
@@ -296,10 +571,16 @@ mod tests {
         let users =
             vec![("quannt39".into(), "quannt39@example.com".into(), "Nguyễn Thanh Quân".into())];
         let contacts = vec![
-            (c1, "person".into(), "quannt39".into(), "".into()),
-            (c2, "person".into(), "phuongpt16".into(), "".into()),
-            (c3, "person".into(), "Phạm Thị Phương".into(), "phuongpt16@example.com".into()),
-            (c4, "team".into(), "InfraOps".into(), "".into()),
+            (c1, "person".into(), "".into(), "quannt39".into(), "".into()),
+            (c2, "person".into(), "".into(), "phuongpt16".into(), "".into()),
+            (
+                c3,
+                "person".into(),
+                "phuongpt16".into(),
+                "Phạm Thị Phương".into(),
+                "phuongpt16@example.com".into(),
+            ),
+            (c4, "team".into(), "".into(), "InfraOps".into(), "".into()),
         ];
         let map = resolve_contact_names(&users, &contacts);
         assert_eq!(map.get(&c1).map(String::as_str), Some("Nguyễn Thanh Quân"));

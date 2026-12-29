@@ -206,13 +206,42 @@ pub(crate) async fn insert(
 ) -> ApiResult<AccountWithPassword> {
     let username = clean_username(&input.username)?;
     let email = clean_email(&input.email)?;
-    let name = text("name", &input.name, 1, 100)?;
+    let mut name = text("name", &input.name, 1, 100)?;
+    let catalog_match =
+        crate::directory::find_contact_for_account(cipher, db, &username, &email).await?;
+    if !crate::directory::is_full_name(&name)
+        && let Some(full) = catalog_match.as_ref().and_then(|c| c.full_name.as_deref())
+    {
+        name = full.to_string();
+    }
     let password = one_time_password();
     let hash = hash_password(password.clone()).await?;
     let id = Uuid::now_v7();
+    let (avatar_original, avatar_mime, avatar_cropped, avatar_crop, avatar_version) =
+        if let Some(ref c) = catalog_match
+            && let Some(ref cropped) = c.avatar_cropped
+        {
+            let enc_cropped = cipher.encrypt(&format!("users.avatar_cropped:{id}"), cropped)?;
+            let enc_orig = c
+                .avatar_original
+                .as_deref()
+                .map(|b| cipher.encrypt(&format!("users.avatar_original:{id}"), b))
+                .transpose()?;
+            let enc_mime =
+                cipher.encrypt_opt(&format!("users.avatar_mime:{id}"), c.avatar_mime.as_deref())?;
+            let enc_crop = c
+                .avatar_crop
+                .as_ref()
+                .map(|v| cipher.encrypt_json(&format!("users.avatar_crop:{id}"), v))
+                .transpose()?;
+            (enc_orig, enc_mime, Some(enc_cropped), enc_crop, 1i32)
+        } else {
+            (None, None, None, None, 0i32)
+        };
     let mut account: Account = sqlx::query_as(
-        "INSERT INTO users (id, email, name, role, password_hash, username)
-         VALUES ($1, $2, $3, $4, $5, $6)
+        "INSERT INTO users (id, email, name, role, password_hash, username,
+                            avatar_original, avatar_mime, avatar_cropped, avatar_crop, avatar_version)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
          RETURNING id, username, email, name, role, active, must_change_password,
                    totp_secret IS NOT NULL AS two_factor, receive_emails, version, created_at, last_login_at",
     )
@@ -222,6 +251,11 @@ pub(crate) async fn insert(
     .bind(input.role)
     .bind(hash)
     .bind(username)
+    .bind(avatar_original)
+    .bind(avatar_mime)
+    .bind(avatar_cropped)
+    .bind(avatar_crop)
+    .bind(avatar_version)
     .fetch_one(&mut *db)
     .await
     .map_err(|error| {
@@ -249,6 +283,15 @@ async fn create(
     user.require_manages(input.role)?;
     let mut tx = state.db.begin().await?;
     let created = insert(&state.cipher, &mut tx, Some(&user), &input).await?;
+    crate::mail::inbox::resolve_matching(
+        &state.cipher,
+        &mut tx,
+        Some(&user),
+        &created.account.username,
+        &created.account.email,
+        false,
+    )
+    .await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(crate::mail::credentials(&state, &user, created, false).await)))
 }
@@ -455,6 +498,15 @@ async fn reset_password(
     let mut tx = state.db.begin().await?;
     require_may_reset(&user, &mut tx, id).await?;
     let account = issue_password(&state.cipher, &mut tx, Some(&user), id).await?;
+    crate::mail::inbox::resolve_matching(
+        &state.cipher,
+        &mut tx,
+        Some(&user),
+        &account.account.username,
+        &account.account.email,
+        true,
+    )
+    .await?;
     tx.commit().await?;
     Ok(Json(crate::mail::credentials(&state, &user, account, true).await))
 }

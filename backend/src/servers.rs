@@ -25,7 +25,10 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/servers", get(list).post(create))
         .route("/servers/bulk", post(bulk))
+        .route("/server-services", get(list_all_services))
         .route("/servers/{id}", get(read).patch(change))
+        .route("/servers/{id}/services", post(add_service))
+        .route("/servers/{id}/services/{service_id}", patch(update_service).delete(delete_service))
         .route("/servers/{id}/group", patch(assign_group))
         .route("/servers/{id}/review", post(review))
         .route("/servers/{id}/release-ips", post(release_ips))
@@ -183,6 +186,83 @@ pub struct ServerDisk {
     pub note: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, sqlx::Type, TS)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+#[ts(export, export_to = "types.ts")]
+pub enum ServerServiceKind {
+    Systemd,
+    Docker,
+    K8s,
+    Pm2,
+    Supervisor,
+    Web,
+    Database,
+    Queue,
+    Cache,
+    Monitoring,
+    Binary,
+    Other,
+}
+
+fn default_service_kind() -> ServerServiceKind {
+    ServerServiceKind::Systemd
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, sqlx::Type, TS)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+#[ts(export, export_to = "types.ts")]
+pub enum ServerServiceStatus {
+    Running,
+    Stopped,
+    Degraded,
+}
+
+fn default_service_status() -> ServerServiceStatus {
+    ServerServiceStatus::Running
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, sqlx::FromRow, TS)]
+#[ts(export, export_to = "types.ts")]
+pub struct ServerService {
+    #[serde(default)]
+    #[ts(optional)]
+    pub id: Option<Uuid>,
+    pub name: String,
+    #[serde(default = "default_service_kind")]
+    pub kind: ServerServiceKind,
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub port: String,
+    #[serde(default = "default_service_status")]
+    pub status: ServerServiceStatus,
+    #[serde(default)]
+    pub config_path: String,
+    #[serde(default)]
+    pub note: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "types.ts")]
+pub struct ServerServiceRow {
+    pub id: Uuid,
+    pub server_id: Uuid,
+    pub server_name: String,
+    pub primary_ip: Option<String>,
+    pub project: String,
+    pub project_name: String,
+    pub environment: Environment,
+    pub name: String,
+    pub kind: ServerServiceKind,
+    pub version: String,
+    pub port: String,
+    pub status: ServerServiceStatus,
+    pub config_path: String,
+    pub note: String,
+}
+
 #[derive(Serialize, TS)]
 #[ts(export, export_to = "types.ts")]
 pub struct ServerDetail {
@@ -190,6 +270,7 @@ pub struct ServerDetail {
     ips: Vec<AssignedIp>,
     ports: Vec<Port>,
     disks: Vec<ServerDisk>,
+    running_services: Vec<ServerService>,
     depends_on: Vec<LinkedServer>,
     used_by: Vec<LinkedServer>,
 }
@@ -250,6 +331,8 @@ pub struct ServerInput {
     pub ports: Vec<Port>,
     #[serde(default, skip_serializing)]
     pub disks: Vec<ServerDisk>,
+    #[serde(default, skip_serializing)]
+    pub running_services: Vec<ServerService>,
     #[serde(skip_serializing)]
     pub depends_on: Vec<Dependency>,
 }
@@ -325,6 +408,7 @@ impl ServerInput {
         for (field, count, limit) in [
             ("ips", self.ips.len(), 64),
             ("disks", self.disks.len(), 64),
+            ("running_services", self.running_services.len(), 128),
             ("ports", self.ports.len(), 256),
             ("depends_on", self.depends_on.len(), 200),
         ] {
@@ -406,6 +490,24 @@ impl ServerInput {
                 self.disks.iter().filter_map(|d| d.size_gb).fold(0, i32::saturating_add);
             self.disk_gb = (total > 0).then_some(total);
         }
+        for svc in &mut self.running_services {
+            svc.name = text("running_services", &svc.name, 0, 120)?;
+            svc.version = text("running_services", &svc.version, 0, 80)?;
+            svc.port = text("running_services", &svc.port, 0, 80)?;
+            svc.config_path = text("running_services", &svc.config_path, 0, 400)?;
+            svc.note = text("running_services", &svc.note, 0, 500)?;
+        }
+        self.running_services.retain(|s| !s.name.is_empty());
+        if !self.running_services.is_empty() {
+            let mut combined = self.services.clone();
+            for s in &self.running_services {
+                if !combined.is_empty() {
+                    combined.push_str(", ");
+                }
+                combined.push_str(&s.name);
+            }
+            self.services = normalize_services(&combined)?;
+        }
         Ok(())
     }
 }
@@ -464,6 +566,18 @@ async fn detail(
     .fetch_all(&mut *db)
     .await?;
     let disks: Vec<ServerDisk> = cipher.decode_all("server_disks", disks)?;
+    let running_services = sqlx::query_scalar(
+        "SELECT to_jsonb(rec) FROM (
+            SELECT id, name, kind, version, port, status, config_path, note
+            FROM server_services
+            WHERE server_id = $1 ORDER BY sort_order, id
+         ) rec",
+    )
+    .bind(id)
+    .fetch_all(&mut *db)
+    .await?;
+    let running_services: Vec<ServerService> =
+        cipher.decode_all("server_services", running_services)?;
     let mut linked = Vec::new();
     for sql in [
         "SELECT d.depends_on_id AS server_id, d.note, s.name, s.primary_ip
@@ -495,7 +609,7 @@ async fn detail(
     let used_by = linked.pop().unwrap_or_default();
     let depends_on = linked.pop().unwrap_or_default();
     let ips = ipam::assigned(cipher, db, IpOwner::Server(id)).await?;
-    Ok(ServerDetail { server, ips, ports, disks, depends_on, used_by })
+    Ok(ServerDetail { server, ips, ports, disks, running_services, depends_on, used_by })
 }
 
 async fn read(
@@ -686,6 +800,32 @@ pub async fn save(
         .await?;
     }
 
+    sqlx::query("DELETE FROM server_services WHERE server_id = $1")
+        .bind(id)
+        .execute(&mut *db)
+        .await?;
+    for (idx, svc) in input.running_services.iter().enumerate() {
+        let svc_id = svc.id.unwrap_or_else(Uuid::now_v7);
+        sqlx::query(
+            "INSERT INTO server_services (id, server_id, name, kind, version, port, status, config_path, note, sort_order)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+        )
+        .bind(svc_id)
+        .bind(id)
+        .bind(cipher.encrypt_text(&format!("server_services.name:{svc_id}"), &svc.name)?)
+        .bind(svc.kind)
+        .bind(cipher.encrypt_text(&format!("server_services.version:{svc_id}"), &svc.version)?)
+        .bind(cipher.encrypt_text(&format!("server_services.port:{svc_id}"), &svc.port)?)
+        .bind(svc.status)
+        .bind(
+            cipher.encrypt_text(&format!("server_services.config_path:{svc_id}"), &svc.config_path)?,
+        )
+        .bind(cipher.encrypt_text(&format!("server_services.note:{svc_id}"), &svc.note)?)
+        .bind(idx as i32)
+        .execute(&mut *db)
+        .await?;
+    }
+
     let known: Vec<Uuid> = sqlx::query_scalar(
         "DELETE FROM server_dependencies WHERE server_id = $1 RETURNING depends_on_id",
     )
@@ -747,6 +887,295 @@ async fn change(
     let changed = detail(&state.cipher, &mut tx, &user, id).await?;
     tx.commit().await?;
     Ok(Json(changed))
+}
+
+async fn sync_server_service_tags(
+    cipher: &crate::crypto::Cipher,
+    db: &mut PgConnection,
+    server_id: Uuid,
+) -> ApiResult<()> {
+    let existing_enc: String = sqlx::query_scalar("SELECT services FROM servers WHERE id = $1")
+        .bind(server_id)
+        .fetch_one(&mut *db)
+        .await?;
+    let mut tags = cipher.decrypt_text(&format!("servers.services:{server_id}"), &existing_enc)?;
+    let rows: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT id, name FROM server_services WHERE server_id = $1 ORDER BY sort_order, id",
+    )
+    .bind(server_id)
+    .fetch_all(&mut *db)
+    .await?;
+    for (sid, enc_name) in rows {
+        let name = cipher.decrypt_text(&format!("server_services.name:{sid}"), &enc_name)?;
+        if !name.is_empty() {
+            if !tags.is_empty() {
+                tags.push_str(", ");
+            }
+            tags.push_str(&name);
+        }
+    }
+    let normalized = normalize_services(&tags)?;
+    sqlx::query("UPDATE servers SET services = $2, updated_at = now() WHERE id = $1")
+        .bind(server_id)
+        .bind(cipher.encrypt_text(&format!("servers.services:{server_id}"), &normalized)?)
+        .execute(&mut *db)
+        .await?;
+    Ok(())
+}
+
+fn clean_service(mut svc: ServerService) -> ApiResult<ServerService> {
+    svc.name = text("name", &svc.name, 1, 120)?;
+    svc.version = text("version", &svc.version, 0, 80)?;
+    svc.port = text("port", &svc.port, 0, 80)?;
+    svc.config_path = text("config_path", &svc.config_path, 0, 400)?;
+    svc.note = text("note", &svc.note, 0, 500)?;
+    Ok(svc)
+}
+
+pub(crate) async fn all_services(
+    state: &AppState,
+    user: &User,
+) -> ApiResult<Vec<ServerServiceRow>> {
+    type Raw = (
+        Uuid,
+        Uuid,
+        String,
+        Option<String>,
+        Uuid,
+        String,
+        String,
+        Environment,
+        String,
+        ServerServiceKind,
+        String,
+        String,
+        ServerServiceStatus,
+        String,
+        String,
+    );
+    let rows: Vec<Raw> = sqlx::query_as(
+        "SELECT ss.id, ss.server_id, s.name, s.primary_ip, s.project_id, s.project, s.project_name,
+                s.environment, ss.name, ss.kind, ss.version, ss.port, ss.status, ss.config_path, ss.note
+         FROM server_services ss
+         JOIN server_rows s ON s.id = ss.server_id
+         WHERE $1 OR s.project_id IN (SELECT project_id FROM project_members WHERE user_id = $2)
+         ORDER BY ss.sort_order, ss.id",
+    )
+    .bind(user.sees_all_projects())
+    .bind(user.id)
+    .fetch_all(&state.db)
+    .await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for (
+        id,
+        server_id,
+        enc_srv_name,
+        primary_ip,
+        project_id,
+        enc_proj_code,
+        enc_proj_name,
+        environment,
+        enc_name,
+        kind,
+        enc_version,
+        enc_port,
+        status,
+        enc_config,
+        enc_note,
+    ) in rows
+    {
+        out.push(ServerServiceRow {
+            id,
+            server_id,
+            server_name: state
+                .cipher
+                .decrypt_text(&format!("servers.name:{server_id}"), &enc_srv_name)?,
+            primary_ip,
+            project: state
+                .cipher
+                .decrypt_text(&format!("projects.code:{project_id}"), &enc_proj_code)?,
+            project_name: state
+                .cipher
+                .decrypt_text(&format!("projects.name:{project_id}"), &enc_proj_name)?,
+            environment,
+            name: state.cipher.decrypt_text(&format!("server_services.name:{id}"), &enc_name)?,
+            kind,
+            version: state
+                .cipher
+                .decrypt_text(&format!("server_services.version:{id}"), &enc_version)?,
+            port: state.cipher.decrypt_text(&format!("server_services.port:{id}"), &enc_port)?,
+            status,
+            config_path: state
+                .cipher
+                .decrypt_text(&format!("server_services.config_path:{id}"), &enc_config)?,
+            note: state.cipher.decrypt_text(&format!("server_services.note:{id}"), &enc_note)?,
+        });
+    }
+    out.sort_by_cached_key(|r| {
+        (r.project.to_lowercase(), r.server_name.to_lowercase(), r.name.to_lowercase())
+    });
+    Ok(out)
+}
+
+async fn list_all_services(
+    user: User,
+    State(state): State<AppState>,
+) -> ApiResult<Json<Vec<ServerServiceRow>>> {
+    Ok(Json(all_services(&state, &user).await?))
+}
+
+async fn add_service(
+    user: User,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Body(input): Body<ServerService>,
+) -> ApiResult<(StatusCode, Json<ServerService>)> {
+    let mut svc = clean_service(input)?;
+    let mut tx = state.db.begin().await?;
+    let project_id = require_visible(&mut tx, &user, id).await?;
+    if !user.can_edit_project_servers(project_id) {
+        return Err(ApiError::Forbidden);
+    }
+    let count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM server_services WHERE server_id = $1")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+    if count >= 128 {
+        return Err(ApiError::invalid("running_services", "Tối đa 128 dịch vụ trên mỗi server."));
+    }
+    let svc_id = Uuid::now_v7();
+    let next_order: i32 = sqlx::query_scalar(
+        "SELECT coalesce(max(sort_order) + 1, 0) FROM server_services WHERE server_id = $1",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO server_services (id, server_id, name, kind, version, port, status, config_path, note, sort_order)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+    )
+    .bind(svc_id)
+    .bind(id)
+    .bind(state.cipher.encrypt_text(&format!("server_services.name:{svc_id}"), &svc.name)?)
+    .bind(svc.kind)
+    .bind(state.cipher.encrypt_text(&format!("server_services.version:{svc_id}"), &svc.version)?)
+    .bind(state.cipher.encrypt_text(&format!("server_services.port:{svc_id}"), &svc.port)?)
+    .bind(svc.status)
+    .bind(
+        state
+            .cipher
+            .encrypt_text(&format!("server_services.config_path:{svc_id}"), &svc.config_path)?,
+    )
+    .bind(state.cipher.encrypt_text(&format!("server_services.note:{svc_id}"), &svc.note)?)
+    .bind(next_order)
+    .execute(&mut *tx)
+    .await?;
+    sync_server_service_tags(&state.cipher, &mut tx, id).await?;
+    svc.id = Some(svc_id);
+    audit::record(
+        &state.cipher,
+        &mut tx,
+        Some(&user),
+        "add_service",
+        "server",
+        id,
+        json!({ "service": svc }),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok((StatusCode::CREATED, Json(svc)))
+}
+
+async fn update_service(
+    user: User,
+    State(state): State<AppState>,
+    Path((id, service_id)): Path<(Uuid, Uuid)>,
+    Body(input): Body<ServerService>,
+) -> ApiResult<Json<ServerService>> {
+    let mut svc = clean_service(input)?;
+    let mut tx = state.db.begin().await?;
+    let project_id = require_visible(&mut tx, &user, id).await?;
+    if !user.can_edit_project_servers(project_id) {
+        return Err(ApiError::Forbidden);
+    }
+    let updated = sqlx::query(
+        "UPDATE server_services
+         SET name = $3, kind = $4, version = $5, port = $6, status = $7, config_path = $8, note = $9
+         WHERE id = $1 AND server_id = $2",
+    )
+    .bind(service_id)
+    .bind(id)
+    .bind(state.cipher.encrypt_text(&format!("server_services.name:{service_id}"), &svc.name)?)
+    .bind(svc.kind)
+    .bind(
+        state
+            .cipher
+            .encrypt_text(&format!("server_services.version:{service_id}"), &svc.version)?,
+    )
+    .bind(state.cipher.encrypt_text(&format!("server_services.port:{service_id}"), &svc.port)?)
+    .bind(svc.status)
+    .bind(
+        state
+            .cipher
+            .encrypt_text(&format!("server_services.config_path:{service_id}"), &svc.config_path)?,
+    )
+    .bind(state.cipher.encrypt_text(&format!("server_services.note:{service_id}"), &svc.note)?)
+    .execute(&mut *tx)
+    .await?;
+    if updated.rows_affected() == 0 {
+        return Err(ApiError::NotFound);
+    }
+    sync_server_service_tags(&state.cipher, &mut tx, id).await?;
+    svc.id = Some(service_id);
+    audit::record(
+        &state.cipher,
+        &mut tx,
+        Some(&user),
+        "update_service",
+        "server",
+        id,
+        json!({ "service": svc }),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(svc))
+}
+
+async fn delete_service(
+    user: User,
+    State(state): State<AppState>,
+    Path((id, service_id)): Path<(Uuid, Uuid)>,
+) -> ApiResult<StatusCode> {
+    let mut tx = state.db.begin().await?;
+    let project_id = require_visible(&mut tx, &user, id).await?;
+    if !user.can_edit_project_servers(project_id) {
+        return Err(ApiError::Forbidden);
+    }
+    let deleted = sqlx::query("DELETE FROM server_services WHERE id = $1 AND server_id = $2")
+        .bind(service_id)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    if deleted.rows_affected() == 0 {
+        return Err(ApiError::NotFound);
+    }
+    sqlx::query("UPDATE servers SET updated_at = now() WHERE id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    audit::record(
+        &state.cipher,
+        &mut tx,
+        Some(&user),
+        "delete_service",
+        "server",
+        id,
+        json!({ "service_id": service_id }),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Records that someone checked the data and found it correct.

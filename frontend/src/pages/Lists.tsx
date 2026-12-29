@@ -4,6 +4,7 @@ import { Link } from "react-router";
 import { api } from "../api/client";
 import { type Saved, useCatalog, useContacts, useRefresh } from "../api/queries";
 import type { CatalogItem, CatalogKind, Contact, ContactKind } from "../api/types";
+import { AvatarCropDialog } from "../components/AvatarCropDialog";
 import { Icon } from "../components/Icon";
 import { RecordDialog } from "../components/RecordDialog";
 import { toast } from "../components/toast";
@@ -68,6 +69,46 @@ function ActiveStatus({ value }: { value: boolean }) {
   return <Status tone={value ? "ok" : "off"}>{value ? t("Đang dùng", "Active") : t("Ngừng dùng", "Inactive")}</Status>;
 }
 
+function contactInitials(name: string) {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  const first = parts[0];
+  if (!first) return "?";
+  const last = parts.at(-1);
+  if (parts.length === 1 || !last) return first.slice(0, 2).toUpperCase();
+  return `${first[0] ?? ""}${last[0] ?? ""}`.toUpperCase();
+}
+
+function ContactAvatar({ id, name, version, size = 28 }: { id: string; name: string; version?: number; size?: number }) {
+  const [failed, setFailed] = useState(false);
+  const hasPhoto = (version ?? 0) > 0 && !failed;
+  return (
+    <span
+      className="inline-flex flex-none items-center justify-center overflow-hidden rounded-full border border-border bg-subtle font-semibold text-muted"
+      style={{ width: size, height: size, fontSize: Math.max(10, Math.round(size * 0.38)) }}
+    >
+      {hasPhoto ? (
+        <img
+          src={`/api/v1/contacts/${id}/avatar?v=${version}`}
+          alt=""
+          className="h-full w-full object-cover"
+          onError={() => setFailed(true)}
+        />
+      ) : (
+        contactInitials(name)
+      )}
+    </span>
+  );
+}
+
+function contactAccount(item: Pick<Contact, "kind" | "username" | "email">): string {
+  if (item.kind === "team") return "";
+  const explicit = item.username?.trim();
+  if (explicit) return explicit;
+  const email = item.email?.trim() ?? "";
+  const at = email.indexOf("@");
+  return at > 0 ? email.slice(0, at).toLowerCase() : "";
+}
+
 function ContactsView({ tabs, guardRef }: { tabs: React.ReactNode; guardRef: MutableRefObject<(action: () => void) => void> }) {
   const t = useT();
   const contacts = useContacts();
@@ -76,10 +117,11 @@ function ContactsView({ tabs, guardRef }: { tabs: React.ReactNode; guardRef: Mut
   const [adding, setAdding] = useState(false);
 
   const all = contacts.data ?? [];
-  const found = all.filter((item) => matches(query, item.employee_code, item.name, item.email, item.department));
+  const found = all.filter((item) => matches(query, item.employee_code, contactAccount(item), item.name, item.email, item.department));
   const { sorted, sort, toggle: toggleSort } = useSort(
     found,
-    (item, key: "employee_code" | "name" | "email" | "phone" | "department" | "active") => item[key],
+    (item, key: "employee_code" | "username" | "name" | "email" | "phone" | "department" | "active") =>
+      key === "username" ? contactAccount(item) : item[key],
   );
   const paged = usePagination(sorted, 25);
   const current = all.find((item) => item.id === selectedId);
@@ -92,10 +134,10 @@ function ContactsView({ tabs, guardRef }: { tabs: React.ReactNode; guardRef: Mut
         {tabs}
         <div className="cluster">
           <input
-            className="input !w-[260px]"
+            className="input !w-[280px]"
             type="search"
             aria-label={t("Tìm người", "Search contacts")}
-            placeholder={t("Mã NV, tên, email hoặc phòng ban", "Employee ID, name, email, or department")}
+            placeholder={t("Mã NV, tài khoản, họ tên, email, phòng ban", "Emp. ID, account, name, email, or dept")}
             value={query}
             onChange={(event) => {
               setQuery(event.target.value);
@@ -113,42 +155,48 @@ function ContactsView({ tabs, guardRef }: { tabs: React.ReactNode; guardRef: Mut
             return (
               <>
                 <div className="table-scroll scroll-hover">
-                  <table className={`table min-w-[600px] ${current ? "is-compact" : ""}`}>
+                  <table className={`table min-w-[780px] ${current ? "is-compact" : ""}`}>
                     <thead>
                       <tr>
-                        <SortTh col="employee_code" sort={sort} onSort={toggleSort} className="w-[12%]">{t("Mã NV", "Emp. ID")}</SortTh>
-                        <SortTh col="name" sort={sort} onSort={toggleSort} className="w-[24%]">{t("Tên nhân viên", "Employee name")}</SortTh>
+                        <SortTh col="employee_code" sort={sort} onSort={toggleSort} className="w-[10%]">{t("Mã NV", "Emp. ID")}</SortTh>
+                        <SortTh col="username" sort={sort} onSort={toggleSort} className="w-[13%]">{t("Tài khoản", "Account")}</SortTh>
+                        <SortTh col="name" sort={sort} onSort={toggleSort} className="w-[20%]">{t("Họ và tên", "Full name")}</SortTh>
                         <SortTh col="email" sort={sort} onSort={toggleSort}>Email</SortTh>
-                        <SortTh col="phone" sort={sort} onSort={toggleSort} className="w-[13%]">{t("Điện thoại", "Phone")}</SortTh>
+                        <SortTh col="phone" sort={sort} onSort={toggleSort} className="w-[12%]">{t("Điện thoại", "Phone")}</SortTh>
                         <SortTh col="department" sort={sort} onSort={toggleSort} className="w-[16%]">{t("Phòng ban", "Department")}</SortTh>
-                        <SortTh col="active" sort={sort} onSort={toggleSort} className="w-[14%]">{t("Trạng thái", "Status")}</SortTh>
+                        <SortTh col="active" sort={sort} onSort={toggleSort} className="w-[11%]">{t("Trạng thái", "Status")}</SortTh>
                       </tr>
                     </thead>
                     <tbody>
-                      {paged.items.map((item) => (
-                        <tr
-                          key={item.id}
-                          data-href=""
-                          className={item.id === selectedId ? "is-selected" : ""}
-                          onClick={() => guardRef.current(() => setSelectedId(item.id === selectedId ? "" : item.id))}
-                        >
-                          <td className="mono text-muted">{item.employee_code || "—"}</td>
-                          <th>
-                            <button type="button" className="cursor-pointer">
-                              {item.name}
-                            </button>
-                            {item.kind === "team" && <span className="font-normal text-muted"> {t("(nhóm)", "(team)")}</span>}
-                          </th>
-                          <td title={item.email}>{item.email}</td>
-                          <td>{item.phone}</td>
-                          <td>{item.department}</td>
-                          <td>
-                            <Status tone={item.active ? "ok" : "off"}>
-                              {!item.active ? t("Đã nghỉ", "Inactive") : item.kind === "team" ? t("Đang dùng", "Active") : t("Đang làm việc", "Active")}
-                            </Status>
-                          </td>
-                        </tr>
-                      ))}
+                      {paged.items.map((item) => {
+                        const account = contactAccount(item);
+                        return (
+                          <tr
+                            key={item.id}
+                            data-href=""
+                            className={item.id === selectedId ? "is-selected" : ""}
+                            onClick={() => guardRef.current(() => setSelectedId(item.id === selectedId ? "" : item.id))}
+                          >
+                            <td className="mono text-muted">{item.employee_code || "—"}</td>
+                            <td className="mono text-muted" title={account || undefined}>{account || "—"}</td>
+                            <th>
+                              <button type="button" className="inline-flex max-w-full cursor-pointer items-center gap-2">
+                                <ContactAvatar key={`${item.id}-${item.avatar_version ?? 0}`} id={item.id} name={item.name} version={item.avatar_version} size={26} />
+                                <span className="truncate">{item.name}</span>
+                              </button>
+                              {item.kind === "team" && <span className="font-normal text-muted"> {t("(nhóm)", "(team)")}</span>}
+                            </th>
+                            <td title={item.email}>{item.email}</td>
+                            <td>{item.phone}</td>
+                            <td>{item.department}</td>
+                            <td>
+                              <Status tone={item.active ? "ok" : "off"}>
+                                {!item.active ? t("Đã nghỉ", "Inactive") : item.kind === "team" ? t("Đang dùng", "Active") : t("Đang làm việc", "Active")}
+                              </Status>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -184,9 +232,10 @@ function ContactsView({ tabs, guardRef }: { tabs: React.ReactNode; guardRef: Mut
           title={t("Thêm người phụ trách", "Add contact")}
           record={null}
           onClose={() => setAdding(false)}
-          toInput={({ kind, employee_code = "", name = "", email = "", phone = "", department = "" }) => ({
+          toInput={({ kind, employee_code = "", username = "", name = "", email = "", phone = "", department = "" }) => ({
             kind: kind as ContactKind,
             employee_code,
+            username,
             name,
             email,
             phone,
@@ -200,8 +249,9 @@ function ContactsView({ tabs, guardRef }: { tabs: React.ReactNode; guardRef: Mut
           </SelectField>
           <div className="form-grid">
             <Field label={t("Mã nhân viên", "Employee ID")} name="employee_code" className="mono" placeholder={t("vd: NV-001", "e.g. EMP-001")} maxLength={40} />
-            <Field label={t("Tên nhân viên", "Employee name")} name="name" required maxLength={200} autoFocus />
+            <Field label={t("Tài khoản (ID)", "Account")} name="username" className="mono" placeholder={t("vd: oanhbt, hieubt20", "e.g. oanhbt, hieubt20")} maxLength={60} />
           </div>
+          <Field label={t("Họ và tên", "Full name")} name="name" required maxLength={200} autoFocus />
           <Field
             label="Email"
             name="email"
@@ -230,8 +280,10 @@ function ContactPanel({
   const t = useT();
   const refresh = useRefresh();
   const [editing, setEditing] = useState(false);
+  const [editingAvatar, setEditingAvatar] = useState(false);
   const [kind, setKind] = useState<ContactKind>(contact.kind);
   const [employeeCode, setEmployeeCode] = useState(contact.employee_code ?? "");
+  const [username, setUsername] = useState(contact.username ?? "");
   const [name, setName] = useState(contact.name);
   const [email, setEmail] = useState(contact.email);
   const [phone, setPhone] = useState(contact.phone);
@@ -244,6 +296,7 @@ function ContactPanel({
     editing &&
     (kind !== contact.kind ||
       employeeCode !== (contact.employee_code ?? "") ||
+      username !== (contact.username ?? "") ||
       name !== contact.name ||
       email !== contact.email ||
       phone !== contact.phone ||
@@ -253,6 +306,7 @@ function ContactPanel({
   const resetDraft = () => {
     setKind(contact.kind);
     setEmployeeCode(contact.employee_code ?? "");
+    setUsername(contact.username ?? "");
     setName(contact.name);
     setEmail(contact.email);
     setPhone(contact.phone);
@@ -273,6 +327,7 @@ function ContactPanel({
       await api("PATCH", `/contacts/${contact.id}`, {
         kind,
         employee_code: employeeCode.trim(),
+        username: username.trim(),
         name: name.trim(),
         email: email.trim(),
         phone: phone.trim(),
@@ -332,9 +387,15 @@ function ContactPanel({
               <label htmlFor="ct-code">{t("Mã nhân viên", "Employee ID")}</label>
               <input id="ct-code" className="input mono" value={employeeCode} placeholder={t("vd: NV-001", "e.g. EMP-001")} onChange={(e) => setEmployeeCode(e.target.value)} maxLength={40} />
             </div>
+            {kind === "person" && (
+              <div className="form-field">
+                <label htmlFor="ct-username">{t("Tài khoản (ID)", "Account")}</label>
+                <input id="ct-username" className="input mono" value={username} placeholder={contactAccount(contact) || t("vd: oanhbt, hieubt20", "e.g. oanhbt, hieubt20")} onChange={(e) => setUsername(e.target.value)} maxLength={60} />
+              </div>
+            )}
             <div className="form-field">
               <label htmlFor="ct-name">
-                {t("Tên nhân viên", "Employee name")} <span className="font-normal text-muted">{t("(bắt buộc)", "(required)")}</span>
+                {t("Họ và tên", "Full name")} <span className="font-normal text-muted">{t("(bắt buộc)", "(required)")}</span>
               </label>
               <input id="ct-name" className="input" value={name} onChange={(e) => setName(e.target.value)} required maxLength={200} autoFocus />
             </div>
@@ -372,6 +433,27 @@ function ContactPanel({
           </form>
         ) : (
           <>
+            <div className="flex items-center gap-3 rounded-lg border border-border bg-subtle/50 p-3">
+              <ContactAvatar
+                key={`${contact.id}-${contact.avatar_version ?? 0}`}
+                id={contact.id}
+                name={contact.name}
+                version={contact.avatar_version}
+                size={48}
+              />
+              <div className="min-w-0 flex-1">
+                <div className="truncate font-semibold text-text">{contact.name}</div>
+                <div className="truncate text-[12px] text-muted">
+                  {(contact.avatar_version ?? 0) > 0
+                    ? t("Tự động đồng bộ khi cấp tài khoản mới", "Auto-copied when creating a user account")
+                    : t("Chưa có ảnh đại diện", "No avatar uploaded")}
+                </div>
+              </div>
+              <Button small onClick={() => setEditingAvatar(true)}>
+                <Icon name="camera" size={13} />
+                {(contact.avatar_version ?? 0) > 0 ? t("Đổi ảnh", "Edit") : t("Ảnh", "Photo")}
+              </Button>
+            </div>
             <div className="cluster">
               <Button onClick={() => setEditing(true)}>
                 <Icon name="edit" size={14} />
@@ -395,7 +477,12 @@ function ContactPanel({
               <Row label={t("Mã nhân viên", "Employee ID")}>
                 <span className="mono">{contact.employee_code || "—"}</span>
               </Row>
-              <Row label={t("Tên nhân viên", "Employee name")}>{contact.name}</Row>
+              {contact.kind === "person" && (
+                <Row label={t("Tài khoản (ID)", "Account")}>
+                  <span className="mono">{contactAccount(contact) || "—"}</span>
+                </Row>
+              )}
+              <Row label={t("Họ và tên", "Full name")}>{contact.name}</Row>
               <Row label="Email">{contact.email || "—"}</Row>
               <Row label={t("Điện thoại", "Phone")}>{contact.phone || "—"}</Row>
               <Row label={t("Phòng ban", "Department")}>{contact.department || "—"}</Row>
@@ -403,6 +490,13 @@ function ContactPanel({
           </>
         )}
       </QuickPanel>
+      {editingAvatar && (
+        <AvatarCropDialog
+          basePath={`/contacts/${contact.id}/avatar`}
+          onClose={() => setEditingAvatar(false)}
+          onSaved={refresh}
+        />
+      )}
       {modal}
     </>
   );

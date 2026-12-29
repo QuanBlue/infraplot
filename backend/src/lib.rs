@@ -100,6 +100,7 @@ pub fn router(state: AppState) -> Router {
         .merge(vulnerabilities::import_upload_routes())
         .merge(domains::file_upload_routes())
         .merge(auth::avatar_upload_routes())
+        .merge(directory::avatar_upload_routes())
         .layer(middleware::from_fn(security::same_origin_only));
 
     Router::new()

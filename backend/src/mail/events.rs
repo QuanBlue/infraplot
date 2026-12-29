@@ -15,6 +15,7 @@ struct Event {
 #[derive(Default)]
 struct Notice {
     title: &'static str,
+    subject: String,
     content: EmailContent,
     button: Option<(&'static str, String)>,
     users: HashSet<Uuid>,
@@ -66,7 +67,7 @@ async fn linked(state: &AppState, ids: &[Uuid]) -> ApiResult<Vec<Uuid>> {
 
 async fn project_team(state: &AppState, pid: Uuid) -> ApiResult<Vec<Uuid>> {
     let ids: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT unnest(array_remove(ARRAY[owner_id,bo_id,app_bo_id,pm_id],NULL))
+        "SELECT unnest(array_remove(ARRAY[owner_id,bo_id,app_bo_id,pm_id,deploy_dev_id],NULL))
          FROM projects WHERE id=$1",
     )
     .bind(pid)
@@ -107,6 +108,11 @@ async fn resolve(state: &AppState, e: &Event) -> ApiResult<Notice> {
                 ("Yêu cầu tài khoản mới", "Cấp tài khoản mới")
             };
             n.title = title;
+            n.subject = if req_username.is_empty() {
+                format!("{title} · {req_email}")
+            } else {
+                format!("{title} · @{req_username}")
+            };
             let mut rows = vec![Row::new("Loại yêu cầu", kind_label)];
             if !req_name.is_empty() {
                 rows.push(Row::new("Họ tên", req_name));
@@ -159,6 +165,7 @@ async fn resolve(state: &AppState, e: &Event) -> ApiResult<Notice> {
                 };
                 let project_name =
                     state.cipher.decrypt_text(&format!("projects.name:{id}"), &name)?;
+                n.subject = format!("{} · {project_name}", n.title);
                 n.content = EmailContent {
                     preheader: format!(
                         "Vai trò của bạn trong dự án {project_name} hiện là {label}."
@@ -185,6 +192,7 @@ async fn resolve(state: &AppState, e: &Event) -> ApiResult<Notice> {
                 };
                 let project_name =
                     state.cipher.decrypt_text(&format!("projects.name:{id}"), &name)?;
+                n.subject = format!("{} · {project_name}", n.title);
                 n.content = EmailContent {
                     preheader: format!("Một thành viên đã được gỡ khỏi dự án {project_name}."),
                     title: n.title.into(),
@@ -231,6 +239,7 @@ async fn resolve(state: &AppState, e: &Event) -> ApiResult<Notice> {
                 "warranty_due" => "Hết hạn bảo hành",
                 _ => "Sắp hết bảo hành",
             };
+            n.subject = format!("{} · {tag}", n.title);
             let intro = match e.kind.as_str() {
                 "handover" => "Thiết bị văn phòng vừa được bàn giao trên InfraPlot.",
                 "returned" => "Thiết bị văn phòng vừa được thu hồi trên InfraPlot.",
@@ -278,6 +287,7 @@ async fn resolve(state: &AppState, e: &Event) -> ApiResult<Notice> {
                 _ => "Tên miền sắp hết hạn",
             };
             let domain_name = state.cipher.decrypt_text(&format!("domains.name:{id}"), &name)?;
+            n.subject = format!("{} · {domain_name}", n.title);
             n.content = EmailContent {
                 preheader: format!("{} · {domain_name}", n.title),
                 title: n.title.into(),
@@ -345,6 +355,7 @@ async fn resolve(state: &AppState, e: &Event) -> ApiResult<Notice> {
                 .await?;
             let code = state.cipher.decrypt_text(&format!("projects.code:{pid}"), &code)?;
             let vuln_code = format!("{code}-V-{seq:03}");
+            n.subject = format!("{} · {vuln_code}", n.title);
             n.content = EmailContent {
                 preheader: format!("{} · {vuln_code}", n.title),
                 title: n.title.into(),
@@ -373,6 +384,7 @@ async fn process(state: &AppState, e: &Event) -> ApiResult<bool> {
     let mut success = true;
     let mut notice = resolve(state, e).await?;
     let recipients: Vec<_> = notice.users.iter().copied().collect();
+    let batch_id = Uuid::now_v7();
     for (index, uid) in recipients.into_iter().enumerate() {
         if index > 0 {
             notice = resolve(state, e).await?;
@@ -391,15 +403,21 @@ async fn process(state: &AppState, e: &Event) -> ApiResult<bool> {
         let Some(to) = email else { continue };
         let Some(row) = sender(state, None).await? else { return Ok(false) };
         let button = notice.button.as_ref().map(|(label, path)| (*label, path.as_str()));
+        let subject =
+            if notice.subject.is_empty() { notice.title } else { notice.subject.as_str() };
         if send(
             state,
             &row,
             &to,
-            &e.kind,
-            notice.title,
+            SendMeta {
+                kind: &e.kind,
+                subject,
+                button_path: button,
+                sig_title: "Hệ thống thông báo tự động",
+                actor_name: None,
+                batch_id: Some(batch_id),
+            },
             notice.content.clone(),
-            button,
-            "Hệ thống thông báo tự động",
         )
         .await
         .is_ok()

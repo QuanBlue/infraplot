@@ -1,6 +1,6 @@
 //! Admin-owned senders. Only the designated default handles automated messages.
 mod events;
-mod inbox;
+pub(crate) mod inbox;
 mod otp;
 mod smtp;
 mod template;
@@ -252,16 +252,45 @@ pub struct MailLog {
     recipient: String,
     kind: String,
     error: Option<String>,
+    subject: String,
+    sender_email: String,
+    actor_name: String,
+    batch_id: Option<Uuid>,
 }
+
 async fn logs(user: User, State(state): State<AppState>) -> ApiResult<Json<Vec<MailLog>>> {
     user.require_super_admin()?;
-    let mut rows: Vec<MailLog> =
-        sqlx::query_as("SELECT * FROM mail_logs ORDER BY created_at DESC LIMIT 100")
-            .fetch_all(&state.db)
-            .await?;
+    let mut rows: Vec<MailLog> = sqlx::query_as(
+        "SELECT id, created_at, mailbox_id, recipient, kind, error, subject, sender_email, actor_name, batch_id
+         FROM mail_logs ORDER BY created_at DESC LIMIT 500",
+    )
+    .fetch_all(&state.db)
+    .await?;
+    let mut box_emails = std::collections::HashMap::new();
+    let stored_boxes: Vec<Stored> =
+        sqlx::query_as("SELECT * FROM mailboxes").fetch_all(&state.db).await?;
+    for b in stored_boxes {
+        if let Ok(cfg) = b.config(&state.cipher) {
+            box_emails.insert(b.id, cfg.email);
+        }
+    }
     for r in &mut rows {
         r.recipient =
             state.cipher.decrypt_text(&format!("mail_logs.recipient:{}", r.id), &r.recipient)?;
+        r.subject =
+            state.cipher.decrypt_text_compat(&format!("mail_logs.subject:{}", r.id), &r.subject)?;
+        r.sender_email = state
+            .cipher
+            .decrypt_text_compat(&format!("mail_logs.sender_email:{}", r.id), &r.sender_email)?;
+        r.actor_name = state
+            .cipher
+            .decrypt_text_compat(&format!("mail_logs.actor_name:{}", r.id), &r.actor_name)?;
+        if r.sender_email.is_empty()
+            && let Some(mid) = r.mailbox_id
+            && let Some(email) = box_emails.get(&mid)
+        {
+            r.sender_email = email.clone();
+        }
     }
     Ok(Json(rows))
 }
@@ -295,26 +324,31 @@ fn default_signature(c: &MailConfig, title: &str) -> Signature {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+pub(super) struct SendMeta<'a> {
+    pub kind: &'a str,
+    pub subject: &'a str,
+    pub button_path: Option<(&'a str, &'a str)>,
+    pub sig_title: &'a str,
+    pub actor_name: Option<&'a str>,
+    pub batch_id: Option<Uuid>,
+}
+
 async fn send(
     state: &AppState,
     row: &Stored,
     to: &str,
-    kind: &str,
-    subject: &str,
+    meta: SendMeta<'_>,
     mut content: EmailContent,
-    button_path: Option<(&str, &str)>,
-    sig_title: &str,
 ) -> ApiResult<()> {
     let c = row.config(&state.cipher)?;
     if content.button.is_none()
-        && let Some((label, path)) = button_path
+        && let Some((label, path)) = meta.button_path
         && let Some(url) = site_link(&c, path)
     {
         content.button = Some((label.into(), url));
     }
     if content.signature.is_none() {
-        content.signature = Some(default_signature(&c, sig_title));
+        content.signature = Some(default_signature(&c, meta.sig_title));
     }
     let (theme_color, icon_data, icon_mime): (String, Option<Vec<u8>>, Option<String>) =
         sqlx::query_as("SELECT theme_color, icon_data, icon_mime FROM app_settings WHERE id = 1")
@@ -337,17 +371,24 @@ async fn send(
     let password = state
         .cipher
         .decrypt_opt(&format!("mailboxes.password:{}", row.id), row.password.as_deref())?;
-    let result = smtp::send(&c, password, to, subject, &brand, Some(inline_logo), &content).await;
+    let result =
+        smtp::send(&c, password, to, meta.subject, &brand, Some(inline_logo), &content).await;
     let id = Uuid::now_v7();
+    let actor = meta.actor_name.unwrap_or("");
     // Never persist the message, OTP, password or an SMTP response containing private details.
     if let Err(e) = sqlx::query(
-        "INSERT INTO mail_logs(id,mailbox_id,recipient,kind,error) VALUES($1,$2,$3,$4,$5)",
+        "INSERT INTO mail_logs(id,mailbox_id,recipient,kind,error,subject,sender_email,actor_name,batch_id)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)",
     )
     .bind(id)
     .bind(row.id)
     .bind(state.cipher.encrypt_text(&format!("mail_logs.recipient:{id}"), to)?)
-    .bind(kind)
+    .bind(meta.kind)
     .bind(result.err())
+    .bind(state.cipher.encrypt_text(&format!("mail_logs.subject:{id}"), meta.subject)?)
+    .bind(state.cipher.encrypt_text(&format!("mail_logs.sender_email:{id}"), &c.email)?)
+    .bind(state.cipher.encrypt_text(&format!("mail_logs.actor_name:{id}"), actor)?)
+    .bind(meta.batch_id)
     .execute(&state.db)
     .await
     {
@@ -387,11 +428,15 @@ async fn test(
         &state,
         &row,
         &user.email,
-        "test",
-        "Kiểm tra SMTP",
+        SendMeta {
+            kind: "test",
+            subject: "Kiểm tra SMTP",
+            button_path: Some(("Mở InfraPlot", "")),
+            sig_title: "Hệ thống thông báo tự động",
+            actor_name: Some(&user.username),
+            batch_id: None,
+        },
         content,
-        Some(("Mở InfraPlot", "")),
-        "Hệ thống thông báo tự động",
     )
     .await?;
     Ok(StatusCode::NO_CONTENT)
@@ -416,7 +461,7 @@ pub(crate) async fn credentials(
             return result;
         }
     };
-    let (kind, subject, intro, footer) = if reset {
+    let (kind, title, intro, footer) = if reset {
         (
             "password_reset",
             "Mật khẩu tạm mới",
@@ -437,9 +482,10 @@ pub(crate) async fn credentials(
             "Email này được gửi vì quản trị viên vừa tạo tài khoản InfraPlot cho bạn.",
         )
     };
+    let subject = format!("{title} · @{}", a.username);
     let content = EmailContent {
-        preheader: format!("{subject} cho tài khoản {}", a.username),
-        title: subject.into(),
+        preheader: format!("{title} cho tài khoản {}", a.username),
+        title: title.into(),
         paragraphs: vec![intro],
         credentials: vec![
             Row::new("Tên đăng nhập", &a.username),
@@ -456,11 +502,15 @@ pub(crate) async fn credentials(
         state,
         &row,
         &a.email,
-        kind,
-        subject,
+        SendMeta {
+            kind,
+            subject: &subject,
+            button_path: Some(("Đăng nhập InfraPlot", "/login")),
+            sig_title: "Quản trị hệ thống InfraPlot",
+            actor_name: Some(&user.username),
+            batch_id: None,
+        },
         content,
-        Some(("Đăng nhập InfraPlot", "/login")),
-        "Quản trị hệ thống InfraPlot",
     )
     .await
     .is_ok();

@@ -1,13 +1,15 @@
 import { AccountDelivery, RequestInbox, useInbox } from "../components/AccountMail";
+import { SentMailPanel, useMailLogs } from "../components/MailLogs";
 import { ProfileHover } from "../components/ProfileCard";
 import { Bell, BellOff, KeyRound, Lock, ShieldOff, Trash2, Unlock } from "lucide-react";
 import { useRef, useState } from "react";
 import { api } from "../api/client";
-import { type Saved, useAccounts, useGroups, useProjects, useRefresh } from "../api/queries";
-import type { AccountRow, AccountWithPassword, Group, Permission, Role } from "../api/types";
+import { type Saved, useAccounts, useContacts, useGroups, useProjects, useRefresh } from "../api/queries";
+import type { AccountRow, AccountWithPassword, Contact, Group, Permission, Role } from "../api/types";
 import { Icon } from "../components/Icon";
+import { Picker } from "../components/Picker";
 import { toast } from "../components/toast";
-import { ActionButton, Button, Dialog, Empty, ErrorMessage, Field, Form, Loaded, Pagination, Panel, QuickPanel, Row, SelectField, SortTh, Status, Tabs, UsernameField, usePagination, useSort, useUnsavedGuard } from "../components/ui";
+import { ActionButton, Button, Dialog, Empty, ErrorMessage, Field, Form, Loaded, Pagination, Panel, QuickPanel, Row, SelectField, SortTh, Status, Tabs, usePagination, useSort, useUnsavedGuard } from "../components/ui";
 import { ago, date, dateTime, matches } from "../lib/format";
 import { useI18n, useT } from "../lib/i18n";
 import { ROLE_PERMISSIONS, permissionGroups, roleLabels } from "../lib/labels";
@@ -18,11 +20,14 @@ type GroupRow = Saved<Group> & { user_ids: string[] };
 const roles = Object.keys(ROLE_PERMISSIONS) as Role[];
 const seesAll = (role: Role) => ROLE_PERMISSIONS[role]("projects.view");
 
+type UsersTab = "users" | "groups" | "inbox" | "sent";
+
 export function Users() {
-  const [tab, setTab] = useState<"users" | "groups" | "inbox">("users");
+  const [tab, setTab] = useState<UsersTab>("users");
   const guardRef = useRef<(action: () => void) => void>((fn) => fn());
-  const switchTab = (next: "users" | "groups" | "inbox") => guardRef.current(() => setTab(next));
+  const switchTab = (next: UsersTab) => guardRef.current(() => setTab(next));
   if (tab === "inbox") return <RequestInbox tabs={<Views value={tab} onChange={switchTab} />} />;
+  if (tab === "sent") return <SentMailPanel tabs={<Views value={tab} onChange={switchTab} />} />;
   return (
     <>
       {tab === "users" ? (
@@ -34,19 +39,25 @@ export function Users() {
   );
 }
 
-function Views({ value, onChange }: { value: "users" | "groups" | "inbox"; onChange: (value: "users" | "groups" | "inbox") => void }) {
+function Views({ value, onChange }: { value: UsersTab; onChange: (value: UsersTab) => void }) {
   const t = useT();
-  const pending = useInbox().data?.filter(r => r.status === "pending").length;
+  const { isSuperAdmin } = useMe();
+  const pending = useInbox().data?.filter((r) => r.status === "pending").length;
+  const failedLogs = useMailLogs(isSuperAdmin).data?.filter((r) => r.error).length;
+  const items: [UsersTab, string, number | undefined][] = [
+    ["users", t("Người dùng", "Users"), undefined],
+    ["groups", t("Phân quyền", "Permissions"), undefined],
+    ["inbox", t("Hộp thư", "Inbox"), pending || undefined],
+  ];
+  if (isSuperAdmin) {
+    items.push(["sent", t("Email đã gửi", "Sent emails"), failedLogs || undefined]);
+  }
   return (
     <Tabs
       label={t("Người dùng và quyền", "Users and permissions")}
       value={value}
       onChange={onChange}
-      items={[
-        ["users", t("Người dùng", "Users")],
-        ["groups", t("Phân quyền", "Permissions")],
-        ["inbox", t("Hộp thư", "Inbox"), pending || undefined],
-      ]}
+      items={items}
     />
   );
 }
@@ -224,28 +235,142 @@ function Accounts({ tabs, guardRef }: { tabs: React.ReactNode; guardRef: React.M
         />
       )}
       {adding && (
-        <Dialog title={t("Thêm người dùng", "Add user")} onClose={() => setAdding(false)}>
-          <Form
-            submit={t("Tạo tài khoản", "Create account")}
-            actions={<Button onClick={() => setAdding(false)}>{t("Hủy", "Cancel")}</Button>}
-            onSubmit={async (values) => {
-              const created = await api<AccountWithPassword>("POST", "/users", values);
-              await refresh();
-              setAdding(false);
-              setSelected(created.account.id);
-              setPassword(created);
-            }}
-          >
-            <Field label={t("Họ tên", "Full name")} name="name" required autoFocus maxLength={200} />
-            <UsernameField />
-            <Field label="Email" name="email" type="email" required />
-            <RoleField value="user" />
-            <p className="text-muted">{t("Nếu đã cấu hình hộp thư, hệ thống sẽ gửi mật khẩu tạm tới địa chỉ trên.", "If a mailbox is configured, the temporary password will be sent to this address.")}</p>
-          </Form>
-        </Dialog>
+        <AddUserDialog
+          onClose={() => setAdding(false)}
+          onCreated={async (created) => {
+            await refresh();
+            setAdding(false);
+            setSelected(created.account.id);
+            setPassword(created);
+          }}
+        />
       )}
       {password && <AccountDelivery result={password} close={() => setPassword(null)} />}
     </>
+  );
+}
+
+function AddUserDialog({
+  onClose,
+  onCreated,
+}: {
+  onClose: () => void;
+  onCreated: (created: AccountWithPassword) => Promise<void>;
+}) {
+  const t = useT();
+  const contacts = useContacts();
+  const [contactId, setContactId] = useState("");
+  const [name, setName] = useState("");
+  const [username, setUsername] = useState("");
+  const [email, setEmail] = useState("");
+  const [role, setRole] = useState<Role>("user");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+
+  const people = (contacts.data ?? []).filter((c) => c.kind === "person" && c.active);
+  const picked: Saved<Contact> | undefined = people.find((c) => c.id === contactId);
+
+  const pickContact = (id: string) => {
+    setContactId(id);
+    const found = people.find((c) => c.id === id);
+    if (!found) return;
+    setName(found.name);
+    if (found.email) setEmail(found.email);
+    const local = found.username?.trim() || (found.email.includes("@") ? found.email.split("@")[0] ?? "" : "");
+    if (local) setUsername(local.toLowerCase());
+  };
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const created = await api<AccountWithPassword>("POST", "/users", {
+        name: name.trim(),
+        username: username.trim(),
+        email: email.trim(),
+        role,
+      });
+      await onCreated(created);
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog title={t("Thêm người dùng", "Add user")} onClose={onClose}>
+      <form className="flex flex-col gap-3.5" onSubmit={(e) => void submit(e)}>
+        <ErrorMessage error={error} />
+        {people.length > 0 && (
+          <Picker
+            label={t("Điền nhanh từ danh bạ (tùy chọn)", "Auto-fill from catalog (optional)")}
+            name="catalog_contact"
+            value={contactId}
+            onChange={pickContact}
+            options={people.map((c) => ({
+              id: c.id,
+              name: c.name,
+              detail: [c.username || c.email.split("@")[0], c.email, c.department].filter(Boolean).join(" · "),
+            }))}
+          />
+        )}
+        {picked && (
+          <div className="flex items-center gap-3 rounded-lg border border-border bg-subtle/60 px-3 py-2 text-[12.5px]">
+            {(picked.avatar_version ?? 0) > 0 ? (
+              <img
+                src={`/api/v1/contacts/${picked.id}/avatar?v=${picked.avatar_version}`}
+                alt=""
+                className="h-9 w-9 flex-none rounded-full border border-border object-cover"
+              />
+            ) : (
+              <span className="inline-flex h-9 w-9 flex-none items-center justify-center rounded-full border border-border bg-surface text-[12px] font-semibold text-muted">
+                {picked.name.slice(0, 2).toUpperCase()}
+              </span>
+            )}
+            <div className="min-w-0 flex-1">
+              <div className="truncate font-medium text-text">{picked.name}</div>
+              <div className="truncate text-muted">
+                {(picked.avatar_version ?? 0) > 0
+                  ? t("Ảnh đại diện và thông tin từ danh bạ sẽ tự động gắn vào tài khoản mới.", "Catalog avatar and details will be attached automatically.")
+                  : [picked.employee_code, picked.department].filter(Boolean).join(" · ") || t("Thông tin đã điền từ danh bạ.", "Filled from catalog.")}
+              </div>
+            </div>
+          </div>
+        )}
+        <Field label={t("Họ tên", "Full name")} name="name" value={name} onChange={(e) => setName(e.target.value)} required autoFocus maxLength={200} />
+        <Field
+          label={t("Tên đăng nhập", "Username")}
+          name="username"
+          value={username}
+          onChange={(e) => setUsername(e.target.value)}
+          placeholder={t("vd: nguyen.an", "e.g. an.nguyen")}
+          hint={t("Chữ không dấu, số, dấu chấm, gạch dưới hoặc gạch ngang.", "Letters, digits, dots, underscores, or hyphens.")}
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          maxLength={64}
+          required
+        />
+        <Field label="Email" name="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+        <RoleField value={role} onChange={setRole} />
+        <p className="text-muted">
+          {t(
+            "Nếu đã cấu hình hộp thư, hệ thống sẽ gửi mật khẩu tạm tới địa chỉ trên. Nếu email hoặc tên đăng nhập trùng danh bạ, avatar sẽ tự động được đồng bộ.",
+            "If a mailbox is configured, the temporary password will be emailed. Matching catalog contacts automatically sync their avatar.",
+          )}
+        </p>
+        <div className="cluster pt-1">
+          <Button type="submit" variant="primary" disabled={busy}>
+            {busy ? t("Đang tạo…", "Creating…") : t("Tạo tài khoản", "Create account")}
+          </Button>
+          <Button disabled={busy} onClick={onClose}>
+            {t("Hủy", "Cancel")}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
   );
 }
 

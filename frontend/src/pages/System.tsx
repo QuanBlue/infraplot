@@ -49,7 +49,7 @@ export function System() {
           ["sla", t("SLA Lỗ hổng ATTT", "Vulnerability SLA")],
         ]}
       />
-      <div key={tab} className={`swap flex min-h-0 flex-1 flex-col gap-4 ${tab === "audit" || tab === "backups" ? "" : "scroll-hover overflow-y-auto pr-1"}`}>
+      <div key={tab} className={`swap flex min-h-0 flex-1 flex-col gap-4 ${tab === "audit" || tab === "backups" || tab === "mail" ? "" : "scroll-hover overflow-y-auto pr-1"}`}>
         {tab === "audit" && <Audit />}
         {tab === "backups" && <Backups />}
         {tab === "appearance" && <AppearanceSettings />}

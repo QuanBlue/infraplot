@@ -44,8 +44,8 @@ pub fn routes() -> Router<AppState> {
         .route("/settings/login-image", get(get_login_image).delete(delete_login_image))
 }
 
-const MAX_AVATAR_ORIGINAL: usize = 5 * 1024 * 1024;
-const MAX_AVATAR_CROPPED: usize = 512 * 1024;
+pub(crate) const MAX_AVATAR_ORIGINAL: usize = 5 * 1024 * 1024;
+pub(crate) const MAX_AVATAR_CROPPED: usize = 512 * 1024;
 const MAX_APP_ICON: usize = 1024 * 1024;
 const MAX_LOGIN_IMAGE: usize = 5 * 1024 * 1024;
 
@@ -836,7 +836,7 @@ pub async fn cleanup_loop(db: PgPool) {
     }
 }
 
-fn detect_image_mime(bytes: &[u8], allow_svg: bool) -> Option<&'static str> {
+pub(crate) fn detect_image_mime(bytes: &[u8], allow_svg: bool) -> Option<&'static str> {
     if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) {
         return Some("image/png");
     }
@@ -872,8 +872,8 @@ pub struct AvatarCrop {
 #[derive(Serialize, TS)]
 #[ts(export, export_to = "types.ts")]
 pub struct AvatarMeta {
-    has_avatar: bool,
-    crop: Option<AvatarCrop>,
+    pub has_avatar: bool,
+    pub crop: Option<AvatarCrop>,
 }
 
 async fn avatar_meta(user: User, State(state): State<AppState>) -> ApiResult<Json<AvatarMeta>> {

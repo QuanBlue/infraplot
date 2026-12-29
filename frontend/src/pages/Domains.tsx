@@ -239,7 +239,7 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
                   <table className={isDomainTab ? (embedded ? "table min-w-[960px]" : "table min-w-[1060px]") : (embedded ? "table min-w-[780px]" : "table min-w-[890px]")}>
                     <thead>
                       <tr>
-                        <SortTh col="name" sort={sort} onSort={toggleSort} className="min-w-[240px]">
+                        <SortTh col="name" sort={sort} onSort={toggleSort} className={isDomainTab ? (embedded ? "w-[29%]" : "w-[26%]") : "w-[28%]"}>
                           {isDomainTab ? t("Tên miền", "Domain") : t("Tên chứng chỉ / Bản quyền", "Name")}
                         </SortTh>
                         {!embedded && (
@@ -250,22 +250,22 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
                             {t("Bản ghi", "Record")}
                           </SortTh>
                         )}
-                        <SortTh col="target" sort={sort} onSort={toggleSort} className="w-[138px]">
+                        <SortTh col="target" sort={sort} onSort={toggleSort} className="w-[148px]">
                           {isDomainTab ? t("Trỏ tới / Giá trị", "Target / Value") : t("Server / Trỏ tới", "Target / Server")}
                         </SortTh>
-                        <SortTh col="provider" sort={sort} onSort={toggleSort} className="w-[104px]">
+                        <SortTh col="provider" sort={sort} onSort={toggleSort} className="w-[112px]">
                           {t("Nhà cung cấp", "Provider")}
                         </SortTh>
                         {isDomainTab && (
                           <>
-                            <SortTh col="proxied" sort={sort} onSort={toggleSort} className="w-[100px]">Proxy</SortTh>
+                            <SortTh col="proxied" sort={sort} onSort={toggleSort} className="w-[116px]">Proxy</SortTh>
                             <SortTh col="zero_trust" sort={sort} onSort={toggleSort} className="w-[96px]">Zero Trust</SortTh>
                           </>
                         )}
-                        <SortTh col="note" sort={sort} onSort={toggleSort} className="w-[148px]">
+                        <SortTh col="note" sort={sort} onSort={toggleSort}>
                           {t("Ghi chú", "Note")}
                         </SortTh>
-                        <SortTh col="expires_on" sort={sort} onSort={toggleSort} className="w-[100px]">{t("Hết hạn", "Expires")}</SortTh>
+                        <SortTh col="expires_on" sort={sort} onSort={toggleSort} className="w-[104px]">{t("Hết hạn", "Expires")}</SortTh>
                         <SortTh col="file_count" sort={sort} onSort={toggleSort} className="w-[74px]">Cert</SortTh>
                       </tr>
                     </thead>

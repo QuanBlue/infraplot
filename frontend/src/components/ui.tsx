@@ -85,13 +85,13 @@ export function ActionButton({
   };
   if (asking) {
     return (
-      <div role="alertdialog" aria-label={t("Xác nhận", "Confirm")} className="swap flex flex-col gap-2">
-        <p>{ask}</p>
+      <div role="alertdialog" aria-label={t("Xác nhận", "Confirm")} className="swap flex basis-full flex-col gap-2 rounded-lg border border-border bg-subtle/70 p-2.5">
+        <p className="text-[12.5px] font-medium text-text">{ask}</p>
         <div className="cluster">
           <Button {...props} autoFocus disabled={busy} onClick={run}>
             {busy ? t("Đang xử lý…", "Processing…") : children}
           </Button>
-          <Button onClick={() => setAsking(false)}>{t("Hủy", "Cancel")}</Button>
+          <Button small={props.small} onClick={() => setAsking(false)}>{t("Hủy", "Cancel")}</Button>
         </div>
       </div>
     );

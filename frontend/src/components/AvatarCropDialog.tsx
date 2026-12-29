@@ -14,7 +14,15 @@ function clampOffset(offset: number, displaySize: number) {
   return Math.min(max, Math.max(-max, offset));
 }
 
-export function AvatarCropDialog({ onClose, onSaved }: { onClose: () => void; onSaved: () => Promise<unknown> }) {
+export function AvatarCropDialog({
+  basePath = "/auth/avatar",
+  onClose,
+  onSaved,
+}: {
+  basePath?: string;
+  onClose: () => void;
+  onSaved: () => Promise<unknown>;
+}) {
   const t = useT();
   const [src, setSrc] = useState<string | null>(null);
   const [newFile, setNewFile] = useState<File | null>(null);
@@ -30,12 +38,12 @@ export function AvatarCropDialog({ onClose, onSaved }: { onClose: () => void; on
 
   useEffect(() => {
     let active = true;
-    void api<AvatarMeta>("GET", "/auth/avatar/meta")
+    void api<AvatarMeta>("GET", `${basePath}/meta`)
       .then((meta) => {
         if (!active) return;
         if (meta.has_avatar) {
           setHasExisting(true);
-          setSrc(`/api/v1/auth/avatar/original?t=${Date.now()}`);
+          setSrc(`/api/v1${basePath}/original?t=${Date.now()}`);
           if (meta.crop) setCrop(meta.crop);
         }
       })
@@ -44,7 +52,7 @@ export function AvatarCropDialog({ onClose, onSaved }: { onClose: () => void; on
       active = false;
       if (blobUrl.current) URL.revokeObjectURL(blobUrl.current);
     };
-  }, []);
+  }, [basePath]);
 
   const baseScale = natural ? Math.max(VIEW / natural.w, VIEW / natural.h) : 1;
   const dispW = natural ? natural.w * baseScale * crop.zoom : VIEW;
@@ -110,7 +118,7 @@ export function AvatarCropDialog({ onClose, onSaved }: { onClose: () => void; on
     setError(null);
     try {
       if (newFile) {
-        const res = await fetch("/api/v1/auth/avatar/original", {
+        const res = await fetch(`/api/v1${basePath}/original`, {
           method: "PUT",
           credentials: "same-origin",
           body: newFile,
@@ -139,7 +147,7 @@ export function AvatarCropDialog({ onClose, onSaved }: { onClose: () => void; on
         x: String(Math.round(crop.x * 10) / 10),
         y: String(Math.round(crop.y * 10) / 10),
       });
-      const res = await fetch(`/api/v1/auth/avatar/cropped?${qs}`, {
+      const res = await fetch(`/api/v1${basePath}/cropped?${qs}`, {
         method: "PUT",
         credentials: "same-origin",
         body: blob,
@@ -162,7 +170,7 @@ export function AvatarCropDialog({ onClose, onSaved }: { onClose: () => void; on
     setBusy(true);
     setError(null);
     try {
-      await api("DELETE", "/auth/avatar");
+      await api("DELETE", basePath);
       await onSaved();
       toast(t("Đã xóa ảnh đại diện", "Avatar removed"));
       onClose();

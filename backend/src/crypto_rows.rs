@@ -22,7 +22,13 @@ pub(crate) const TABLES: &[Layout] = &[
         json: &["config"],
         indexes: &[],
     },
-    Layout { table: "mail_logs", keys: &["id"], text: &["recipient"], json: &[], indexes: &[] },
+    Layout {
+        table: "mail_logs",
+        keys: &["id"],
+        text: &["recipient", "subject", "sender_email", "actor_name"],
+        json: &[],
+        indexes: &[],
+    },
     Layout {
         table: "account_requests",
         keys: &["id"],
@@ -53,6 +59,13 @@ pub(crate) const TABLES: &[Layout] = &[
         table: "server_disks",
         keys: &["id"],
         text: &["disk_id", "partition", "note"],
+        json: &[],
+        indexes: &[],
+    },
+    Layout {
+        table: "server_services",
+        keys: &["id"],
+        text: &["name", "version", "port", "config_path", "note"],
         json: &[],
         indexes: &[],
     },
@@ -187,8 +200,8 @@ pub(crate) const TABLES: &[Layout] = &[
     Layout {
         table: "contacts",
         keys: &["id"],
-        text: &["name", "email", "phone", "department", "employee_code"],
-        json: &[],
+        text: &["name", "email", "phone", "department", "employee_code", "avatar_mime"],
+        json: &["avatar_crop"],
         indexes: &["name_email", "name", "email"],
     },
     Layout {
@@ -436,6 +449,7 @@ impl Cipher {
                 ("bo", "contacts.name", "bo_id"),
                 ("pm", "contacts.name", "pm_id"),
                 ("app_bo", "contacts.name", "app_bo_id"),
+                ("deploy_dev", "contacts.name", "deploy_dev_id"),
             ],
             "vulnerabilities" => &[
                 ("project", "projects.code", "project_id"),

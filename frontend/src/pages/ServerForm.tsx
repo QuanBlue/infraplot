@@ -13,7 +13,7 @@ import {
   useRefresh,
   useServers,
 } from "../api/queries";
-import type { AssignedIp, CatalogItem, CatalogKind, DiskKind, ProjectSecurityGroup, ProjectServerGroup, ProjectVpc, ServerDetail, ServerDisk, ServerInput } from "../api/types";
+import type { AssignedIp, CatalogItem, CatalogKind, DiskKind, ProjectSecurityGroup, ProjectServerGroup, ProjectVpc, ServerDetail, ServerDisk, ServerInput, ServerService, ServerServiceKind, ServerServiceStatus } from "../api/types";
 import { Icon, type IconName } from "../components/Icon";
 import { Picker } from "../components/Picker";
 import { serverRoleIcon, useServer } from "../components/ServerPanel";
@@ -42,7 +42,33 @@ type Draft = Omit<ServerInput, "zone" | "gpu" | "gpu_ram_gb" | "cpu" | "ram_gb" 
   security_group_ids: string[];
   server_group_id: string | null;
   disks: ServerDisk[];
+  running_services: ServerService[];
 };
+
+const SERVICE_KINDS: { value: ServerServiceKind; label: string }[] = [
+  { value: "systemd", label: "Systemd" },
+  { value: "docker", label: "Docker" },
+  { value: "k8s", label: "Kubernetes" },
+  { value: "pm2", label: "PM2" },
+  { value: "supervisor", label: "Supervisor" },
+  { value: "web", label: "Web / Proxy" },
+  { value: "database", label: "Database" },
+  { value: "queue", label: "Queue / MQ" },
+  { value: "cache", label: "Cache" },
+  { value: "monitoring", label: "Monitoring" },
+  { value: "binary", label: "Binary / App" },
+  { value: "other", label: "Other" },
+];
+
+const blankService = (): ServerService => ({
+  name: "",
+  kind: "systemd",
+  version: "",
+  port: "",
+  status: "running",
+  config_path: "",
+  note: "",
+});
 
 const DISK_KINDS: { value: DiskKind; label: string }[] = [
   { value: "hdd", label: "HDD" },
@@ -88,10 +114,11 @@ const EMPTY: Draft = {
   ips: [],
   ports: [],
   disks: [],
+  running_services: [],
   depends_on: [],
 };
 
-const toDraft = ({ server, ips, ports, disks, depends_on }: ServerDetail): Draft => ({
+const toDraft = ({ server, ips, ports, disks, running_services, depends_on }: ServerDetail): Draft => ({
   ...server,
   services: server.services ?? "",
   zone: server.zone ?? "",
@@ -111,6 +138,7 @@ const toDraft = ({ server, ips, ports, disks, depends_on }: ServerDetail): Draft
   ips: ips.map((ip) => ({ ...ip, mac: ip.mac ?? "" })),
   ports,
   disks: disks ?? [],
+  running_services: running_services ?? [],
   depends_on: depends_on.map(({ server_id, note }) => ({ server_id, note })),
 });
 
@@ -381,6 +409,8 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
     });
   const setDisk = (index: number, part: Partial<ServerDisk>) =>
     change({ disks: draft.disks.map((disk, at) => (at === index ? { ...disk, ...part } : disk)) });
+  const setService = (index: number, part: Partial<ServerService>) =>
+    change({ running_services: draft.running_services.map((svc, at) => (at === index ? { ...svc, ...part } : svc)) });
 
   /** Fills the first empty row, or adds one. */
   const fillAddress = (address: string, network: string) => {
@@ -840,6 +870,74 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
               <div className="grid grid-cols-1 gap-x-4 gap-y-3.5 sm:grid-cols-2 lg:grid-cols-4">
                 <div className="col-span-full">
                   <ServiceTagsInput value={draft.services} onChange={(services) => change({ services })} />
+                </div>
+                <div className="col-span-full">
+                  <Rows
+                    title={t("Khai báo dịch vụ chi tiết", "Declared running services")}
+                    field="running_services"
+                    error={fieldError}
+                    add={t("Thêm dịch vụ", "Add service")}
+                    onAdd={() => change({ running_services: [...draft.running_services, blankService()] })}
+                  >
+                    {draft.running_services.map((svc, index) => (
+                      <div key={svc.id ?? index} className="swap grid grid-cols-[1fr_1fr_34px] items-center gap-2 sm:grid-cols-[1.1fr_112px_84px_86px_102px_1.2fr_1fr_34px]">
+                        <input
+                          className="input"
+                          aria-label={t("Tên dịch vụ", "Service name")}
+                          placeholder={t("Tên (vd: nginx, postgres)", "Name (e.g. nginx)")}
+                          value={svc.name}
+                          onChange={(e) => setService(index, { name: e.target.value })}
+                        />
+                        <Dropdown
+                          aria-label={t("Loại dịch vụ", "Service type")}
+                          value={svc.kind}
+                          options={SERVICE_KINDS}
+                          onChange={(next) => setService(index, { kind: next as ServerServiceKind })}
+                        />
+                        <input
+                          className="input mono"
+                          aria-label={t("Phiên bản", "Version")}
+                          placeholder={t("Phiên bản", "Version")}
+                          value={svc.version}
+                          onChange={(e) => setService(index, { version: e.target.value })}
+                        />
+                        <input
+                          className="input mono"
+                          aria-label="Port"
+                          placeholder="Port"
+                          value={svc.port}
+                          onChange={(e) => setService(index, { port: e.target.value })}
+                        />
+                        <Dropdown
+                          aria-label={t("Trạng thái", "Status")}
+                          value={svc.status}
+                          options={[
+                            { value: "running", label: t("Đang chạy", "Running") },
+                            { value: "degraded", label: t("Cảnh báo", "Degraded") },
+                            { value: "stopped", label: t("Đã dừng", "Stopped") },
+                          ]}
+                          onChange={(next) => setService(index, { status: next as ServerServiceStatus })}
+                        />
+                        <input
+                          className="input mono max-sm:col-span-2"
+                          aria-label={t("Đường dẫn cấu hình", "Config path")}
+                          placeholder={t("Config / Unit path", "Config / Unit path")}
+                          value={svc.config_path}
+                          onChange={(e) => setService(index, { config_path: e.target.value })}
+                        />
+                        <input
+                          className="input max-sm:col-span-2"
+                          aria-label={t("Ghi chú", "Note")}
+                          placeholder={t("Ghi chú", "Note")}
+                          value={svc.note}
+                          onChange={(e) => setService(index, { note: e.target.value })}
+                        />
+                        <IconButton label={t("Xóa dịch vụ", "Remove service")} onClick={() => change({ running_services: draft.running_services.filter((_, at) => at !== index) })}>
+                          <Icon name="close" />
+                        </IconButton>
+                      </div>
+                    ))}
+                  </Rows>
                 </div>
                 <Field label={t("Hệ điều hành", "Operating system")} {...text("os")} maxLength={200} placeholder={t("vd: Ubuntu 24.04", "e.g. Ubuntu 24.04")} />
                 <Field label={t("CPU (nhân)", "CPU (cores)")} {...text("cpu")} type="number" min={1} />

@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
 import { api, exportReport } from "../api/client";
-import { type Saved, useAssets, useIps, useIssues, useProjects, useRefresh, useServers, useTemplates, vulnerabilityListOptions } from "../api/queries";
+import { type Saved, useAssets, useContacts, useDomains, useFirewall, useIps, useIssues, useProjects, useRefresh, useServers, useServerServices, useTemplates, vulnerabilityListOptions } from "../api/queries";
 import type { Column, Dataset, FileFormat, Filter, Operator, ReportDefinition, ReportField, ReportTemplate } from "../api/types";
 import { Icon } from "../components/Icon";
 import { toast } from "../components/toast";
@@ -13,7 +13,7 @@ import { useProjectScope } from "../lib/store";
 import { useMe } from "../me";
 
 const PAGE_SIZES = [15, 30, 50, 100] as const;
-const MONO_FIELDS = new Set(["primary_ip", "ips", "address", "vmid", "ports", "serial", "tag"]);
+const MONO_FIELDS = new Set(["primary_ip", "ips", "address", "vmid", "ports", "port", "path", "serial", "tag", "employee_code", "username", "code", "mac", "config_path"]);
 const noValue = (operator: Operator) => operator === "empty" || operator === "not_empty";
 
 export function Reports() {
@@ -571,11 +571,27 @@ function FilterValue({ dataset, filter, onChange }: { dataset: Dataset; filter: 
 
 /** The preview uses the lists already on hand; the server builds the file itself. */
 function useRows(report: ReportDefinition) {
+  const projects = useProjects().data;
   const servers = useServers().data;
+  const server_services = useServerServices(report.dataset === "server_services").data;
+  const domains = useDomains().data;
+  const firewall = useFirewall().data;
   const ips = useIps().data;
   const assets = useAssets().data;
+  const contacts = useContacts().data;
   const issues = useIssues().data;
   const vulnerabilities = useQuery({ ...vulnerabilityListOptions(), enabled: report.dataset === "vulnerabilities" }).data;
-  const data = { servers, ips, assets, issues, vulnerabilities }[report.dataset] as Record<string, unknown>[] | undefined;
+  const data = {
+    projects,
+    servers,
+    server_services,
+    domains,
+    firewall,
+    ips,
+    assets,
+    contacts,
+    issues,
+    vulnerabilities,
+  }[report.dataset] as Record<string, unknown>[] | undefined;
   return useMemo(() => data?.filter((row) => report.filters.every((filter) => keep(filter, row))), [data, report.filters]);
 }

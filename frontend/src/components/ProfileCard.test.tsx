@@ -35,6 +35,7 @@ test("hover waits, survives crossing the gap and opens scoped detail without sel
     project_role: "member",
     active: true,
     avatar_version: 0,
+    contact_avatar_version: 0,
     email: "an@example.com",
     phone: "123",
     employee_code: "NV-003",

@@ -52,11 +52,12 @@ pub struct Project {
     #[ts(as = "Vec<ProjectLink>")]
     links: sqlx::types::Json<Vec<ProjectLink>>,
     archived: bool,
-    /// Suggested owner, PM, infra BO, and application BO contacts for the project.
+    /// Suggested owner, PM, infra BO, application BO, and deployment dev contacts for the project.
     owner_id: Option<Uuid>,
     bo_id: Option<Uuid>,
     pm_id: Option<Uuid>,
     app_bo_id: Option<Uuid>,
+    deploy_dev_id: Option<Uuid>,
     version: i32,
     updated_at: DateTime<Utc>,
 }
@@ -71,6 +72,7 @@ pub struct ProjectRow {
     bo: Option<String>,
     pm: Option<String>,
     app_bo: Option<String>,
+    deploy_dev: Option<String>,
     #[ts(type = "number")]
     servers: i64,
     #[ts(type = "number")]
@@ -80,7 +82,7 @@ pub struct ProjectRow {
 }
 
 async fn list(user: User, State(state): State<AppState>) -> ApiResult<Json<Vec<ProjectRow>>> {
-    let projects = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT p.*, o.name AS owner, b.name AS bo, pm.name AS pm, ab.name AS app_bo,
+    let projects = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT p.*, o.name AS owner, b.name AS bo, pm.name AS pm, ab.name AS app_bo, dd.name AS deploy_dev,
                 (SELECT count(*) FROM servers s
                  WHERE s.project_id = p.id AND s.status <> 'retired') AS servers,
                 (SELECT count(*) FROM domains d
@@ -90,6 +92,7 @@ async fn list(user: User, State(state): State<AppState>) -> ApiResult<Json<Vec<P
          LEFT JOIN contacts b ON b.id = p.bo_id
          LEFT JOIN contacts pm ON pm.id = p.pm_id
          LEFT JOIN contacts ab ON ab.id = p.app_bo_id
+         LEFT JOIN contacts dd ON dd.id = p.deploy_dev_id
          WHERE $1 OR EXISTS (SELECT 1 FROM project_members m
                              WHERE m.project_id = p.id AND m.user_id = $2)) rec",
     )
@@ -119,6 +122,11 @@ async fn list(user: User, State(state): State<AppState>) -> ApiResult<Json<Vec<P
             && let Some(full) = display_names.get(&id)
         {
             row.app_bo = Some(full.clone());
+        }
+        if let Some(id) = row.project.deploy_dev_id
+            && let Some(full) = display_names.get(&id)
+        {
+            row.deploy_dev = Some(full.clone());
         }
     }
     projects.sort_by_key(|r| {
@@ -198,6 +206,8 @@ pub struct NewProject {
     pm_id: Option<Uuid>,
     #[serde(default)]
     app_bo_id: Option<Uuid>,
+    #[serde(default)]
+    deploy_dev_id: Option<Uuid>,
 }
 
 const MAX_ICON_DATA_LEN: usize = 2_800_000;
@@ -286,6 +296,7 @@ impl NewProject {
             bo_id: self.bo_id,
             pm_id: self.pm_id,
             app_bo_id: self.app_bo_id,
+            deploy_dev_id: self.deploy_dev_id,
         })
     }
 }
@@ -301,8 +312,8 @@ async fn create(
     let input = input.clean()?;
     let mut tx = state.db.begin().await?;
     let id = Uuid::now_v7();
-    let project = sqlx::query_scalar("INSERT INTO projects (id, code, name, category, summary, description, icon_name, icon_color, icon_data, links, owner_id, bo_id, pm_id, app_bo_id, code_bidx)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,$15) RETURNING to_jsonb(projects)",
+    let project = sqlx::query_scalar("INSERT INTO projects (id, code, name, category, summary, description, icon_name, icon_color, icon_data, links, owner_id, bo_id, pm_id, app_bo_id, deploy_dev_id, code_bidx)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) RETURNING to_jsonb(projects)",
     )
     .bind(id)
     .bind(state.cipher.encrypt_text(&format!("projects.code:{id}"), &input.code)?)
@@ -318,6 +329,7 @@ async fn create(
     .bind(input.bo_id)
     .bind(input.pm_id)
     .bind(input.app_bo_id)
+    .bind(input.deploy_dev_id)
     .bind(state.cipher.index("projects", "code", &input.code))
     .fetch_one(&mut *tx)
     .await
@@ -363,6 +375,8 @@ pub struct ProjectUpdate {
     pm_id: Option<Uuid>,
     #[serde(default)]
     app_bo_id: Option<Uuid>,
+    #[serde(default)]
+    deploy_dev_id: Option<Uuid>,
     archived: bool,
     version: i32,
 }
@@ -390,6 +404,7 @@ async fn update(
         bo_id,
         pm_id,
         app_bo_id,
+        deploy_dev_id,
         archived,
         version,
     } = input;
@@ -407,6 +422,7 @@ async fn update(
         bo_id,
         pm_id,
         app_bo_id,
+        deploy_dev_id,
     }
     .clean()?;
     let mut tx = state.db.begin().await?;
@@ -421,7 +437,7 @@ async fn update(
     }
     let after = sqlx::query_scalar("UPDATE projects SET code = $2, name = $3, category = $4, summary = $5, description = $6,
                 icon_name = $7, icon_color = $8, icon_data = $9, links = $10,
-                archived = $11, owner_id = $12, bo_id = $13, pm_id = $14, app_bo_id = $15, code_bidx=$16,
+                archived = $11, owner_id = $12, bo_id = $13, pm_id = $14, app_bo_id = $15, deploy_dev_id = $16, code_bidx=$17,
                 version = version + 1, updated_at = now()
          WHERE id = $1 RETURNING to_jsonb(projects)",
     )
@@ -440,6 +456,7 @@ async fn update(
     .bind(clean.bo_id)
     .bind(clean.pm_id)
     .bind(clean.app_bo_id)
+    .bind(clean.deploy_dev_id)
     .bind(state.cipher.index("projects", "code", &clean.code))
     .fetch_one(&mut *tx)
     .await
@@ -714,6 +731,15 @@ async fn create_member_user(
             name: input.name,
             role: Role::User,
         },
+    )
+    .await?;
+    crate::mail::inbox::resolve_matching(
+        &state.cipher,
+        &mut tx,
+        Some(&user),
+        &created.account.username,
+        &created.account.email,
+        false,
     )
     .await?;
     sqlx::query(

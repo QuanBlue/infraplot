@@ -6,7 +6,8 @@ import { MemoryRouter } from "react-router";
 import { expect, test, vi } from "vitest";
 import { Login, PendingStep, TwoFactorForm } from "../pages/SignIn";
 import { AccountDelivery } from "./AccountMail";
-import type { AccountWithPassword } from "../api/types";
+import { groupMailLogs } from "./MailLogs";
+import type { AccountWithPassword, MailLog } from "../api/types";
 
 test("login request is sent to review, email challenge is opt-in and keeps app codes available", async () => {
   const original = HTMLDialogElement.prototype.showModal;
@@ -111,4 +112,60 @@ test("TwoFactorForm finishes auto-setup even after parent clears initialPassword
     box.remove();
     vi.unstubAllGlobals();
   }
+});
+
+test("groupMailLogs aggregates multi-recipient request batches and preserves partial status", () => {
+  const logs: MailLog[] = [
+    {
+      id: "1",
+      created_at: "2026-12-29T10:00:00Z",
+      mailbox_id: "mb1",
+      recipient: "admin1@example.org",
+      kind: "request",
+      error: null,
+      subject: "Yêu cầu tài khoản mới · @thongnm1",
+      sender_email: "noreply@example.org",
+      actor_name: "",
+      batch_id: "batch-1",
+    },
+    {
+      id: "2",
+      created_at: "2026-12-29T10:00:01Z",
+      mailbox_id: "mb1",
+      recipient: "admin2@example.org",
+      kind: "request",
+      error: "SMTP 550 mailbox unavailable",
+      subject: "Yêu cầu tài khoản mới · @thongnm1",
+      sender_email: "noreply@example.org",
+      actor_name: "",
+      batch_id: "batch-1",
+    },
+    {
+      id: "3",
+      created_at: "2026-12-29T10:05:00Z",
+      mailbox_id: "mb1",
+      recipient: "thongnm1@example.org",
+      kind: "account_created",
+      error: null,
+      subject: "Tài khoản mới · @thongnm1",
+      sender_email: "admin@example.org",
+      actor_name: "quantn",
+      batch_id: null,
+    },
+  ];
+  const grouped = groupMailLogs(logs);
+  expect(grouped).toHaveLength(2);
+  expect(grouped[0]).toMatchObject({
+    status: "partial",
+    sentCount: 1,
+    failedCount: 1,
+    subject: "Yêu cầu tài khoản mới · @thongnm1",
+  });
+  expect(grouped[0]?.recipients).toHaveLength(2);
+  expect(grouped[1]).toMatchObject({
+    status: "sent",
+    actor_name: "quantn",
+    primaryRecipient: "thongnm1@example.org",
+    primarySender: "admin@example.org",
+  });
 });

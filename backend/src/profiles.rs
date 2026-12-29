@@ -46,6 +46,7 @@ struct Profile {
     active: bool,
     avatar_version: i32,
     contact_id: Option<Uuid>,
+    contact_avatar_version: i32,
     contact_kind: Option<ContactKind>,
     department: String,
     phone: String,
@@ -108,20 +109,29 @@ async fn contacts(
     state: &AppState,
     id: Option<Uuid>,
     email: &str,
+    username: &str,
 ) -> ApiResult<Vec<(Uuid, Contact)>> {
     let rows: Vec<(Uuid, Value)> = sqlx::query_as(
-        "SELECT id,to_jsonb(c) FROM contacts c WHERE id=$1 OR email_bidx=$2
-         ORDER BY kind, active DESC, id",
+        "SELECT id, to_jsonb(r) FROM (
+            SELECT id, kind, employee_code, username, name, email, phone, department, active, avatar_version, version, created_at, updated_at
+            FROM contacts
+            WHERE id=$1 OR email_bidx=$2 OR ($3 <> '' AND lower(username)=lower($3))
+            ORDER BY kind, active DESC, (avatar_version > 0) DESC, id
+         ) r",
     )
     .bind(id)
     .bind((!email.is_empty()).then(|| state.cipher.index("contacts", "email", email)))
+    .bind(username)
     .fetch_all(&state.db)
     .await?;
     let mut matches = vec![];
     for (key, row) in rows {
         let contact: Contact = state.cipher.decode("contacts", row)?;
         // The blind index only selects candidates.
-        if Some(key) == id || contact.email.to_lowercase() == email.to_lowercase() {
+        if Some(key) == id
+            || (!email.is_empty() && contact.email.eq_ignore_ascii_case(email))
+            || (!username.is_empty() && contact.username.eq_ignore_ascii_case(username))
+        {
             matches.push((key, contact));
         }
     }
@@ -138,14 +148,23 @@ async fn profile(
     let (account_id, email, username) = match kind {
         Target::User => (Some(id), None, None),
         Target::Contact => {
-            matches = contacts(&state, Some(id), "").await?;
+            matches = contacts(&state, Some(id), "", "").await?;
             let (_, c) = matches.first().ok_or(ApiError::NotFound)?;
             match c.kind {
                 ContactKind::Team => (None, None, None),
                 ContactKind::Person if c.email.trim().is_empty() => {
-                    (None, None, Some(c.name.trim().to_lowercase()))
+                    let uname = if !c.username.trim().is_empty() {
+                        c.username.trim().to_lowercase()
+                    } else {
+                        c.name.trim().to_lowercase()
+                    };
+                    (None, None, Some(uname))
                 }
-                ContactKind::Person => (None, Some(c.email.clone()), None),
+                ContactKind::Person => (
+                    None,
+                    Some(c.email.clone()),
+                    (!c.username.trim().is_empty()).then(|| c.username.trim().to_lowercase()),
+                ),
             }
         }
     };
@@ -160,7 +179,8 @@ async fn profile(
     .await?;
     let user = account.as_ref();
     if let Target::User = kind {
-        matches = contacts(&state, None, &user.ok_or(ApiError::NotFound)?.email).await?;
+        let u = user.ok_or(ApiError::NotFound)?;
+        matches = contacts(&state, None, &u.email, &u.username).await?;
     }
     let user_id = user.map(|u| u.id);
     let ids: Vec<_> = matches.iter().map(|(id, _)| *id).collect();
@@ -176,7 +196,7 @@ async fn profile(
             "SELECT EXISTS(SELECT FROM project_members v JOIN projects p ON p.id=v.project_id
              WHERE v.user_id=$1 AND (
                EXISTS(SELECT FROM project_members m WHERE m.project_id=p.id AND m.user_id=$2)
-               OR ARRAY[p.owner_id,p.pm_id,p.bo_id,p.app_bo_id] && $3::uuid[]
+               OR ARRAY[p.owner_id,p.pm_id,p.bo_id,p.app_bo_id,p.deploy_dev_id] && $3::uuid[]
                OR EXISTS(SELECT FROM servers s WHERE s.project_id=p.id AND (s.owner_id=ANY($3) OR s.bo_id=ANY($3)))))",
         )
         .bind(viewer.id)
@@ -240,6 +260,7 @@ async fn profile(
             .unwrap_or_default(),
         avatar_version: user.map_or(0, |u| u.avatar_version),
         contact_id: ids.first().copied(),
+        contact_avatar_version: contact.as_ref().map_or(0, |c| c.avatar_version),
         contact_kind: contact.as_ref().map(|c| c.kind),
         employee_code: contact.as_ref().map(|c| c.employee_code.clone()).unwrap_or_default(),
         department: contact.as_ref().map(|c| c.department.clone()).unwrap_or_default(),
@@ -267,10 +288,11 @@ impl Profile {
             "SELECT to_jsonb(r) FROM (SELECT p.id,p.code,p.name,p.archived,m.role AS member_role,
               array_remove(ARRAY[CASE WHEN p.owner_id=ANY($1) THEN 'owner' END,
                 CASE WHEN p.pm_id=ANY($1) THEN 'pm' END,CASE WHEN p.bo_id=ANY($1) THEN 'infra_bo' END,
-                CASE WHEN p.app_bo_id=ANY($1) THEN 'app_bo' END],NULL) AS contact_roles
+                CASE WHEN p.app_bo_id=ANY($1) THEN 'app_bo' END,
+                CASE WHEN p.deploy_dev_id=ANY($1) THEN 'deploy_dev' END],NULL) AS contact_roles
              FROM projects p LEFT JOIN project_members m ON m.project_id=p.id AND m.user_id=$2
              WHERE ($3 OR EXISTS(SELECT FROM project_members WHERE project_id=p.id AND user_id=$4))
-             AND (m.user_id IS NOT NULL OR ARRAY[p.owner_id,p.pm_id,p.bo_id,p.app_bo_id] && $1::uuid[])) r",
+             AND (m.user_id IS NOT NULL OR ARRAY[p.owner_id,p.pm_id,p.bo_id,p.app_bo_id,p.deploy_dev_id] && $1::uuid[])) r",
         )
         .bind(ids)
         .bind(self.user_id)

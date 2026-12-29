@@ -21,6 +21,7 @@ import type {
   ProjectRow,
   ReportTemplate,
   ServerRow,
+  ServerServiceRow,
   VulnerabilityDetail,
   VulnerabilityQuery,
   VulnerabilityRow,
@@ -45,6 +46,7 @@ const useList = <T>(path: string, enabled = true) =>
   useQuery({ queryKey: [path], queryFn: () => api<T[]>("GET", `/${path}`), enabled, staleTime: 15_000 });
 
 export const useServers = () => useList<ServerRow>("servers");
+export const useServerServices = (enabled = true) => useList<ServerServiceRow>("server-services", enabled);
 export const useProjects = () => useList<ProjectRow>("projects");
 export const useIssues = () => useList<Issue>("issues");
 export const useContacts = () => useList<Saved<Contact>>("contacts");

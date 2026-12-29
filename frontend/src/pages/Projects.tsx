@@ -41,7 +41,7 @@ export function Projects() {
   const found = allInMode.filter((project) => {
     if (categoryFilter === "__none__" && project.category?.trim()) return false;
     if (categoryFilter && categoryFilter !== "__none__" && project.category?.trim() !== categoryFilter) return false;
-    return matches(query, project.name, project.code, project.category, project.owner, project.pm, project.bo, project.app_bo);
+    return matches(query, project.name, project.code, project.category, project.owner, project.pm, project.bo, project.app_bo, project.deploy_dev);
   });
 
   const { sorted, sort, toggle: toggleSort } = useSort(
@@ -151,6 +151,16 @@ export function Projects() {
               </span>
               <span className="min-w-0 truncate">
                 <ProfileHover contactId={project.app_bo_id} projectId={project.id} name={project.app_bo} />
+              </span>
+            </div>
+          )}
+          {project.deploy_dev && (
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="inline-flex w-[52px] flex-none justify-center rounded-md border border-border bg-subtle px-1.5 py-[1px] text-[10.5px] font-semibold tracking-wide text-muted">
+                Dev
+              </span>
+              <span className="min-w-0 truncate">
+                <ProfileHover contactId={project.deploy_dev_id} projectId={project.id} name={project.deploy_dev} />
               </span>
             </div>
           )}
@@ -568,9 +578,10 @@ export function ProjectDialog({
   const [pm, setPm] = useState(project?.pm_id ?? "");
   const [bo, setBo] = useState(project?.bo_id ?? "");
   const [appBo, setAppBo] = useState(project?.app_bo_id ?? "");
+  const [deployDev, setDeployDev] = useState(project?.deploy_dev_id ?? "");
   const [category, setCategory] = useState(project?.category ?? "");
   const people = (contacts.data ?? [])
-    .filter((item) => item.active || item.id === owner || item.id === pm || item.id === bo || item.id === appBo)
+    .filter((item) => item.active || item.id === owner || item.id === pm || item.id === bo || item.id === appBo || item.id === deployDev)
     .map((item) => ({ id: item.id, name: item.name, detail: item.email || item.department }));
   const addPerson = async (name: string) => {
     const contact: Contact = { kind: "person", name, email: "", phone: "", department: "", active: true };
@@ -598,6 +609,7 @@ export function ProjectDialog({
             pm_id: pm || null,
             bo_id: bo || null,
             app_bo_id: appBo || null,
+            deploy_dev_id: deployDev || null,
           };
           const saved = project
             ? await api<Project>("PATCH", `/projects/${project.id}`, { ...input, archived: project.archived, version: project.version })
@@ -647,6 +659,7 @@ export function ProjectDialog({
           <Picker label="PM" name="pm_id" value={pm} onChange={setPm} options={people} onCreate={addPerson} />
           <Picker label={t("BO hạ tầng", "Infra BO")} name="bo_id" value={bo} onChange={setBo} options={people} onCreate={addPerson} />
           <Picker label={t("BO ứng dụng", "App BO")} name="app_bo_id" value={appBo} onChange={setAppBo} options={people} onCreate={addPerson} />
+          <Picker label={t("Dev triển khai", "Deployment dev")} name="deploy_dev_id" value={deployDev} onChange={setDeployDev} options={people} onCreate={addPerson} />
         </div>
       </Form>
     </Dialog>

@@ -99,6 +99,7 @@ export function ProjectSettings({
   const [bo, setBo] = useState(project.bo_id ?? "");
   const [pm, setPm] = useState(project.pm_id ?? "");
   const [appBo, setAppBo] = useState(project.app_bo_id ?? "");
+  const [deployDev, setDeployDev] = useState(project.deploy_dev_id ?? "");
   const [savingGeneral, setSavingGeneral] = useState(false);
   const [generalError, setGeneralError] = useState<unknown>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -119,7 +120,8 @@ export function ProjectSettings({
     (owner || null) !== (project.owner_id ?? null) ||
     (bo || null) !== (project.bo_id ?? null) ||
     (pm || null) !== (project.pm_id ?? null) ||
-    (appBo || null) !== (project.app_bo_id ?? null);
+    (appBo || null) !== (project.app_bo_id ?? null) ||
+    (deployDev || null) !== (project.deploy_dev_id ?? null);
 
   const linksDirty = JSON.stringify(links) !== JSON.stringify(project.links ?? []);
 
@@ -137,11 +139,12 @@ export function ProjectSettings({
     setBo(project.bo_id ?? "");
     setPm(project.pm_id ?? "");
     setAppBo(project.app_bo_id ?? "");
+    setDeployDev(project.deploy_dev_id ?? "");
     setLinks(project.links ?? []);
   }, [project.id, project.version]);
 
   const people = (contacts.data ?? [])
-    .filter((item) => item.active || item.id === owner || item.id === bo || item.id === pm || item.id === appBo)
+    .filter((item) => item.active || item.id === owner || item.id === bo || item.id === pm || item.id === appBo || item.id === deployDev)
     .map((item) => ({ id: item.id, name: item.name, detail: item.email || item.department }));
 
   const addPerson = async (personName: string) => {
@@ -165,6 +168,7 @@ export function ProjectSettings({
     bo_id: project.bo_id,
     pm_id: project.pm_id,
     app_bo_id: project.app_bo_id,
+    deploy_dev_id: project.deploy_dev_id,
     archived: project.archived,
     version: project.version,
     ...overrides,
@@ -207,6 +211,7 @@ export function ProjectSettings({
         bo_id: bo || null,
         pm_id: pm || null,
         app_bo_id: appBo || null,
+        deploy_dev_id: deployDev || null,
       });
       await api<Project>("PATCH", `/projects/${project.id}`, payload);
       await refresh();
@@ -435,12 +440,13 @@ export function ProjectSettings({
             />
           </div>
 
-          {/* Ownership: Owner, PM, BO hạ tầng, BO ứng dụng */}
+          {/* Ownership: Owner, PM, BO hạ tầng, BO ứng dụng, Dev triển khai */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Picker label="Owner" name="owner_id" value={owner} onChange={setOwner} options={people} onCreate={addPerson} />
             <Picker label="PM" name="pm_id" value={pm} onChange={setPm} options={people} onCreate={addPerson} />
             <Picker label={t("BO hạ tầng", "Infra BO")} name="bo_id" value={bo} onChange={setBo} options={people} onCreate={addPerson} />
             <Picker label={t("BO ứng dụng", "App BO")} name="app_bo_id" value={appBo} onChange={setAppBo} options={people} onCreate={addPerson} />
+            <Picker label={t("Dev triển khai", "Deployment dev")} name="deploy_dev_id" value={deployDev} onChange={setDeployDev} options={people} onCreate={addPerson} />
           </div>
         </div>
       </form>

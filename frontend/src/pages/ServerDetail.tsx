@@ -3,7 +3,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { api, saveFile } from "../api/client";
 import { useIssues, useNetworks, usePrefixes, useProjects, useRefresh, useServers } from "../api/queries";
-import type { AuditEntry, LinkedServer, NewSecret, ProjectSecurityGroup, ProjectSubnet, RevealedSecret, SecretAccess, SecretInfo, SecretKind, ServerDetail as Detail } from "../api/types";
+import type { AuditEntry, LinkedServer, NewSecret, ProjectSecurityGroup, ProjectSubnet, RevealedSecret, SecretAccess, SecretInfo, SecretKind, ServerDetail as Detail, ServerService, ServerServiceKind, ServerServiceStatus } from "../api/types";
 import { Attachments } from "../components/Attachments";
 import { History } from "../components/History";
 import { Icon } from "../components/Icon";
@@ -38,7 +38,7 @@ import { contains } from "../lib/ip";
 import { ENVIRONMENTS, issueLabels, secretKinds } from "../lib/labels";
 import { useMe } from "../me";
 
-type Tab = "overview" | "network" | "links" | "secrets" | "history";
+type Tab = "overview" | "services" | "network" | "links" | "secrets" | "history";
 
 export function ServerDetail() {
   const { lang, t } = useI18n();
@@ -220,6 +220,7 @@ export function ServerDetail() {
             onChange={(value) => setParams({ tab: value }, { replace: true })}
             items={[
               ["overview", t("Tổng quan", "Overview")],
+              ["services", t("Dịch vụ", "Services"), query.data.running_services.length || undefined],
               ["network", t("Mạng & port", "Network & ports")],
               ["links", t("Phụ thuộc", "Dependencies")],
               ...(secrets ? ([["secrets", t("Đăng nhập", "Credentials")]] as [Tab, string][]) : []),
@@ -230,7 +231,8 @@ export function ServerDetail() {
       </header>
 
       <div key={tab} className="swap flex flex-col gap-3">
-        {tab === "overview" && <OverviewTab detail={query.data} editable={editable} />}
+        {tab === "overview" && <OverviewTab detail={query.data} editable={editable} onOpenServices={() => setParams({ tab: "services" }, { replace: true })} />}
+        {tab === "services" && <ServicesTab detail={query.data} editable={editable} />}
         {tab === "network" && <NetworkTab detail={query.data} />}
         {tab === "links" && <LinksTab detail={query.data} />}
         {tab === "secrets" && secrets && <SecretsTab key={server.id} server={server.id} serverIp={server.primary_ip} projectId={server.project_id} />}
@@ -251,7 +253,29 @@ const DISK_KIND_LABELS: Record<string, string> = {
   other: "Other",
 };
 
-function OverviewTab({ detail: { server, disks }, editable }: { detail: Detail; editable: boolean }) {
+const SERVICE_KIND_LABELS: Record<ServerServiceKind, string> = {
+  systemd: "Systemd",
+  docker: "Docker",
+  k8s: "Kubernetes",
+  pm2: "PM2",
+  supervisor: "Supervisor",
+  web: "Web / Proxy",
+  database: "Database",
+  queue: "Queue / MQ",
+  cache: "Cache",
+  monitoring: "Monitoring",
+  binary: "Binary / App",
+  other: "Other",
+};
+
+function ServiceStatusBadge({ status }: { status: ServerServiceStatus }) {
+  const t = useT();
+  if (status === "running") return <Status tone="ok" live>{t("Đang chạy", "Running")}</Status>;
+  if (status === "degraded") return <Status tone="warn">{t("Cảnh báo", "Degraded")}</Status>;
+  return <Status tone="off">{t("Đã dừng", "Stopped")}</Status>;
+}
+
+function OverviewTab({ detail: { server, disks, running_services }, editable, onOpenServices }: { detail: Detail; editable: boolean; onOpenServices: () => void }) {
   const t = useT();
   const unit = (value: number | null, name: string) => (value ? `${number(value)} ${name}` : "");
   const bandwidth = serverBandwidthLabel(server);
@@ -365,6 +389,56 @@ function OverviewTab({ detail: { server, disks }, editable }: { detail: Detail; 
         </section>
       </div>
 
+      {/* Running Services Summary Card */}
+      <section className="profile-card">
+        <div className="profile-card__head">
+          <div className="flex items-center gap-2">
+            <h2>{t("Dịch vụ đang chạy", "Running services")}</h2>
+            <span className="proj-count-pill">{running_services.length}</span>
+          </div>
+          <Button small onClick={onOpenServices}>
+            <Icon name="layers" size={13} />
+            {editable ? t("Quản lý dịch vụ", "Manage services") : t("Xem tất cả", "View all")}
+          </Button>
+        </div>
+        <div className="profile-card__body !p-0">
+          {running_services.length > 0 ? (
+            <div className="overflow-x-auto px-4 pb-2">
+              <table className="table min-w-[600px]">
+                <thead>
+                  <tr>
+                    <th className="w-[24%]">{t("Dịch vụ", "Service")}</th>
+                    <th className="w-[14%]">{t("Loại", "Type")}</th>
+                    <th className="w-[12%]">{t("Phiên bản", "Version")}</th>
+                    <th className="w-[14%]">Port</th>
+                    <th className="w-[14%]">{t("Trạng thái", "Status")}</th>
+                    <th>{t("Cấu hình / Ghi chú", "Config / Note")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {running_services.map((svc, index) => (
+                    <tr key={svc.id ?? `${svc.name}-${index}`}>
+                      <th className="font-semibold">{svc.name}</th>
+                      <td><span className="tag">{SERVICE_KIND_LABELS[svc.kind] ?? svc.kind}</span></td>
+                      <td className="mono text-muted">{svc.version || "—"}</td>
+                      <td className="mono">{svc.port || "—"}</td>
+                      <td><ServiceStatusBadge status={svc.status} /></td>
+                      <td className="text-muted !whitespace-normal [overflow-wrap:anywhere]">
+                        {[svc.config_path, svc.note].filter(Boolean).join(" · ") || "—"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="px-5 py-4 text-[13px] text-muted">
+              {t("Chưa khai báo danh sách dịch vụ chi tiết chạy trên server này.", "No detailed running services declared on this server yet.")}
+            </p>
+          )}
+        </div>
+      </section>
+
       {/* Disks & Partitions Card */}
       <section className="profile-card">
         <div className="profile-card__head">
@@ -456,6 +530,297 @@ function OverviewTab({ detail: { server, disks }, editable }: { detail: Detail; 
         </div>
       </section>
     </>
+  );
+}
+
+function ServicesTab({ detail: { server, running_services }, editable }: { detail: Detail; editable: boolean }) {
+  const t = useT();
+  const refresh = useRefresh();
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"" | ServerServiceStatus>("");
+  const [editing, setEditing] = useState<ServerService | "new" | null>(null);
+
+  const visible = running_services.filter((svc) => {
+    if (statusFilter && svc.status !== statusFilter) return false;
+    const needle = query.trim().toLowerCase();
+    if (!needle) return true;
+    return [svc.name, SERVICE_KIND_LABELS[svc.kind], svc.version, svc.port, svc.config_path, svc.note]
+      .join(" ")
+      .toLowerCase()
+      .includes(needle);
+  });
+
+  return (
+    <>
+      <section className="profile-card">
+        <div className="profile-card__head flex-wrap gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <h2>{t("Dịch vụ chạy trên server", "Services running on this server")}</h2>
+              <span className="proj-count-pill">{running_services.length}</span>
+            </div>
+            <p>
+              {t(
+                "Khai báo chi tiết từng service (systemd, Docker, K8s, database, web…), port, phiên bản và đường dẫn cấu hình để dễ quản trị.",
+                "Declare each running service (systemd, Docker, K8s, database, web…), port, version, and config path for easier administration.",
+              )}
+            </p>
+          </div>
+          {editable && (
+            <Button variant="primary" onClick={() => setEditing("new")}>
+              <Icon name="plus" size={14} />
+              {t("Thêm dịch vụ", "Add service")}
+            </Button>
+          )}
+        </div>
+        <div className="profile-card__body gap-3">
+          <div className="cluster">
+            <input
+              className="input !w-[260px] max-w-full"
+              type="search"
+              placeholder={t("Tìm tên dịch vụ, port, đường dẫn…", "Search service, port, path…")}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            <div className="flex flex-wrap items-center gap-1">
+              {(
+                [
+                  ["", t("Tất cả", "All")],
+                  ["running", t("Đang chạy", "Running")],
+                  ["degraded", t("Cảnh báo", "Degraded")],
+                  ["stopped", t("Đã dừng", "Stopped")],
+                ] as const
+              ).map(([key, label]) => (
+                <Button key={key} small active={statusFilter === key} onClick={() => setStatusFilter(key)}>
+                  {label}
+                </Button>
+              ))}
+            </div>
+          </div>
+
+          {visible.length > 0 ? (
+            <div className="overflow-x-auto">
+              <table className="table min-w-[780px]">
+                <thead>
+                  <tr>
+                    <th className="w-[18%]">{t("Tên dịch vụ", "Service")}</th>
+                    <th className="w-[12%]">{t("Loại", "Type")}</th>
+                    <th className="w-[10%]">{t("Phiên bản", "Version")}</th>
+                    <th className="w-[12%]">Port</th>
+                    <th className="w-[12%]">{t("Trạng thái", "Status")}</th>
+                    <th className="w-[20%]">{t("Đường dẫn cấu hình", "Config / Unit path")}</th>
+                    <th>{t("Ghi chú", "Note")}</th>
+                    {editable && <th className="w-[120px] text-right">{t("Thao tác", "Actions")}</th>}
+                  </tr>
+                </thead>
+                <tbody>
+                  {visible.map((svc, idx) => (
+                    <tr key={svc.id ?? `${svc.name}-${idx}`}>
+                      <th className="font-semibold">{svc.name}</th>
+                      <td>
+                        <span className="tag">{SERVICE_KIND_LABELS[svc.kind] ?? svc.kind}</span>
+                      </td>
+                      <td className="mono text-muted">{svc.version || "—"}</td>
+                      <td className="mono">
+                        {svc.port ? (
+                          <span className="inline-flex items-center gap-1">
+                            {svc.port}
+                            <CopyButton small value={svc.port} />
+                          </span>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                      <td>
+                        <ServiceStatusBadge status={svc.status} />
+                      </td>
+                      <td className="mono text-muted !whitespace-normal [overflow-wrap:anywhere]">
+                        {svc.config_path ? (
+                          <span className="inline-flex items-center gap-1">
+                            <span>{svc.config_path}</span>
+                            <CopyButton small value={svc.config_path} />
+                          </span>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                      <td className="!whitespace-normal [overflow-wrap:anywhere]">{svc.note || "—"}</td>
+                      {editable && (
+                        <td className="text-right">
+                          <div className="inline-flex items-center gap-1">
+                            <Button small variant="quiet" onClick={() => setEditing(svc)}>
+                              <Icon name="edit" size={13} />
+                            </Button>
+                            {svc.id && (
+                              <ActionButton
+                                small
+                                variant="danger"
+                                ask={t(`Xóa dịch vụ ${svc.name}?`, `Delete service ${svc.name}?`)}
+                                action={async () => {
+                                  await api("DELETE", `/servers/${server.id}/services/${svc.id}`);
+                                  await refresh();
+                                  toast(t(`Đã xóa ${svc.name}`, `Deleted ${svc.name}`));
+                                }}
+                              >
+                                <Icon name="trash" size={13} />
+                              </ActionButton>
+                            )}
+                          </div>
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <Empty
+              title={
+                running_services.length
+                  ? t("Không có dịch vụ nào khớp bộ lọc", "No services match your filter")
+                  : t("Chưa khai báo dịch vụ nào", "No services declared yet")
+              }
+            >
+              {editable && !running_services.length && (
+                <Button variant="primary" onClick={() => setEditing("new")}>
+                  <Icon name="plus" size={14} />
+                  {t("Thêm dịch vụ đầu tiên", "Add first service")}
+                </Button>
+              )}
+            </Empty>
+          )}
+        </div>
+      </section>
+
+      {editing && (
+        <ServiceDialog
+          serverId={server.id}
+          service={editing === "new" ? null : editing}
+          onClose={() => setEditing(null)}
+          onSaved={async () => {
+            await refresh();
+            setEditing(null);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function ServiceDialog({
+  serverId,
+  service,
+  onClose,
+  onSaved,
+}: {
+  serverId: string;
+  service: ServerService | null;
+  onClose: () => void;
+  onSaved: () => Promise<void>;
+}) {
+  const t = useT();
+  const [name, setName] = useState(service?.name ?? "");
+  const [kind, setKind] = useState<ServerServiceKind>(service?.kind ?? "systemd");
+  const [version, setVersion] = useState(service?.version ?? "");
+  const [port, setPort] = useState(service?.port ?? "");
+  const [status, setStatus] = useState<ServerServiceStatus>(service?.status ?? "running");
+  const [configPath, setConfigPath] = useState(service?.config_path ?? "");
+  const [note, setNote] = useState(service?.note ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    const payload: ServerService = {
+      name: name.trim(),
+      kind,
+      version: version.trim(),
+      port: port.trim(),
+      status,
+      config_path: configPath.trim(),
+      note: note.trim(),
+    };
+    try {
+      if (service?.id) {
+        await api("PATCH", `/servers/${serverId}/services/${service.id}`, payload);
+        toast(t(`Đã cập nhật ${payload.name}`, `Updated ${payload.name}`));
+      } else {
+        await api("POST", `/servers/${serverId}/services`, payload);
+        toast(t(`Đã thêm ${payload.name}`, `Added ${payload.name}`));
+      }
+      await onSaved();
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog title={service ? t("Sửa dịch vụ", "Edit service") : t("Thêm dịch vụ chạy trên server", "Add running service")} onClose={onClose}>
+      <form className="flex flex-col gap-3.5" onSubmit={(e) => void submit(e)}>
+        <ErrorMessage error={error} />
+        <Field
+          label={t("Tên dịch vụ", "Service name")}
+          name="name"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder={t("vd: nginx, postgresql, redis, api-gateway…", "e.g. nginx, postgresql, redis, api-gateway…")}
+          required
+          autoFocus
+          maxLength={120}
+        />
+        <div className="form-grid">
+          <div className="form-field">
+            <label>{t("Loại", "Type")}</label>
+            <Dropdown
+              value={kind}
+              options={(Object.keys(SERVICE_KIND_LABELS) as ServerServiceKind[]).map((k) => ({
+                value: k,
+                label: SERVICE_KIND_LABELS[k],
+              }))}
+              onChange={(v) => setKind(v as ServerServiceKind)}
+            />
+          </div>
+          <div className="form-field">
+            <label>{t("Trạng thái", "Status")}</label>
+            <Dropdown
+              value={status}
+              options={[
+                { value: "running", label: t("Đang chạy", "Running") },
+                { value: "degraded", label: t("Cảnh báo", "Degraded") },
+                { value: "stopped", label: t("Đã dừng", "Stopped") },
+              ]}
+              onChange={(v) => setStatus(v as ServerServiceStatus)}
+            />
+          </div>
+        </div>
+        <div className="form-grid">
+          <Field label={t("Phiên bản", "Version")} name="version" className="mono" value={version} onChange={(e) => setVersion(e.target.value)} placeholder="vd: 1.24, 17.2, v2.4" maxLength={80} />
+          <Field label="Port" name="port" className="mono" value={port} onChange={(e) => setPort(e.target.value)} placeholder="vd: 80/443, 5432, 8080" maxLength={80} />
+        </div>
+        <Field
+          label={t("Đường dẫn cấu hình / Unit / Compose", "Config / Unit / Compose path")}
+          name="config_path"
+          className="mono"
+          value={configPath}
+          onChange={(e) => setConfigPath(e.target.value)}
+          placeholder="vd: /etc/nginx/nginx.conf hoặc /opt/app/docker-compose.yml"
+          maxLength={400}
+        />
+        <TextField label={t("Ghi chú vận hành", "Operational note")} name="note" value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} placeholder={t("Lệnh restart, đường dẫn log, phụ thuộc…", "Restart command, log path, notes…")} />
+        <div className="cluster pt-1">
+          <Button type="submit" variant="primary" disabled={busy}>
+            {busy ? t("Đang lưu…", "Saving…") : t("Lưu dịch vụ", "Save service")}
+          </Button>
+          <Button disabled={busy} onClick={onClose}>
+            {t("Hủy", "Cancel")}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
   );
 }
 

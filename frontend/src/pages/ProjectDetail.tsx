@@ -353,6 +353,7 @@ export function ProjectDetail() {
                         ["PM", project.pm, project.pm_id],
                         [t("BO hạ tầng", "Infra BO"), project.bo, project.bo_id],
                         [t("BO ứng dụng", "App BO"), project.app_bo, project.app_bo_id],
+                        [t("Dev triển khai", "Deployment dev"), project.deploy_dev, project.deploy_dev_id],
                       ] as const
                     ).map(([label, val, contactId]) => (
                       <div key={label} className="min-w-0">

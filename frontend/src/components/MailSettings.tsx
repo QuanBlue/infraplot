@@ -1,171 +1,147 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { Mail, Send } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { History, Mail, Send } from "lucide-react";
 import { api } from "../api/client";
 import { useAccounts } from "../api/queries";
-import type { AlertSettings, Mailbox, MailLog, MailSecurity } from "../api/types";
-import { dateTime, matches } from "../lib/format";
+import type { AlertSettings, Mailbox, MailSecurity } from "../api/types";
 import { useT } from "../lib/i18n";
 import { useMe } from "../me";
+import { MailLogsView, useMailLogs } from "./MailLogs";
 import { toast } from "./toast";
 import { ActionButton, Button, Dialog, Empty, Field, Form, Loaded, SelectField, Status } from "./ui";
 
 export function MailSettings() {
   const t = useT();
+  const client = useQueryClient();
   const accounts = useAccounts();
   const { user } = useMe();
   const boxes = useQuery({ queryKey: ["mailboxes"], queryFn: () => api<Mailbox[]>("GET", "/mail/boxes") });
-  const logs = useQuery({ queryKey: ["mail-logs"], queryFn: () => api<MailLog[]>("GET", "/mail/logs"), refetchInterval: 15000 });
+  const logs = useMailLogs(true);
   const legacy = useQuery({ queryKey: ["alert-settings"], queryFn: () => api<AlertSettings>("GET", "/settings/alerts") });
+  const [section, setSection] = useState<"mailboxes" | "logs">("mailboxes");
   const [editing, setEditing] = useState<Mailbox | "new" | null>(null);
-  const [filter, setFilter] = useState("");
-  const kinds: Record<string, string> = {
-    account_created: t("Cấp tài khoản", "Account created"),
-    password_reset: t("Mật khẩu tạm", "Temporary password"),
-    request: t("Yêu cầu tài khoản", "Account request"),
-    test: t("Thư thử", "Test message"),
-    otp: "OTP",
-    project_role: t("Vai trò dự án", "Project role"),
-    project_removed: t("Gỡ thành viên", "Member removed"),
-    handover: t("Bàn giao", "Handover"),
-    returned: t("Thu hồi", "Return"),
-    vulnerability: t("Lỗ hổng", "Vulnerability"),
-    comment: t("Bình luận", "Comment"),
-    domain_due: t("Hết hạn tên miền / SSL", "Domain / SSL expiry"),
-    domain_soon: t("Nhắc hạn tên miền / SSL", "Domain / SSL reminder"),
-    sla_due: t("Đến hạn SLA", "SLA due"),
-    sla_soon: t("Nhắc hạn SLA", "SLA reminder"),
-    warranty_due: t("Hết bảo hành", "Warranty expired"),
-    warranty_soon: t("Nhắc hạn bảo hành", "Warranty reminder"),
-  };
   const admins = accounts.data?.filter((a) => a.active && a.role !== "user") ?? [];
   const admin = (id: string) => admins.find((a) => a.id === id);
+
   return (
     <Loaded query={boxes}>
       {(rows) => (
-        <>
-          <div className="cluster">
-            <div className="min-w-0 flex-1">
-              <h2>{t("Hộp thư gửi", "Outgoing mailboxes")}</h2>
-              <p className="text-muted">
-                {t(
-                  "Mật khẩu tạm gửi từ hộp thư của admin thao tác. Nếu không có, dùng hộp thư mặc định.",
-                  "Temporary passwords use the acting admin’s mailbox or the default if unavailable.",
-                )}
-              </p>
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 md:grid md:grid-cols-[204px_minmax(0,1fr)]">
+          <nav className="subnav self-start max-w-full" aria-label={t("Mục cấu hình email", "Email sections")}>
+            <div className="subnav-group">
+              <div className="subnav-group__label">{t("Email", "Email")}</div>
+              <button
+                type="button"
+                aria-current={section === "mailboxes" ? "page" : undefined}
+                className={`subnav-item ${section === "mailboxes" ? "is-active" : ""}`}
+                onClick={() => setSection("mailboxes")}
+              >
+                <Mail size={15} />
+                <span className="min-w-0 flex-1 truncate whitespace-nowrap">{t("Hộp thư gửi", "Mailboxes")}</span>
+                <span className="subnav-item__count">{rows.length}</span>
+              </button>
+              <button
+                type="button"
+                aria-current={section === "logs" ? "page" : undefined}
+                className={`subnav-item ${section === "logs" ? "is-active" : ""}`}
+                onClick={() => setSection("logs")}
+              >
+                <History size={15} />
+                <span className="min-w-0 flex-1 truncate whitespace-nowrap">{t("Email đã gửi", "Sent emails")}</span>
+                <span className="subnav-item__count">{logs.data?.length ?? 0}</span>
+              </button>
             </div>
-            <Button variant="primary" onClick={() => setEditing("new")}>
-              {t("Thêm hộp thư", "Add mailbox")}
-            </Button>
-          </div>
-          {!rows.some((b) => b.is_default && admin(b.user_id)) && (
-            <p className="notice">
-              {t(
-                "Chọn một hộp thư mặc định để bật OTP email, thông báo và nhắc hạn.",
-                "Select a default mailbox to enable email OTP, notifications and reminders.",
-              )}
-            </p>
-          )}
-          <div className="grid shrink-0 gap-3 lg:grid-cols-2">
-            {rows.map((b) => (
-              <section className="profile-card" key={b.id}>
-                <div className="profile-card__head flex-wrap">
-                  <Mail size={18} />
-                  <div className="min-w-0 flex-1 break-all">
-                    <h2>{b.config.email}</h2>
-                    <p>{admin(b.user_id)?.name ?? t("Admin không hoạt động", "Inactive admin")}</p>
-                  </div>
-                  {b.is_default && <span className="tag">{t("Mặc định", "Default")}</span>}
-                  <Status tone={b.enabled && admin(b.user_id) ? "ok" : "off"}>
-                    {b.enabled && admin(b.user_id) ? t("Bật", "On") : t("Tắt", "Off")}
-                  </Status>
-                </div>
-                <div className="profile-card__body flex flex-col gap-3">
-                  <p className="mono break-all">
-                    {b.config.host}:{b.config.port} · {b.config.security.toUpperCase()}
+          </nav>
+
+          {section === "mailboxes" ? (
+            <div className="scroll-hover flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto pr-1">
+              <div className="cluster">
+                <div className="min-w-0 flex-1">
+                  <h2>{t("Hộp thư gửi", "Outgoing mailboxes")}</h2>
+                  <p className="text-muted">
+                    {t(
+                      "Mật khẩu tạm gửi từ hộp thư của admin thao tác. Nếu không có, dùng hộp thư mặc định.",
+                      "Temporary passwords use the acting admin’s mailbox or the default if unavailable.",
+                    )}
                   </p>
-                  <div className="cluster">
-                    <ActionButton
-                      title={user.email}
-                      action={async () => {
-                        try {
-                          await api("POST", `/mail/boxes/${b.id}/test`);
-                          toast(t(`Đã gửi thư thử tới ${user.email}`, `Sent test to ${user.email}`));
-                        } finally {
-                          await logs.refetch();
-                        }
-                      }}
-                    >
-                      <Send size={14} />
-                      {t("Gửi thử cho tôi", "Send me a test")}
-                    </ActionButton>
-                    <Button onClick={() => setEditing(b)}>{t("Chỉnh sửa", "Edit")}</Button>
-                    <ActionButton
-                      variant="danger"
-                      ask={t("Xóa cấu hình hộp thư này?", "Delete this mailbox configuration?")}
-                      action={async () => {
-                        await api("DELETE", `/mail/boxes/${b.id}`);
-                        await boxes.refetch();
-                      }}
-                    >
-                      {t("Xóa", "Delete")}
-                    </ActionButton>
-                  </div>
                 </div>
-              </section>
-            ))}
-          </div>
-          <div className="cluster">
-            <h2 className="flex-1">{t("100 thư gần nhất", "Last 100 messages")}</h2>
-            <input
-              className="input !w-52"
-              aria-label={t("Lọc nhật ký", "Filter logs")}
-              placeholder={t("Người nhận, loại thư…", "Recipient, type…")}
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-            />
-            <Button onClick={() => void logs.refetch()}>{t("Làm mới", "Refresh")}</Button>
-          </div>
-          <Loaded query={logs}>
-            {(entries) =>
-              entries.length ? (
-                <div className="overflow-x-auto shrink-0">
-                  <table className="table">
-                    <thead>
-                      <tr>
-                        {[
-                          t("Thời gian", "Time"),
-                          t("Loại thư", "Type"),
-                          t("Hộp thư gửi", "Sender"),
-                          t("Người nhận", "Recipient"),
-                          t("Kết quả", "Result"),
-                        ].map((h) => (
-                          <th key={h}>{h}</th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {entries
-                        .filter((e) => matches(filter, e.recipient, kinds[e.kind] ?? e.kind, e.error ?? ""))
-                        .map((e) => (
-                          <tr key={e.id}>
-                            <td>{dateTime(e.created_at)}</td>
-                            <td>{kinds[e.kind] ?? e.kind}</td>
-                            <td>{rows.find((b) => b.id === e.mailbox_id)?.config.email ?? "—"}</td>
-                            <td>{e.recipient}</td>
-                            <td>
-                              <Status tone={e.error ? "error" : "ok"}>{e.error ?? t("Đã gửi", "Sent")}</Status>
-                            </td>
-                          </tr>
-                        ))}
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <Empty title={t("Chưa có thư nào", "No messages yet")} />
-              )
-            }
-          </Loaded>
+                <Button variant="primary" onClick={() => setEditing("new")}>
+                  {t("Thêm hộp thư", "Add mailbox")}
+                </Button>
+              </div>
+              {!rows.some((b) => b.is_default && admin(b.user_id)) && (
+                <p className="notice">
+                  {t(
+                    "Chọn một hộp thư mặc định để bật OTP email, thông báo và nhắc hạn.",
+                    "Select a default mailbox to enable email OTP, notifications and reminders.",
+                  )}
+                </p>
+              )}
+              <div className="grid shrink-0 gap-3 lg:grid-cols-2">
+                {rows.map((b) => (
+                  <section className="profile-card" key={b.id}>
+                    <div className="profile-card__head flex-wrap">
+                      <Mail size={18} />
+                      <div className="min-w-0 flex-1 break-all">
+                        <h2>{b.config.email}</h2>
+                        <p>{admin(b.user_id)?.name ?? t("Admin không hoạt động", "Inactive admin")}</p>
+                      </div>
+                      {b.is_default && <span className="tag">{t("Mặc định", "Default")}</span>}
+                      <Status tone={b.enabled && admin(b.user_id) ? "ok" : "off"}>
+                        {b.enabled && admin(b.user_id) ? t("Bật", "On") : t("Tắt", "Off")}
+                      </Status>
+                    </div>
+                    <div className="profile-card__body flex flex-col gap-3">
+                      <p className="mono break-all">
+                        {b.config.host}:{b.config.port} · {b.config.security.toUpperCase()}
+                      </p>
+                      <div className="cluster">
+                        <ActionButton
+                          title={user.email}
+                          action={async () => {
+                            try {
+                              await api("POST", `/mail/boxes/${b.id}/test`);
+                              toast(t(`Đã gửi thư thử tới ${user.email}`, `Sent test to ${user.email}`));
+                            } finally {
+                              await client.invalidateQueries({ queryKey: ["mail-logs"] });
+                            }
+                          }}
+                        >
+                          <Send size={14} />
+                          {t("Gửi thử cho tôi", "Send me a test")}
+                        </ActionButton>
+                        <Button onClick={() => setEditing(b)}>{t("Chỉnh sửa", "Edit")}</Button>
+                        <ActionButton
+                          variant="danger"
+                          ask={t("Xóa cấu hình hộp thư này?", "Delete this mailbox configuration?")}
+                          action={async () => {
+                            await api("DELETE", `/mail/boxes/${b.id}`);
+                            await boxes.refetch();
+                          }}
+                        >
+                          {t("Xóa", "Delete")}
+                        </ActionButton>
+                      </div>
+                    </div>
+                  </section>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
+              <div>
+                <h2>{t("Email đã gửi", "Sent emails")}</h2>
+                <p className="text-muted">
+                  {t(
+                    "Theo dõi toàn bộ thư đã gửi, nơi nhận của từng yêu cầu và lỗi chuyển phát SMTP nếu có.",
+                    "Inspect every sent message, request recipients, and SMTP delivery errors.",
+                  )}
+                </p>
+              </div>
+              <MailLogsView senderOptions={rows.map((b) => b.config.email)} />
+            </div>
+          )}
+
           {editing && (
             <MailboxEditor
               box={editing === "new" ? undefined : editing}
@@ -179,7 +155,7 @@ export function MailSettings() {
               }}
             />
           )}
-        </>
+        </div>
       )}
     </Loaded>
   );

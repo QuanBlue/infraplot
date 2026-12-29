@@ -34,26 +34,59 @@ pub fn routes() -> Router<AppState> {
 #[serde(rename_all = "snake_case")]
 #[ts(export, export_to = "types.ts")]
 pub enum Dataset {
+    Projects,
     Servers,
+    ServerServices,
+    Domains,
+    Firewall,
     Ips,
     Assets,
+    Contacts,
     Issues,
     Vulnerabilities,
 }
 
 impl Dataset {
-    const ALL: [Self; 5] =
-        [Self::Servers, Self::Ips, Self::Assets, Self::Issues, Self::Vulnerabilities];
+    const ALL: [Self; 10] = [
+        Self::Projects,
+        Self::Servers,
+        Self::ServerServices,
+        Self::Domains,
+        Self::Firewall,
+        Self::Ips,
+        Self::Assets,
+        Self::Contacts,
+        Self::Issues,
+        Self::Vulnerabilities,
+    ];
 
     /// Every column a report may contain, with its usual title.
     fn fields(self) -> &'static [(&'static str, &'static str)] {
         match self {
+            Self::Projects => &[
+                ("code", "Mã dự án"),
+                ("name", "Tên dự án"),
+                ("category", "Nhóm dự án"),
+                ("summary", "Mô tả ngắn"),
+                ("owner", "Owner"),
+                ("pm", "PM"),
+                ("bo", "BO hạ tầng"),
+                ("app_bo", "BO ứng dụng"),
+                ("deploy_dev", "Dev triển khai"),
+                ("servers", "Số server"),
+                ("domains", "Số tên miền"),
+                ("maps", "Số sơ đồ"),
+                ("archived", "Đã lưu trữ"),
+                ("updated_at", "Cập nhật"),
+            ],
             Self::Servers => &[
                 ("name", "Tên server"),
                 ("vmid", "VMID"),
                 ("source", "Nguồn"),
                 ("project", "Mã dự án"),
                 ("project_name", "Tên dự án"),
+                ("server_group_name", "Nhóm server"),
+                ("vpc_name", "VPC"),
                 ("owner", "Owner"),
                 ("bo", "BO"),
                 ("role", "Chức năng"),
@@ -80,6 +113,53 @@ impl Dataset {
                 ("reviewed_at", "Rà soát lần cuối"),
                 ("review_due", "Hạn rà soát"),
             ],
+            Self::ServerServices => &[
+                ("project", "Mã dự án"),
+                ("project_name", "Tên dự án"),
+                ("server_name", "Tên server"),
+                ("primary_ip", "IP chính"),
+                ("environment", "Môi trường"),
+                ("name", "Tên dịch vụ"),
+                ("kind", "Loại dịch vụ"),
+                ("version", "Phiên bản"),
+                ("port", "Port"),
+                ("status", "Trạng thái"),
+                ("config_path", "Đường dẫn cấu hình"),
+                ("note", "Ghi chú"),
+            ],
+            Self::Domains => &[
+                ("kind", "Phân loại"),
+                ("name", "Tên miền / SSL"),
+                ("port", "Port"),
+                ("path", "Subpath"),
+                ("project", "Mã dự án"),
+                ("project_name", "Tên dự án"),
+                ("server", "Server"),
+                ("record_type", "Loại DNS"),
+                ("target", "Đích / Giá trị"),
+                ("provider", "Nhà cung cấp"),
+                ("proxied", "Qua Proxy"),
+                ("zero_trust", "Zero Trust"),
+                ("expires_on", "Ngày hết hạn"),
+                ("auto_renew", "Tự gia hạn"),
+                ("note", "Ghi chú"),
+            ],
+            Self::Firewall => &[
+                ("project", "Mã dự án"),
+                ("project_name", "Tên dự án"),
+                ("direction", "Chiều"),
+                ("action", "Hành động"),
+                ("source", "Nguồn"),
+                ("destination", "Đích"),
+                ("port", "Port"),
+                ("protocol", "Giao thức"),
+                ("nat_public", "NAT Public"),
+                ("nat_private", "NAT Private"),
+                ("ticket", "Mã yêu cầu"),
+                ("requester", "Người yêu cầu"),
+                ("status", "Trạng thái"),
+                ("note", "Ghi chú"),
+            ],
             Self::Ips => &[
                 ("address", "IP"),
                 ("network", "Vùng mạng"),
@@ -88,6 +168,12 @@ impl Dataset {
                 ("server", "Server"),
                 ("project", "Mã dự án"),
                 ("asset", "Thiết bị"),
+                ("contact", "Nhân sự"),
+                ("contact_code", "Mã NV"),
+                ("contact_department", "Phòng ban"),
+                ("contact_active", "Nhân sự hoạt động"),
+                ("mac", "MAC"),
+                ("external_id", "External ID"),
                 ("is_primary", "IP chính"),
                 ("note", "Ghi chú"),
             ],
@@ -105,6 +191,16 @@ impl Dataset {
                 ("supplier", "Nhà cung cấp"),
                 ("warranty_until", "Bảo hành đến"),
                 ("note", "Ghi chú"),
+            ],
+            Self::Contacts => &[
+                ("employee_code", "Mã NV"),
+                ("username", "Tài khoản"),
+                ("name", "Họ và tên"),
+                ("kind", "Loại"),
+                ("email", "Email"),
+                ("phone", "Điện thoại"),
+                ("department", "Phòng ban"),
+                ("active", "Đang làm việc"),
             ],
             Self::Vulnerabilities => &[
                 ("code", "Mã lỗ hổng"),
@@ -160,12 +256,31 @@ impl Dataset {
         }
     }
 
-    /// Everyone may report on servers and issues; the query keeps only visible projects.
+    /// Everyone may report on projects, servers, services, domains, firewall and issues;
+    /// each query restricts results to projects the user may see.
     fn check(self, user: &User) -> ApiResult<()> {
         match self {
-            Self::Servers | Self::Issues | Self::Vulnerabilities => Ok(()),
+            Self::Projects
+            | Self::Servers
+            | Self::ServerServices
+            | Self::Domains
+            | Self::Firewall
+            | Self::Issues
+            | Self::Vulnerabilities => Ok(()),
             Self::Ips => user.require(Permission::NetworksView),
             Self::Assets => user.require(Permission::AssetsView),
+            Self::Contacts => {
+                if user.has_any_project_editor() {
+                    Ok(())
+                } else {
+                    user.require_any(&[
+                        Permission::ProjectsView,
+                        Permission::ServersEdit,
+                        Permission::AssetsView,
+                        Permission::ReportsEdit,
+                    ])
+                }
+            }
         }
     }
 
@@ -176,8 +291,43 @@ impl Dataset {
             Self::Vulnerabilities => {
                 return vulnerabilities::report_rows(state, user, &Default::default()).await;
             }
+            Self::ServerServices => {
+                let list = crate::servers::all_services(state, user).await?;
+                return Ok(list
+                    .into_iter()
+                    .filter_map(|row| match serde_json::to_value(row).ok()? {
+                        Value::Object(map) => Some(map),
+                        _ => None,
+                    })
+                    .collect());
+            }
+            Self::Projects => {
+                "SELECT to_jsonb(rec) FROM (SELECT p.*, o.name AS owner, b.name AS bo, pm.name AS pm,
+                        ab.name AS app_bo, dd.name AS deploy_dev,
+                        (SELECT count(*) FROM servers s WHERE s.project_id = p.id AND s.status <> 'retired') AS servers,
+                        (SELECT count(*) FROM domains d WHERE d.project_id = p.id AND d.kind = 'domain') AS domains,
+                        (SELECT count(*) FROM maps WHERE project_id = p.id AND NOT archived) AS maps
+                 FROM projects p
+                 LEFT JOIN contacts o ON o.id = p.owner_id
+                 LEFT JOIN contacts b ON b.id = p.bo_id
+                 LEFT JOIN contacts pm ON pm.id = p.pm_id
+                 LEFT JOIN contacts ab ON ab.id = p.app_bo_id
+                 LEFT JOIN contacts dd ON dd.id = p.deploy_dev_id
+                 WHERE ($1 OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = $2))
+                   AND $3 IS NOT NULL) rec"
+            }
             Self::Servers => {
                 "SELECT to_jsonb(r) FROM server_rows r WHERE ($1 OR project_id IN
+                    (SELECT project_id FROM project_members WHERE user_id = $2))
+                    AND $3 IS NOT NULL"
+            }
+            Self::Domains => {
+                "SELECT to_jsonb(r) FROM domain_rows r WHERE ($1 OR project_id IS NULL OR project_id IN
+                    (SELECT project_id FROM project_members WHERE user_id = $2))
+                    AND $3 IS NOT NULL"
+            }
+            Self::Firewall => {
+                "SELECT to_jsonb(r) FROM firewall_rows r WHERE ($1 OR project_id IN
                     (SELECT project_id FROM project_members WHERE user_id = $2))
                     AND $3 IS NOT NULL"
             }
@@ -189,6 +339,13 @@ impl Dataset {
             Self::Assets => {
                 "SELECT to_jsonb(r) FROM asset_rows r
                  WHERE $1 IS NOT NULL AND $2 IS NOT NULL AND $3"
+            }
+            Self::Contacts => {
+                "SELECT to_jsonb(r) FROM (
+                    SELECT id, kind, employee_code, username, name, email, phone, department, active
+                    FROM contacts
+                    WHERE $1 IS NOT NULL AND $2 IS NOT NULL AND $3 IS NOT NULL
+                 ) r"
             }
             Self::Issues => {
                 // Keep the original view and authorization predicate. Inactive contact
@@ -226,13 +383,60 @@ impl Dataset {
 
         let mut out: Vec<Map<String, Value>> = Vec::with_capacity(raw_rows.len());
         match self {
-            Self::Vulnerabilities => unreachable!("returned above"),
+            Self::Vulnerabilities | Self::ServerServices => unreachable!("returned above"),
+            Self::Projects => {
+                out = state.cipher.decode_all("projects", raw_rows)?;
+                let display_names =
+                    crate::directory::contact_display_names(&state.db, &state.cipher).await?;
+                for row in &mut out {
+                    for (id_key, name_key) in [
+                        ("owner_id", "owner"),
+                        ("pm_id", "pm"),
+                        ("bo_id", "bo"),
+                        ("app_bo_id", "app_bo"),
+                        ("deploy_dev_id", "deploy_dev"),
+                    ] {
+                        if let Some(cid) = row
+                            .get(id_key)
+                            .and_then(Value::as_str)
+                            .and_then(|s| Uuid::parse_str(s).ok())
+                            && let Some(full) = display_names.get(&cid)
+                        {
+                            row.insert(name_key.into(), Value::String(full.clone()));
+                        }
+                    }
+                }
+                out.sort_by_cached_key(|m| {
+                    (
+                        m["archived"].as_bool().unwrap_or(false),
+                        m["name"].as_str().unwrap_or_default().to_lowercase(),
+                    )
+                });
+            }
             Self::Servers => {
                 out = state.cipher.decode_all("servers", raw_rows)?;
                 out.sort_by_cached_key(|m| {
                     (
                         m["project"].as_str().unwrap_or_default().to_owned(),
                         m["name"].as_str().unwrap_or_default().to_lowercase(),
+                    )
+                });
+            }
+            Self::Domains => {
+                out = state.cipher.decode_all("domains", raw_rows)?;
+                out.sort_by_cached_key(|m| {
+                    (
+                        m["kind"].as_str().unwrap_or_default().to_owned(),
+                        m["name"].as_str().unwrap_or_default().to_lowercase(),
+                    )
+                });
+            }
+            Self::Firewall => {
+                out = state.cipher.decode_all("firewall_rules", raw_rows)?;
+                out.sort_by_cached_key(|m| {
+                    (
+                        m["project"].as_str().unwrap_or_default().to_owned(),
+                        m["destination"].as_str().unwrap_or_default().to_lowercase(),
                     )
                 });
             }
@@ -243,6 +447,10 @@ impl Dataset {
             Self::Assets => {
                 out = state.cipher.decode_all("assets", raw_rows)?;
                 out.sort_by_cached_key(|m| m["tag"].as_str().unwrap_or_default().to_lowercase());
+            }
+            Self::Contacts => {
+                out = state.cipher.decode_all("contacts", raw_rows)?;
+                out.sort_by_cached_key(|m| m["name"].as_str().unwrap_or_default().to_lowercase());
             }
             Self::Issues => {
                 for raw in raw_rows {
@@ -474,8 +682,35 @@ fn show(field: &str, value: Option<&Value>) -> String {
             ("status", "in_use") => "Đang dùng",
             ("status", "repair") => "Đang sửa",
             ("status", "lost") => "Thất lạc",
+            ("status", "running") => "Đang chạy",
+            ("status", "stopped") => "Đã dừng",
+            ("status", "degraded") => "Cảnh báo",
+            ("status", "requested") => "Đang yêu cầu",
+            ("status", "disabled") => "Đã tắt",
+            ("kind", "domain") => "Tên miền",
+            ("kind", "ssl") => "Chứng chỉ SSL",
+            ("kind", "license") => "Bản quyền",
+            ("kind", "person") => "Nhân sự",
+            ("kind", "team") => "Nhóm",
+            ("kind", "systemd") => "Systemd",
+            ("kind", "docker") => "Docker",
+            ("kind", "k8s") => "Kubernetes",
+            ("kind", "pm2") => "PM2",
+            ("kind", "supervisor") => "Supervisor",
+            ("kind", "web") => "Web / Proxy",
+            ("kind", "database") => "Database",
+            ("kind", "queue") => "Queue / MQ",
+            ("kind", "cache") => "Cache",
+            ("kind", "monitoring") => "Giám sát",
+            ("kind", "binary") => "Binary / App",
+            ("kind", "other") => "Khác",
+            ("direction", "inbound") => "Vào (Inbound)",
+            ("direction", "outbound") => "Ra (Outbound)",
+            ("action", "allow") => "Cho phép",
+            ("action", "deny") => "Chặn",
             ("used_by" | "entity", "server") => "Server",
             ("used_by" | "entity", "asset") => "Thiết bị",
+            ("used_by", "contact") => "Nhân sự",
             ("used_by", "reserved") => "Giữ chỗ",
             ("entity", "vulnerability") => "Lỗ hổng",
             ("issue", "vuln_overdue") => "Lỗ hổng quá hạn",
@@ -494,7 +729,9 @@ fn show(field: &str, value: Option<&Value>) -> String {
         None | Some(Value::Null) => String::new(),
         Some(Value::Bool(yes)) => if *yes { "Có" } else { "" }.into(),
         // Timestamps are shown as dates.
-        Some(Value::String(s)) if matches!(field, "reviewed_at" | "review_due") => {
+        Some(Value::String(s))
+            if matches!(field, "reviewed_at" | "review_due" | "updated_at" | "created_at") =>
+        {
             s.chars().take(10).collect()
         }
         Some(Value::String(s)) => label(s).map_or_else(|| s.clone(), Into::into),

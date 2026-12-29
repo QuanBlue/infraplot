@@ -1,8 +1,11 @@
 use super::*;
 use crate::{
+    audit::Actor,
     auth::{ClientIp, Role, Throttle},
     users::{self, NewAccount},
 };
+use sqlx::PgConnection;
+use std::collections::HashSet;
 
 #[derive(Serialize, Deserialize, TS, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -58,15 +61,62 @@ fn decode(c: &Cipher, id: Uuid, details: &Value) -> ApiResult<RequestDetails> {
         .map_err(ApiError::internal)
 }
 
+/// Resolves pending account/reset requests that match a manually handled account.
+pub(crate) async fn resolve_matching(
+    cipher: &Cipher,
+    db: &mut PgConnection,
+    actor: Actor<'_>,
+    username: &str,
+    email: &str,
+    reset: bool,
+) -> ApiResult<()> {
+    let rows: Vec<(Uuid, Value)> = sqlx::query_as(
+        "SELECT id, details FROM account_requests WHERE status='pending' FOR UPDATE",
+    )
+    .fetch_all(&mut *db)
+    .await?;
+    let expected = if reset { RequestKind::PasswordReset } else { RequestKind::Account };
+    let handled_by = actor.map(|u| u.id);
+    for (id, details) in rows {
+        let d = decode(cipher, id, &details)?;
+        if d.kind != expected {
+            continue;
+        }
+        if !d.username.eq_ignore_ascii_case(username) && !d.email.eq_ignore_ascii_case(email) {
+            continue;
+        }
+        sqlx::query(
+            "UPDATE account_requests SET status='approved',handled_at=now(),handled_by=$2 WHERE id=$1",
+        )
+        .bind(id)
+        .bind(handled_by)
+        .execute(&mut *db)
+        .await?;
+        audit::record(
+            cipher,
+            db,
+            actor,
+            "approved",
+            "account_request",
+            id,
+            json!({"kind": d.kind, "auto": true}),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
 pub(super) async fn list(
     user: User,
     State(state): State<AppState>,
 ) -> ApiResult<Json<Vec<AccountRequest>>> {
     user.require_admin()?;
-    let rows=sqlx::query_as::<_,(Uuid,DateTime<Utc>,String,Value)>(
-        "SELECT id,created_at,status,details FROM account_requests ORDER BY (status='pending') DESC,created_at DESC LIMIT 200")
-        .fetch_all(&state.db).await?;
-    let mut items = Vec::new();
+    let rows = sqlx::query_as::<_, (Uuid, DateTime<Utc>, String, Value)>(
+        "SELECT id,created_at,status,details FROM account_requests ORDER BY (status='pending') DESC,created_at DESC LIMIT 200",
+    )
+    .fetch_all(&state.db)
+    .await?;
+    let mut items = Vec::with_capacity(rows.len());
     for (id, created_at, status, details) in rows {
         items.push(AccountRequest {
             id,
@@ -74,6 +124,38 @@ pub(super) async fn list(
             status,
             details: decode(&state.cipher, id, &details)?,
         });
+    }
+    if items.iter().any(|r| r.status == "pending" && r.details.kind == RequestKind::Account) {
+        let existing: Vec<(String, String)> =
+            sqlx::query_as("SELECT lower(username), lower(email) FROM users")
+                .fetch_all(&state.db)
+                .await?;
+        let mut usernames = HashSet::with_capacity(existing.len());
+        let mut emails = HashSet::with_capacity(existing.len());
+        for (u, e) in existing {
+            usernames.insert(u);
+            emails.insert(e);
+        }
+        let mut reconciled = false;
+        for item in &mut items {
+            if item.status == "pending"
+                && item.details.kind == RequestKind::Account
+                && (usernames.contains(&item.details.username.to_lowercase())
+                    || emails.contains(&item.details.email.to_lowercase()))
+            {
+                sqlx::query(
+                    "UPDATE account_requests SET status='approved',handled_at=now() WHERE id=$1 AND status='pending'",
+                )
+                .bind(item.id)
+                .execute(&state.db)
+                .await?;
+                item.status = "approved".into();
+                reconciled = true;
+            }
+        }
+        if reconciled {
+            items.sort_by_key(|r| (r.status != "pending", std::cmp::Reverse(r.created_at)));
+        }
     }
     Ok(Json(items))
 }
@@ -100,6 +182,8 @@ pub(super) async fn review(
     .ok_or(ApiError::Stale)?;
     let d = decode(&state.cipher, id, &details)?;
     let reset = d.kind == RequestKind::PasswordReset;
+    let req_username = d.username.clone();
+    let req_email = d.email.clone();
     let issued = if !input.approve {
         None
     } else if reset {
@@ -154,6 +238,10 @@ pub(super) async fn review(
         json!({"kind":d.kind}),
     )
     .await?;
+    if input.approve {
+        resolve_matching(&state.cipher, &mut tx, Some(&user), &req_username, &req_email, reset)
+            .await?;
+    }
     tx.commit().await?;
     Ok(Json(match issued {
         Some(a) => Some(credentials(&state, &user, a, reset).await),

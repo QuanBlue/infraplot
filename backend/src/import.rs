@@ -210,11 +210,13 @@ impl Row<'_> {
                 let contact = crate::directory::Contact {
                     kind: crate::directory::ContactKind::Person,
                     employee_code: String::new(),
+                    username: email.split('@').next().unwrap_or("").to_string(),
                     name: name.clone(),
                     email,
                     phone: String::new(),
                     department: String::new(),
                     active: true,
+                    avatar_version: 0,
                 };
                 crate::crud::insert(
                     self.cipher,
@@ -378,6 +380,7 @@ async fn server(user: &User, mut row: Row<'_>) -> ApiResult<()> {
         ips,
         ports: ports(row.get("ports"))?,
         disks: Vec::new(),
+        running_services: Vec::new(),
         depends_on: Vec::new(),
     };
     servers::save(row.cipher, row.db, user, None, input).await?;

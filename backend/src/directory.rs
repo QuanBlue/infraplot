@@ -92,7 +92,7 @@ impl Resource for Contact {
         "contact",
         "contacts",
         "kind, employee_code, username, name, email, phone, department, active, name_email_bidx, name_bidx, email_bidx",
-        "SELECT to_jsonb(r) FROM (SELECT id, kind, employee_code, username, name, email, phone, department, active, avatar_version, version, created_at, updated_at FROM contacts) r",
+        "SELECT to_jsonb(r) FROM (SELECT id, kind, employee_code, username, name, email, phone, department, active, avatar_version, version FROM contacts) r",
         ("name", "Đã có người hoặc nhóm này với cùng email.")
     );
     fn may_view(user: &User) -> ApiResult<()> {
@@ -408,14 +408,13 @@ async fn put_contact_avatar_original(
     }
     let mime = detect_image_mime(&bytes, false)
         .ok_or_else(|| ApiError::invalid("avatar", "Chỉ hỗ trợ ảnh PNG, JPG, WebP hoặc GIF."))?;
-    let updated = sqlx::query(
-        "UPDATE contacts SET avatar_original = $2, avatar_mime = $3, updated_at = now() WHERE id = $1",
-    )
-    .bind(id)
-    .bind(state.cipher.encrypt(&format!("contacts.avatar_original:{id}"), &bytes)?)
-    .bind(state.cipher.encrypt_text(&format!("contacts.avatar_mime:{id}"), mime)?)
-    .execute(&state.db)
-    .await?;
+    let updated =
+        sqlx::query("UPDATE contacts SET avatar_original = $2, avatar_mime = $3 WHERE id = $1")
+            .bind(id)
+            .bind(state.cipher.encrypt(&format!("contacts.avatar_original:{id}"), &bytes)?)
+            .bind(state.cipher.encrypt_text(&format!("contacts.avatar_mime:{id}"), mime)?)
+            .execute(&state.db)
+            .await?;
     if updated.rows_affected() == 0 {
         return Err(ApiError::NotFound);
     }
@@ -445,7 +444,7 @@ async fn put_contact_avatar_cropped(
     }
     let version: i32 = sqlx::query_scalar(
         "UPDATE contacts
-         SET avatar_cropped = $2, avatar_crop = $3, avatar_version = avatar_version + 1, updated_at = now()
+         SET avatar_cropped = $2, avatar_crop = $3, avatar_version = avatar_version + 1
          WHERE id = $1
          RETURNING avatar_version",
     )
@@ -466,7 +465,7 @@ async fn delete_contact_avatar(
     sqlx::query(
         "UPDATE contacts
          SET avatar_original = NULL, avatar_mime = NULL, avatar_cropped = NULL,
-             avatar_crop = NULL, avatar_version = 0, updated_at = now()
+             avatar_crop = NULL, avatar_version = 0
          WHERE id = $1",
     )
     .bind(id)

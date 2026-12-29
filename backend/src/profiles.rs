@@ -113,7 +113,7 @@ async fn contacts(
 ) -> ApiResult<Vec<(Uuid, Contact)>> {
     let rows: Vec<(Uuid, Value)> = sqlx::query_as(
         "SELECT id, to_jsonb(r) FROM (
-            SELECT id, kind, employee_code, username, name, email, phone, department, active, avatar_version, version, created_at, updated_at
+            SELECT id, kind, employee_code, username, name, email, phone, department, active, avatar_version, version
             FROM contacts
             WHERE id=$1 OR email_bidx=$2 OR ($3 <> '' AND lower(username)=lower($3))
             ORDER BY kind, active DESC, (avatar_version > 0) DESC, id

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::PgConnection;
 use ts_rs::TS;
+use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 use uuid::Uuid;
 
 use crate::{
@@ -17,6 +18,10 @@ use crate::{
 };
 
 const PAGE_SIZE: i64 = 50;
+#[cfg(not(test))]
+const SCAN_LIMIT: usize = 5_000;
+#[cfg(test)]
+const SCAN_LIMIT: usize = 60;
 
 pub fn routes() -> Router<AppState> {
     Router::new().route("/audit", get(list)).route("/changes", get(server_changes))
@@ -79,6 +84,14 @@ struct Page {
     /// Only the history of one record.
     entity: Option<String>,
     entity_id: Option<String>,
+    action: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+    q: Option<String>,
+    // Optional JSON maps of keys to localized labels matching the search.
+    q_actions: Option<String>,
+    q_entities: Option<String>,
+    q_fields: Option<String>,
 }
 
 #[derive(Serialize, TS)]
@@ -87,6 +100,9 @@ pub struct AuditPage {
     entries: Vec<AuditEntry>,
     #[ts(type = "number | null")]
     next: Option<i64>,
+    scan_limited: bool,
+    /// Timestamp of the cursor row when a bounded search was interrupted.
+    scanned_through: Option<DateTime<Utc>>,
 }
 
 async fn list(
@@ -95,24 +111,148 @@ async fn list(
     Query(page): Query<Page>,
 ) -> ApiResult<Json<AuditPage>> {
     user.require_super_admin()?;
-    let mut entries: Vec<AuditEntry> = sqlx::query_as(
-        "SELECT * FROM audit_log WHERE ($1::bigint IS NULL OR id < $1)
-            AND ($3::text IS NULL OR entity = $3) AND ($4::text IS NULL OR entity_id = $4)
-         ORDER BY id DESC LIMIT $2",
-    )
-    .bind(page.before)
-    .bind(PAGE_SIZE + 1)
-    .bind(page.entity)
-    .bind(page.entity_id)
-    .fetch_all(&state.db)
-    .await?;
-    let more = entries.len() as i64 > PAGE_SIZE;
-    entries.truncate(PAGE_SIZE as usize);
-    for entry in &mut entries {
-        entry.decrypt(&state.cipher)?;
+    let instant = |field, value: Option<&str>| {
+        value
+            .map(|v| {
+                DateTime::parse_from_rfc3339(v)
+                    .map(|dt| dt.to_utc())
+                    .map_err(|_| ApiError::invalid(field, "Thời điểm không hợp lệ."))
+            })
+            .transpose()
+    };
+    let from = instant("from", page.from.as_deref())?;
+    let to = instant("to", page.to.as_deref())?;
+    if matches!((from,to), (Some(start),Some(end)) if start >= end) {
+        return Err(ApiError::invalid("to", "Khoảng thời gian không hợp lệ."));
     }
-    let next = if more { entries.last().map(|entry| entry.id) } else { None };
-    Ok(Json(AuditPage { entries, next }))
+    let raw = page.q.as_deref().unwrap_or_default();
+    if raw.chars().count() > 200 || raw.chars().any(char::is_control) {
+        return Err(ApiError::invalid("q", "Từ khóa không hợp lệ hoặc dài quá 200 ký tự."));
+    }
+    let q = fold(raw.trim());
+    let labels = SearchLabels::parse(&page)?;
+    let mut before = page.before;
+    let mut entries = Vec::new();
+    // One extra row establishes whether a continuation is useful. Never
+    // advance past that row until it has actually been decrypted and tested.
+    let mut scanned = 0;
+    loop {
+        let batch = if q.is_empty() { PAGE_SIZE } else { 500.min((SCAN_LIMIT - scanned) as i64) };
+        let rows: Vec<AuditEntry> = sqlx::query_as(
+            "SELECT * FROM audit_log WHERE ($1::bigint IS NULL OR id < $1)
+                AND ($3::text IS NULL OR entity = $3) AND ($4::text IS NULL OR entity_id = $4)
+                AND ($5::text IS NULL OR action = $5)
+                AND ($6::timestamptz IS NULL OR at >= $6)
+                AND ($7::timestamptz IS NULL OR at < $7)
+             ORDER BY id DESC LIMIT $2",
+        )
+        .bind(before)
+        .bind(batch + 1)
+        .bind(&page.entity)
+        .bind(&page.entity_id)
+        .bind(&page.action)
+        .bind(from)
+        .bind(to)
+        .fetch_all(&state.db)
+        .await?;
+        let count = rows.len();
+        for (i, mut entry) in rows.into_iter().take(batch as usize).enumerate() {
+            // fetch_all has released the pooled connection. Yield within each
+            // batch too, so decryption never monopolizes a worker for 500 rows.
+            if i % 25 == 0 && scanned != 0 {
+                tokio::task::yield_now().await;
+            }
+            before = Some(entry.id);
+            let at = entry.at;
+            scanned += 1;
+            entry.decrypt(&state.cipher)?;
+            if q.is_empty() || labels.matches(&entry, &q) {
+                entries.push(entry);
+            }
+            let full = entries.len() == PAGE_SIZE as usize;
+            if full || scanned == SCAN_LIMIT {
+                let next = before.filter(|_| i + 1 < count);
+                let scan_limited = !full && next.is_some();
+                return Ok(Json(AuditPage {
+                    entries,
+                    next,
+                    scan_limited,
+                    scanned_through: scan_limited.then_some(at),
+                }));
+            }
+        }
+        if count <= batch as usize {
+            return Ok(Json(AuditPage {
+                entries,
+                next: None,
+                scan_limited: false,
+                scanned_through: None,
+            }));
+        }
+    }
+}
+
+// Keep the browser's accent-insensitive, all-words search across fields.
+fn fold(text: &str) -> String {
+    text.to_lowercase().replace('đ', "d").nfd().filter(|c| !is_combining_mark(*c)).collect()
+}
+
+type Labels = std::collections::HashMap<String, String>;
+
+struct SearchLabels {
+    actions: Labels,
+    entities: Labels,
+    fields: Labels,
+}
+
+impl SearchLabels {
+    fn parse(page: &Page) -> ApiResult<Self> {
+        let parse = |field, data: &Option<String>| {
+            serde_json::from_str(data.as_deref().unwrap_or("{}"))
+                .map_err(|_| ApiError::invalid(field, "Nhãn tìm kiếm không hợp lệ."))
+        };
+        Ok(Self {
+            actions: parse("q_actions", &page.q_actions)?,
+            entities: parse("q_entities", &page.q_entities)?,
+            fields: parse("q_fields", &page.q_fields)?,
+        })
+    }
+
+    fn matches(&self, entry: &AuditEntry, q: &str) -> bool {
+        fn values(value: &Value, text: &mut String) {
+            text.push(' ');
+            match value {
+                Value::Array(items) => items.iter().for_each(|item| values(item, text)),
+                Value::Object(map) => map.values().for_each(|item| values(item, text)),
+                Value::String(s) => text.push_str(s),
+                other => text.push_str(&other.to_string()),
+            }
+        }
+        let mut text =
+            format!("{} {} {} {}", entry.actor_email, entry.entity, entry.entity_id, entry.action);
+        values(&entry.detail, &mut text);
+        let add_label = |text: &mut String, labels: &Labels, key: &str| {
+            if let Some(label) = labels.get(key) {
+                text.push(' ');
+                text.push_str(label);
+            }
+        };
+        add_label(&mut text, &self.actions, &entry.action);
+        add_label(&mut text, &self.entities, &entry.entity);
+        if let (Some(before), Some(after)) =
+            (entry.detail["before"].as_object(), entry.detail["after"].as_object())
+        {
+            for (field, value) in after {
+                if before.get(field) != Some(value) {
+                    text.push(' ');
+                    text.push_str(field);
+                    add_label(&mut text, &self.fields, field);
+                }
+            }
+        }
+        let text = fold(&text);
+        q.split_whitespace().all(|word| text.contains(word))
+    }
 }
 
 #[derive(Deserialize)]
@@ -196,5 +336,53 @@ impl AuditEntry {
         self.detail =
             cipher.decrypt_json(&format!("audit_log.detail:{}", self.id), &self.detail)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{TwoFactorPolicy, common::App};
+    use axum::http::StatusCode;
+    use serde_json::json;
+
+    #[sqlx::test]
+    async fn audit_scan_limit(db: sqlx::PgPool) {
+        let app = App::new(db, TwoFactorPolicy::Optional);
+        let admin = app.admin().await;
+        let mut conn = app.db.acquire().await.unwrap();
+        for n in 0..=SCAN_LIMIT {
+            record(
+                &app.cipher,
+                &mut conn,
+                None,
+                "update",
+                "fixture",
+                n,
+                json!({"name": if n==0 {"needle"} else {"other"}}),
+            )
+            .await
+            .unwrap();
+        }
+        drop(conn);
+        let partial = app.get(&admin, "/audit?entity=fixture&q=59").await.expect(StatusCode::OK);
+        assert_eq!(partial["entries"].as_array().unwrap().len(), 1);
+        assert_eq!(partial["scan_limited"], true);
+        let first = app.get(&admin, "/audit?entity=fixture&q=needle").await.expect(StatusCode::OK);
+        assert_eq!(first["entries"], json!([]));
+        let cursor =
+            app.get(&admin, "/audit?entity=fixture&entity_id=1").await.expect(StatusCode::OK);
+        assert_eq!(first["next"], cursor["entries"][0]["id"]);
+        assert_eq!(first["scanned_through"], cursor["entries"][0]["at"]);
+        assert_eq!(first["next"], partial["next"]);
+        assert_eq!(first["scan_limited"], true);
+        let last = app
+            .get(&admin, &format!("/audit?entity=fixture&q=needle&before={}", first["next"]))
+            .await
+            .expect(StatusCode::OK);
+        assert_eq!(last["entries"][0]["entity_id"], "0");
+        assert!(last["next"].is_null());
+        assert!(last["scanned_through"].is_null());
+        assert_eq!(last["scan_limited"], false);
     }
 }

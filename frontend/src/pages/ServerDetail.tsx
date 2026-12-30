@@ -8,6 +8,7 @@ import { Attachments } from "../components/Attachments";
 import { History } from "../components/History";
 import { Icon } from "../components/Icon";
 import { ReviewButton, ServerStatusLabel, formatStorage, serverRoleIcon, useServer } from "../components/ServerPanel";
+import { HeaderAddresses } from "../components/ServerAddresses";
 import { ServiceTags } from "../components/ServiceTagsInput";
 import { toast } from "../components/toast";
 import {
@@ -30,6 +31,7 @@ import {
   Tabs,
   TextField,
 } from "../components/ui";
+import { useKept, useUndoDelete } from "../components/undoDelete";
 import { serverBandwidthLabel } from "../lib/bandwidth";
 import { copyText } from "../lib/clipboard";
 import { ago, date, dateTime, number } from "../lib/format";
@@ -57,7 +59,7 @@ export function ServerDetail() {
   if (!query.data) {
     return (
       <Panel>
-        <Loaded query={query}>{() => null}</Loaded>
+        <Loaded query={query} skeleton="detail">{() => null}</Loaded>
       </Panel>
     );
   }
@@ -93,7 +95,7 @@ export function ServerDetail() {
             <Icon name={roleIcon} size={22} />
           </div>
 
-          <div className="min-w-0 flex-1">
+          <div className="min-w-[240px] flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="!text-[20px] !leading-7 !whitespace-normal [overflow-wrap:anywhere]">{server.name}</h1>
               <ServerStatusLabel server={server} live />
@@ -120,32 +122,14 @@ export function ServerDetail() {
             </div>
 
             <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[13px]">
-              <span className="inline-flex items-center gap-1.5">
-                <span className="text-[11px] font-semibold uppercase tracking-wide text-muted">IP</span>
-                <span className="mono font-medium text-text">{server.primary_ip ?? t("Chưa có IP", "No IP")}</span>
-                {server.primary_ip && <CopyButton small value={server.primary_ip} />}
-              </span>
-              {server.vip_ip && (
-                <span className="inline-flex items-center gap-1.5 border-l border-border pl-4">
-                  <span className="text-[11px] font-semibold uppercase tracking-wide text-muted">VIP</span>
-                  <span className="mono font-medium text-text">{server.vip_ip}</span>
-                  <CopyButton small value={server.vip_ip} />
-                </span>
-              )}
-              {server.elastic_ip && (
-                <span className="inline-flex items-center gap-1.5 border-l border-border pl-4">
-                  <span className="text-[11px] font-semibold uppercase tracking-wide text-muted">Elastic IP</span>
-                  <span className="mono font-medium text-text">{server.elastic_ip}</span>
-                  <CopyButton small value={server.elastic_ip} />
-                </span>
-              )}
+              <HeaderAddresses server={server} ips={ips} />
               {server.vmid && (
-                <span className="inline-flex items-center gap-1.5 border-l border-border pl-4 text-muted">
+                <span className="inline-flex items-center gap-1.5 border-l border-border pl-4 text-muted max-sm:border-l-0 max-sm:pl-0">
                   <span className="text-[11px] font-semibold uppercase tracking-wide">VMID</span>
                   <span className="mono text-text">{server.vmid}</span>
                 </span>
               )}
-              <span className="inline-flex items-center gap-1.5 border-l border-border pl-4 text-muted">
+              <span className="inline-flex items-center gap-1.5 border-l border-border pl-4 text-muted max-sm:border-l-0 max-sm:pl-0">
                 <span>{t("Dự án", "Project")}:</span>
                 <Link className="link font-medium" to={`/projects/${server.project_id}`}>
                   {server.project_name}
@@ -154,7 +138,7 @@ export function ServerDetail() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 max-sm:w-full">
             {siblings.length > 1 && (
               <div className="w-[210px] max-sm:w-full">
                 <Dropdown
@@ -537,6 +521,7 @@ function OverviewTab({ detail: { server, disks, running_services }, editable, on
 
 function ServicesTab({ detail: { server, running_services }, editable }: { detail: Detail; editable: boolean }) {
   const t = useT();
+  const remove = useUndoDelete();
   const refresh = useRefresh();
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"" | ServerServiceStatus>("");
@@ -602,15 +587,15 @@ function ServicesTab({ detail: { server, running_services }, editable }: { detai
 
           {visible.length > 0 ? (
             <div className="overflow-x-auto">
-              <table className="table min-w-[780px]">
+              <table className="table min-w-[860px]">
                 <thead>
                   <tr>
-                    <th className="w-[18%]">{t("Tên dịch vụ", "Service")}</th>
-                    <th className="w-[12%]">{t("Loại", "Type")}</th>
+                    <th className="w-[17%]">{t("Tên dịch vụ", "Service")}</th>
+                    <th className="w-[11%]">{t("Loại", "Type")}</th>
                     <th className="w-[10%]">{t("Phiên bản", "Version")}</th>
-                    <th className="w-[12%]">Port</th>
+                    <th className="w-[10%]">Port</th>
                     <th className="w-[12%]">{t("Trạng thái", "Status")}</th>
-                    <th className="w-[20%]">{t("Đường dẫn cấu hình", "Config / Unit path")}</th>
+                    <th className="w-[18%]">{t("Đường dẫn cấu hình", "Config / Unit path")}</th>
                     <th>{t("Ghi chú", "Note")}</th>
                     {editable && <th className="w-[120px] text-right">{t("Thao tác", "Actions")}</th>}
                   </tr>
@@ -654,18 +639,14 @@ function ServicesTab({ detail: { server, running_services }, editable }: { detai
                               <Icon name="edit" size={13} />
                             </Button>
                             {svc.id && (
-                              <ActionButton
+                              <Button
                                 small
                                 variant="danger"
-                                ask={t(`Xóa dịch vụ ${svc.name}?`, `Delete service ${svc.name}?`)}
-                                action={async () => {
-                                  await api("DELETE", `/servers/${server.id}/services/${svc.id}`);
-                                  await refresh();
-                                  toast(t(`Đã xóa ${svc.name}`, `Deleted ${svc.name}`));
-                                }}
+                                aria-label={t(`Xóa ${svc.name}`, `Delete ${svc.name}`)}
+                                onClick={() => remove({ id: svc.id!, path: `/servers/${server.id}/services/${svc.id}`, name: svc.name })}
                               >
                                 <Icon name="trash" size={13} />
-                              </ActionButton>
+                              </Button>
                             )}
                           </div>
                         </td>
@@ -828,11 +809,11 @@ function ServiceDialog({
 
 /** The Security Groups attached to a server, and all their inbound & outbound rules. */
 function useSecurityGroupRules(server: Detail["server"]) {
-  const projectSgs = useQuery({
+  const projectSgs = useKept(useQuery({
     queryKey: ["project-sgs", server.project_id],
     queryFn: () => api<ProjectSecurityGroup[]>("GET", `/projects/${server.project_id}/security-groups`),
     enabled: (server.security_group_ids?.length ?? 0) > 0,
-  });
+  }));
   const groups = (projectSgs.data ?? []).filter((sg) => (server.security_group_ids ?? []).includes(sg.id));
   const rules = groups
     .flatMap((sg) => sg.rules.map((r) => ({ ...r, group: sg.name })))
@@ -851,10 +832,10 @@ function NetworkTab({ detail: { server, ips, ports } }: { detail: Detail }) {
   const bandwidth = serverBandwidthLabel(server);
   const { groups: linkedSgs } = useSecurityGroupRules(server);
   const mapped = canViewIpam();
-  const subnets = useQuery({
+  const subnets = useKept(useQuery({
     queryKey: ["project-subnets", server.project_id],
     queryFn: () => api<ProjectSubnet[]>("GET", `/projects/${server.project_id}/subnets`),
-  });
+  }));
 
   return (
     <>
@@ -1210,7 +1191,7 @@ function HistoryTab({ server }: { server: string }) {
         <h2>{t("Lịch sử thay đổi", "Change history")}</h2>
       </div>
       <div className="profile-card__body">
-        <Loaded query={changes}>{(entries) => <History entries={entries} />}</Loaded>
+        <Loaded query={changes} skeleton="table">{(entries) => <History entries={entries} />}</Loaded>
       </div>
     </section>
   );
@@ -1333,7 +1314,7 @@ function SecretsTab({ server, serverIp, projectId }: { server: string; serverIp:
           )}
         </div>
         <div className="profile-card__body !p-0">
-          <Loaded query={list}>
+          <Loaded query={list} skeleton="table">
             {(secrets) =>
               secrets.length ? (
                 <div className="overflow-x-auto px-4 pb-2">
@@ -1443,7 +1424,7 @@ function SecretsTab({ server, serverIp, projectId }: { server: string; serverIp:
       )}
       <ErrorMessage error={log.error} />
       {revealing && (
-        <Dialog title={t(`Hiện ${revealing.label}`, `Reveal ${revealing.label}`)} onClose={() => setRevealing(null)}>
+        <Dialog dirty={false} title={t(`Hiện ${revealing.label}`, `Reveal ${revealing.label}`)} onClose={() => setRevealing(null)}>
           <Form
             submit={t("Hiện", "Reveal")}
             actions={<Button onClick={() => setRevealing(null)}>{t("Hủy", "Cancel")}</Button>}
@@ -1525,7 +1506,7 @@ function SecretDialog(props: {
   }
 
   return (
-    <Dialog
+    <Dialog draft={[fileName, content]}
       wide
       title={secret ? t(`Sửa ${secret.label}`, `Edit ${secret.label}`) : t("Thêm thông tin đăng nhập", "Add credential")}
       onClose={props.onClose}

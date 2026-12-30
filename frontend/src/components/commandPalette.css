@@ -1,0 +1,64 @@
+/* The list keeps one height, so nothing moves while results load. */
+.cmdk .cmd-body {
+  flex: 1 1 380px;
+  min-height: 0;
+  max-height: none;
+}
+.cmdk .cmd-item {
+  min-height: 40px;
+  padding-block: 6px;
+  scroll-margin-block: 8px;
+}
+.cmdk-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+.cmdk-name,
+.cmdk-detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cmdk-name {
+  font-size: 13.5px;
+  font-weight: 500;
+}
+.cmdk-detail {
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+.cmdk-tags {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  font-size: 12px;
+}
+@media (max-width: 640px) {
+  /* Near the top, where the on-screen keyboard does not cover it. */
+  dialog.sheet.sheet--cmd.cmdk {
+    width: calc(100vw - 16px);
+    max-width: none;
+    max-height: calc(100dvh - 16px);
+    margin-block: 8px auto;
+  }
+  .cmdk .cmd-shell {
+    max-height: calc(100dvh - 16px);
+  }
+  .cmdk .cmd-item {
+    min-height: 48px;
+  }
+  /* 16px stops iOS from zooming in on the field. */
+  .cmdk .cmd-input {
+    font-size: 16px;
+  }
+  .cmdk .cmd-foot {
+    display: none;
+  }
+  .cmdk-tags {
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 2px;
+  }
+}

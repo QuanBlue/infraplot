@@ -166,7 +166,7 @@ async fn records(
             }
             for &field in spec.json {
                 let stored = &row[field];
-                if stored.is_null() && table == "users" {
+                if stored.is_null() && matches!(table, "users" | "domain_files" | "tls_monitors") {
                     continue;
                 }
                 let ctx = format!("{table}.{field}:{key}");

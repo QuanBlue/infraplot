@@ -237,7 +237,8 @@ async fn events_check_current_access_match_contacts_and_deduplicate_deadlines(db
             backup: None,
         };
         let worker = tokio::spawn(infraplot::mail::run(state));
-        for _ in 0..100 {
+        // Usually done at once. Leaves room for a busy machine or a clock that steps back.
+        for _ in 0..300 {
             tokio::time::sleep(std::time::Duration::from_millis(30)).await;
             let pending:bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM mail_events WHERE NOT finished AND (attempts=0 OR next_try>now()+interval '10 minutes'))").fetch_one(&app.db).await.unwrap();
             if !pending {

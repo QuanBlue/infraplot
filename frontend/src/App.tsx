@@ -28,6 +28,7 @@ const Ip = page(() => import("./pages/Ip"), "Ip");
 const Domains = page(() => import("./pages/Domains"), "Domains");
 const Vulnerabilities = page(() => import("./pages/Vulnerabilities"), "Vulnerabilities");
 const Firewall = page(() => import("./pages/Firewall"), "Firewall");
+const RuleReview = page(() => import("./pages/RuleReview"), "RuleReview");
 const Projects = page(() => import("./pages/Projects"), "Projects");
 const ProjectDetail = page(() => import("./pages/ProjectDetail"), "ProjectDetail");
 const ServerMap = page(() => import("./pages/ServerMap"), "ServerMap");
@@ -113,6 +114,7 @@ export function App() {
           <Route path="vulnerabilities" element={<Screen of={Vulnerabilities} />} />
           <Route path="vulnerabilities/:id" element={<Screen of={Vulnerabilities} />} />
           <Route path="firewall" element={<Screen of={Firewall} />} />
+          <Route path="rule-review" element={<Screen of={RuleReview} />} />
           <Route path="projects" element={<Screen of={Projects} />} />
           <Route path="projects/:id" element={<Screen of={ProjectDetail} />} />
           <Route path="projects/:id/maps/:map" element={<Screen of={ServerMap} />} />

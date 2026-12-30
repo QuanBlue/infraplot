@@ -62,7 +62,7 @@
 @keyframes toast {
   from {
     opacity: 0;
-    transform: translate(-50%, 16px);
+    transform: translateY(16px);
   }
 }
 
@@ -144,6 +144,11 @@
     animation:
       fade 0.15s ease 0.25s backwards,
       breathe 1.4s ease-in-out 0.4s infinite;
+  }
+
+  /* Skeleton.tsx waits by itself, also when animations are off. */
+  .skeleton--steady {
+    animation: breathe 1.4s ease-in-out infinite;
   }
 
   /* The underline that glides between tabs. */

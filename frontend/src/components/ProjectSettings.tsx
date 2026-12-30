@@ -8,8 +8,9 @@ import { Icon, type IconName } from "./Icon";
 import { IpAddresses, IpTable, PrefixDialog } from "./IpWidgets";
 import { Picker } from "./Picker";
 import { LINK_KIND_ICONS, PROJECT_COLORS, PROJECT_ICONS, ProjectIcon } from "./ProjectIcon";
-import { toast } from "./toast";
+import { dropNote, showNote, toast, toastError } from "./toast";
 import { ActionButton, Button, Dialog, Dropdown, Empty, ErrorMessage, IconButton, Status } from "./ui";
+import { UNDO_MS } from "./undoDelete";
 import { number } from "../lib/format";
 import { useI18n } from "../lib/i18n";
 import { contains, range } from "../lib/ip";
@@ -101,6 +102,7 @@ export function ProjectSettings({
   const [pm, setPm] = useState(project.pm_id ?? "");
   const [appBo, setAppBo] = useState(project.app_bo_id ?? "");
   const [deployDev, setDeployDev] = useState(project.deploy_dev_id ?? "");
+  const [projectDev, setProjectDev] = useState(project.project_dev_id ?? "");
   const [savingGeneral, setSavingGeneral] = useState(false);
   const [generalError, setGeneralError] = useState<unknown>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -129,7 +131,8 @@ export function ProjectSettings({
     (bo || null) !== (project.bo_id ?? null) ||
     (pm || null) !== (project.pm_id ?? null) ||
     (appBo || null) !== (project.app_bo_id ?? null) ||
-    (deployDev || null) !== (project.deploy_dev_id ?? null);
+    (deployDev || null) !== (project.deploy_dev_id ?? null) ||
+    (projectDev || null) !== (project.project_dev_id ?? null);
 
   const linksDirty = JSON.stringify(links) !== JSON.stringify(project.links ?? []);
 
@@ -148,11 +151,12 @@ export function ProjectSettings({
     setPm(project.pm_id ?? "");
     setAppBo(project.app_bo_id ?? "");
     setDeployDev(project.deploy_dev_id ?? "");
+    setProjectDev(project.project_dev_id ?? "");
     setLinks(project.links ?? []);
   }, [project.id, project.version]);
 
   const people = (contacts.data ?? [])
-    .filter((item) => item.active || item.id === owner || item.id === bo || item.id === pm || item.id === appBo || item.id === deployDev)
+    .filter((item) => item.active || item.id === owner || item.id === bo || item.id === pm || item.id === appBo || item.id === deployDev || item.id === projectDev)
     .map((item) => ({ id: item.id, name: item.name, detail: item.email || item.department }));
 
   const addPerson = async (personName: string) => {
@@ -177,6 +181,7 @@ export function ProjectSettings({
     pm_id: project.pm_id,
     app_bo_id: project.app_bo_id,
     deploy_dev_id: project.deploy_dev_id,
+    project_dev_id: project.project_dev_id,
     archived: project.archived,
     version: project.version,
     ...overrides,
@@ -220,6 +225,7 @@ export function ProjectSettings({
         pm_id: pm || null,
         app_bo_id: appBo || null,
         deploy_dev_id: deployDev || null,
+        project_dev_id: projectDev || null,
       });
       await api<Project>("PATCH", `/projects/${project.id}`, payload);
       await refresh();
@@ -448,12 +454,13 @@ export function ProjectSettings({
             />
           </div>
 
-          {/* Ownership: Owner, PM, BO hạ tầng, BO ứng dụng, Dev triển khai */}
+          {/* Ownership: Owner, PM, BO hạ tầng, BO ứng dụng, Dev dự án, Dev triển khai */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Picker label="Owner" name="owner_id" value={owner} onChange={setOwner} options={people} onCreate={addPerson} />
             <Picker label="PM" name="pm_id" value={pm} onChange={setPm} options={people} onCreate={addPerson} />
             <Picker label={t("BO hạ tầng", "Infra BO")} name="bo_id" value={bo} onChange={setBo} options={people} onCreate={addPerson} />
             <Picker label={t("BO ứng dụng", "App BO")} name="app_bo_id" value={appBo} onChange={setAppBo} options={people} onCreate={addPerson} />
+            <Picker label={t("Dev dự án", "Project dev")} name="project_dev_id" value={projectDev} onChange={setProjectDev} options={people} onCreate={addPerson} />
             <Picker label={t("Dev triển khai", "Deployment dev")} name="deploy_dev_id" value={deployDev} onChange={setDeployDev} options={people} onCreate={addPerson} />
           </div>
         </div>
@@ -638,7 +645,7 @@ export function ProjectSettings({
           )}
 
           {deleteDialogOpen && (
-            <Dialog
+            <Dialog dirty={false}
               title={t(`Xóa dự án ${project.name}?`, `Delete project ${project.name}?`)}
               onClose={() => !deletingProject && setDeleteDialogOpen(false)}
             >
@@ -652,12 +659,23 @@ export function ProjectSettings({
                   try {
                     await api("DELETE", `/projects/${project.id}`);
                     await refresh();
-                    toast(
-                      t(
+                    const note = `trash-${project.id}`;
+                    showNote({
+                      id: note,
+                      text: t(
                         `Đã chuyển ${project.name} vào Thùng rác (có thể khôi phục trong 30 ngày).`,
                         `Moved ${project.name} to Trash (recoverable for 30 days).`,
                       ),
-                    );
+                      ms: UNDO_MS,
+                      // Whoever may delete a project may also restore it.
+                      onUndo: () => {
+                        dropNote(note);
+                        void api("POST", `/projects/${project.id}/restore`).then(
+                          () => toast(t(`Đã khôi phục dự án ${project.name}`, `Restored project ${project.name}`)),
+                          (error: Error) => toastError(error.message),
+                        ).finally(refresh);
+                      },
+                    });
                     setDeleteDialogOpen(false);
                     void navigate("/projects?view=trash");
                   } catch (err) {
@@ -947,7 +965,7 @@ function ProjectIpSection({ project }: { project: ProjectRow }) {
       )}
 
       {attaching && (
-        <Dialog title={t("Gán dải mạng có sẵn vào dự án", "Link existing prefix to project")} onClose={() => setAttaching(false)}>
+        <Dialog draft={attachId} title={t("Gán dải mạng có sẵn vào dự án", "Link existing prefix to project")} onClose={() => setAttaching(false)}>
           <div className="flex flex-col gap-4">
             <div className="form-field">
               <label>{t("Chọn dải mạng", "Select prefix")}</label>
@@ -961,7 +979,7 @@ function ProjectIpSection({ project }: { project: ProjectRow }) {
               />
             </div>
             <div className="cluster justify-end">
-              <Button onClick={() => setAttaching(false)}>{t("Hủy", "Cancel")}</Button>
+              <Button dialogCancel>{t("Hủy", "Cancel")}</Button>
               <ActionButton variant="primary" disabled={!attachId} action={attachExisting}>
                 {t("Gán vào dự án", "Link to project")}
               </ActionButton>

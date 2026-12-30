@@ -437,14 +437,12 @@
     background: var(--color-border);
   }
   .toast {
-    position: absolute;
-    z-index: 9;
-    left: 50%;
-    bottom: 24px;
-    transform: translateX(-50%);
     display: flex;
+    align-items: center;
     gap: var(--space-16);
+    max-width: 100%;
     padding: var(--space-10) var(--space-16);
+    pointer-events: auto;
     border-radius: var(--radius);
     background: var(--color-text);
     color: var(--color-surface);
@@ -587,6 +585,12 @@
       height: 46px;
       font-size: var(--text-md);
     }
+    /* Rows get larger on phones; headings stay small enough for their columns. */
+    .app .table thead th {
+      height: 38px;
+      font-size: 12px;
+      letter-spacing: 0;
+    }
     .app .server-table thead th,
     .app .tree thead th {
       width: auto !important;
@@ -596,8 +600,14 @@
     .app .tree-node .text-muted {
       display: none !important;
     }
-    .app .server-table thead th:nth-child(3) {
-      width: 128px !important;
+    .app .server-table thead th.col-ip {
+      width: 132px !important;
+    }
+    .app .server-table td.mono {
+      font-size: 12px;
+    }
+    .app .server-table td:last-child {
+      font-size: 13px;
     }
     .app .server-table thead th:last-child,
     .app .tree thead th:last-child {
@@ -1051,8 +1061,8 @@
     .app .user-table .col-mail,
     .app .user-table .col-last,
     .app .user-table .col-scope,
-    .app .user-table th:nth-child(6),
-    .app .user-table td:nth-child(6) {
+    .app .user-table th.col-two-factor,
+    .app .user-table td.col-two-factor {
       display: none !important;
     }
     .app .user-table thead th {
@@ -1086,5 +1096,12 @@
   .app .role-select.is-changed {
     border-color: var(--color-accent);
     background: var(--color-accent-soft);
+  }
+}
+
+/* No text under 11px. */
+@layer base {
+  small {
+    font-size: max(11px, 0.8em);
   }
 }

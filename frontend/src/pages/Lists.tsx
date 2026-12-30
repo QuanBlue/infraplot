@@ -9,7 +9,6 @@ import { Icon } from "../components/Icon";
 import { RecordDialog } from "../components/RecordDialog";
 import { toast } from "../components/toast";
 import {
-  ActionButton,
   Button,
   Dropdown,
   Empty,
@@ -28,6 +27,7 @@ import {
   useSort,
   useUnsavedGuard,
 } from "../components/ui";
+import { useUndoDelete } from "../components/undoDelete";
 import { matches } from "../lib/format";
 import { useT } from "../lib/i18n";
 
@@ -84,7 +84,7 @@ function ContactAvatar({ id, name, version, size = 28 }: { id: string; name: str
   return (
     <span
       className="inline-flex flex-none items-center justify-center overflow-hidden rounded-full border border-border bg-subtle font-semibold text-muted"
-      style={{ width: size, height: size, fontSize: Math.max(10, Math.round(size * 0.38)) }}
+      style={{ width: size, height: size, fontSize: Math.max(11, Math.round(size * 0.38)) }}
     >
       {hasPhoto ? (
         <img
@@ -149,7 +149,7 @@ function ContactsView({ tabs, guardRef }: { tabs: React.ReactNode; guardRef: Mut
             {t("Thêm người", "Add contact")}
           </Button>
         </div>
-        <Loaded query={contacts}>
+        <Loaded query={contacts} skeleton="table">
           {() => {
             if (!found.length) return <Empty title={query ? t("Không có ai khớp", "No matching contacts") : t("Chưa có người phụ trách nào", "No contacts yet")} />;
             return (
@@ -279,6 +279,7 @@ function ContactPanel({
 }) {
   const t = useT();
   const refresh = useRefresh();
+  const remove = useUndoDelete();
   const [editing, setEditing] = useState(false);
   const [editingAvatar, setEditingAvatar] = useState(false);
   const [kind, setKind] = useState<ContactKind>(contact.kind);
@@ -459,18 +460,12 @@ function ContactPanel({
                 <Icon name="edit" size={14} />
                 {t("Chỉnh sửa", "Edit")}
               </Button>
-              <ActionButton
+              <Button
                 variant="danger"
-                ask={t(`Xóa ${contact.name}?`, `Delete ${contact.name}?`)}
-                action={async () => {
-                  await api("DELETE", `/contacts/${contact.id}?version=${contact.version}`);
-                  await refresh();
-                  toast(t("Đã xóa", "Deleted"));
-                  onClose();
-                }}
+                onClick={() => remove({ id: contact.id, path: `/contacts/${contact.id}?version=${contact.version}`, name: contact.name })}
               >
                 {t("Xóa", "Delete")}
-              </ActionButton>
+              </Button>
             </div>
             <div>
               <Row label={t("Loại", "Type")}>{contact.kind === "team" ? t("Nhóm", "Team") : t("Người", "Person")}</Row>
@@ -538,7 +533,7 @@ function CatalogView({
             {t("Thêm", "Add")}
           </Button>}
         </div>
-        <Loaded query={items}>
+        <Loaded query={items} skeleton="table">
           {() =>
             all.length ? (
               <>
@@ -657,6 +652,7 @@ function CatalogPanel({
 }) {
   const t = useT();
   const refresh = useRefresh();
+  const remove = useUndoDelete();
   const editable = useMe().canEditCatalogKind(kind);
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(item.name);
@@ -763,18 +759,12 @@ function CatalogPanel({
                 <Icon name="edit" size={14} />
                 {t("Chỉnh sửa", "Edit")}
               </Button>
-              <ActionButton
+              <Button
                 variant="danger"
-                ask={t(`Xóa ${item.name}?`, `Delete ${item.name}?`)}
-                action={async () => {
-                  await api("DELETE", `/catalog/${item.id}?version=${item.version}`);
-                  await refresh();
-                  toast(t("Đã xóa", "Deleted"));
-                  onClose();
-                }}
+                onClick={() => remove({ id: item.id, path: `/catalog/${item.id}?version=${item.version}`, name: item.name })}
               >
                 {t("Xóa", "Delete")}
-              </ActionButton>
+              </Button>
             </div>}
             <div>
               <Row label={t("Tên", "Name")}>{item.name}</Row>

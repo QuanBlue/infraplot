@@ -6,6 +6,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { api } from "../api/client";
 import { useDomains, useFirewall, useIssues, usePrefixes, useProjects, useRefresh, useServers, useVulnerabilities } from "../api/queries";
 import type { AccountWithPassword, DomainRow, Environment, MapSummary, MapView, Person, ProjectDocRow, ProjectMember, ProjectPeering, ProjectRole, ProjectSecurityGroup, ProjectVpc, ProjectWikiHubBinding, ServerRow } from "../api/types";
+import { CompletenessCard } from "../components/Completeness";
 import { Icon, type IconName } from "../components/Icon";
 import { MapPreview } from "../components/MapPreview";
 import { ProjectCloudNetwork } from "../components/ProjectCloudNetwork";
@@ -30,12 +31,13 @@ import {
   Field,
   Form,
   Loaded,
-  Loading,
   Panel,
   Status,
   Tabs,
   UsernameField,
 } from "../components/ui";
+import { Skeleton } from "../components/Skeleton";
+import { useKept } from "../components/undoDelete";
 import { ago, matches, number } from "../lib/format";
 import { useI18n, useT } from "../lib/i18n";
 import { ENVIRONMENTS, projectRoleLabels } from "../lib/labels";
@@ -61,11 +63,18 @@ export function ProjectDetail() {
   const openCount = vulnerabilities.data?.filter(isActiveVulnerability).length;
   const maps = useQuery({ queryKey: ["maps", id], queryFn: () => api<MapSummary[]>("GET", `/projects/${id}/maps`) });
   const members = useQuery({ queryKey: ["members", id], queryFn: () => api<ProjectMember[]>("GET", `/projects/${id}/members`) });
-  const projectDocs = useQuery({ queryKey: ["project-docs", id], queryFn: () => api<ProjectDocRow[]>("GET", `/projects/${id}/docs`) });
+  const projectDocs = useKept(useQuery({ queryKey: ["project-docs", id], queryFn: () => api<ProjectDocRow[]>("GET", `/projects/${id}/docs`) }));
   const wikiHubBinding = useQuery({ queryKey: ["project-wikihub", id], queryFn: () => api<ProjectWikiHubBinding>("GET", `/projects/${id}/wikihub`) });
   const [dialog, setDialog] = useState<"members" | "map" | null>(null);
   const [domainEdit, setDomainEdit] = useState<DomainRow | null | "new">(null);
-  const [selectedDomainId, setSelectedDomainId] = useState<string | null>(null);
+  // In the address, so a missing expiry date or an expired domain elsewhere can link to its record.
+  const selectedDomainId = params.get("domain");
+  const setSelectedDomainId = (domain: string | null) => {
+    const next = new URLSearchParams(params);
+    if (domain) next.set("domain", domain);
+    else next.delete("domain");
+    setParams(next, { replace: true });
+  };
   const mapsSection = useRef<HTMLElement>(null);
   const close = () => setDialog(null);
   const project = projects.data?.find((item) => item.id === id);
@@ -80,10 +89,10 @@ export function ProjectDetail() {
       : "overview";
   const securityLabel = t("Bảo mật / Lỗ hổng", "Security / Vulns");
   const docsLabel = t("Tài liệu vận hành", "Ops Docs");
-  const setTab = (next: ProjectTab) => {
-    if (next === "overview") setParams({}, { replace: true });
-    else setParams({ tab: next }, { replace: true });
-  };
+  /** Keeps the filters of the tables inside the tabs; what belonged to one tab, such as an open record, is dropped. */
+  const open = (own: Record<string, string>) =>
+    setParams([...[...params].filter(([key]) => /^(servers|domains)\./.test(key)), ...Object.entries(own)], { replace: true });
+  const setTab = (next: ProjectTab) => open(next === "overview" ? {} : { tab: next });
   const mine = (servers.data ?? []).filter((server) => server.project_id === id && server.status !== "retired");
   const runningCount = mine.filter((server) => server.status === "active").length;
   const totalCpu = useMemo(() => mine.reduce((sum, s) => sum + (s.cpu ?? 0), 0), [mine]);
@@ -115,7 +124,7 @@ export function ProjectDetail() {
     return (
       <Panel>
         {projects.isPending ? (
-          <Loading />
+          <Skeleton shape="detail" />
         ) : (
           <Empty title={t("Không tìm thấy dự án", "Project not found")}>
             {t("Dự án này không tồn tại, hoặc bạn không có quyền xem.", "This project doesn't exist, or you don't have access to it.")}
@@ -250,7 +259,7 @@ export function ProjectDetail() {
               <div className="proj-stat__sub flex flex-wrap items-center gap-1.5">
                 <span>{t(`${runningCount} đang chạy`, `${runningCount} running`)}</span>
                 {envCounts.slice(0, 2).map(([envKey, cnt]) => (
-                  <span key={envKey} className="rounded bg-subtle px-1.5 py-0.5 text-[10.5px] font-medium capitalize text-text">
+                  <span key={envKey} className="rounded bg-subtle px-1.5 py-0.5 text-[11px] font-medium capitalize text-text">
                     {envKey} {cnt}
                   </span>
                 ))}
@@ -361,6 +370,7 @@ export function ProjectDetail() {
                         ["PM", project.pm, project.pm_id],
                         [t("BO hạ tầng", "Infra BO"), project.bo, project.bo_id],
                         [t("BO ứng dụng", "App BO"), project.app_bo, project.app_bo_id],
+                        [t("Dev dự án", "Project dev"), project.project_dev, project.project_dev_id],
                         [t("Dev triển khai", "Deployment dev"), project.deploy_dev, project.deploy_dev_id],
                       ] as const
                     ).map(([label, val, contactId]) => (
@@ -397,7 +407,7 @@ export function ProjectDetail() {
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5">
                               <span className="truncate text-[12.5px] font-medium"><ProfileHover userId={person.id} projectId={project.id} name={person.name} /></span>
-                              {person.role !== "member" && <span className="tag !text-[10.5px]">{projectRoles[person.role][0]}</span>}
+                              {person.role !== "member" && <span className="tag !text-[11px]">{projectRoles[person.role][0]}</span>}
                             </div>
                             <div className="truncate text-[11px] text-muted">{person.email}</div>
                           </div>
@@ -448,7 +458,7 @@ export function ProjectDetail() {
                         <button
                           key={doc.id}
                           type="button"
-                          onClick={() => setParams({ tab: "docs", doc: doc.id }, { replace: true })}
+                          onClick={() => open({ tab: "docs", doc: doc.id })}
                           className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md border-0 bg-transparent px-2 py-1.5 text-left transition-colors hover:bg-subtle"
                         >
                           <div className="min-w-0 flex-1">
@@ -531,6 +541,17 @@ export function ProjectDetail() {
 
             {/* Right Column: Servers by Group/Role + Architecture Maps */}
             <div className="flex min-w-0 flex-col gap-4">
+              {!project.archived && (
+                <CompletenessCard
+                  key={id}
+                  projectId={id}
+                  servers={mine}
+                  domains={projectDomains}
+                  defaultOpen={params.has("missing")}
+                  onCreateMap={canMaps ? () => setDialog("map") : undefined}
+                />
+              )}
+
               {/* Servers by Group / Role Card */}
               <section className="profile-card">
                 <div className="profile-card__head flex-wrap">
@@ -742,7 +763,7 @@ function NewMapDialog({
       <Form
         submit={t("Tạo và mở", "Create & open")}
         actions={<Button onClick={onClose}>{t("Hủy", "Cancel")}</Button>}
-        onSubmit={async (values) => {
+        onSubmit={async (values, markSaved) => {
           let data = undefined;
           if (autoGen) {
             const [vpcs, peerings, securityGroups, dependencies] = await Promise.all([
@@ -770,6 +791,7 @@ function NewMapDialog({
             name: values.name,
             ...(data ? { data } : {}),
           });
+          markSaved();
           await onCreated("map" in view ? view.map.id : view.id);
         }}
       >
@@ -824,7 +846,7 @@ function Members({ id, selected, onClose }: { id: string; selected: ProjectMembe
   if (created) return <AccountDelivery result={created} close={onClose} />;
 
   return (
-    <Dialog title={t("Thành viên dự án", "Project members")} wide onClose={onClose}>
+    <Dialog draft={[...roles]} title={t("Thành viên dự án", "Project members")} wide onClose={onClose}>
       <Tabs
         label={t("Quản lý thành viên", "Manage members")}
         value={tab}

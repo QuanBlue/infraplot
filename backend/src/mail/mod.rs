@@ -4,6 +4,7 @@ pub(crate) mod inbox;
 mod otp;
 mod smtp;
 mod template;
+mod webhooks;
 
 use template::{Brand, EmailContent, Row, Signature};
 

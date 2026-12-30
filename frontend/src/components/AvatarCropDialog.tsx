@@ -1,5 +1,5 @@
 import { type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent, useEffect, useRef, useState } from "react";
-import { api } from "../api/client";
+import { api, flushDeletes } from "../api/client";
 import type { AvatarCrop, AvatarMeta } from "../api/types";
 import { useT } from "../lib/i18n";
 import { toast } from "./toast";
@@ -29,6 +29,7 @@ export function AvatarCropDialog({
   const [hasExisting, setHasExisting] = useState(false);
   const [natural, setNatural] = useState<{ w: number; h: number } | null>(null);
   const [crop, setCrop] = useState<AvatarCrop>({ zoom: 1, x: 0, y: 0 });
+  const [originalCrop, setOriginalCrop] = useState(crop);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const drag = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
@@ -44,7 +45,7 @@ export function AvatarCropDialog({
         if (meta.has_avatar) {
           setHasExisting(true);
           setSrc(`/api/v1${basePath}/original?t=${Date.now()}`);
-          if (meta.crop) setCrop(meta.crop);
+          if (meta.crop) { setCrop(meta.crop); setOriginalCrop(meta.crop); }
         }
       })
       .catch(() => undefined);
@@ -118,6 +119,7 @@ export function AvatarCropDialog({
     setError(null);
     try {
       if (newFile) {
+        await flushDeletes();
         const res = await fetch(`/api/v1${basePath}/original`, {
           method: "PUT",
           credentials: "same-origin",
@@ -147,6 +149,7 @@ export function AvatarCropDialog({
         x: String(Math.round(crop.x * 10) / 10),
         y: String(Math.round(crop.y * 10) / 10),
       });
+      await flushDeletes();
       const res = await fetch(`/api/v1${basePath}/cropped?${qs}`, {
         method: "PUT",
         credentials: "same-origin",
@@ -182,7 +185,7 @@ export function AvatarCropDialog({
   };
 
   return (
-    <Dialog title={t("Ảnh đại diện", "Avatar")} onClose={onClose}>
+    <Dialog dirty={!!newFile || JSON.stringify(crop) !== JSON.stringify(originalCrop)} title={t("Ảnh đại diện", "Avatar")} onClose={onClose}>
       <input
         ref={fileRef}
         type="file"

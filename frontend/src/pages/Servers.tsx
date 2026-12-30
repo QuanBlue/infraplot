@@ -1,29 +1,26 @@
+import { useTableOptions } from "../components/TableOptions";
+import { useTableQuery } from "../lib/tableQuery";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { api, exportReport } from "../api/client";
 import { useIssues, useRefresh, useServers } from "../api/queries";
 import type { BulkChange, FileFormat, ProjectServerGroup, ServerGroupInput, ServerRow } from "../api/types";
 import { Icon, type IconName } from "../components/Icon";
 import { ServerPanel, ServerStatusLabel, formatStorage, serverRoleIcon } from "../components/ServerPanel";
+import { ServerAddressCell } from "../components/ServerAddresses";
 import { ServiceTags } from "../components/ServiceTagsInput";
+import { SearchInput } from "../components/SearchInput";
 import { toast } from "../components/toast";
-import { ActionButton, Button, Dialog, Dropdown, Empty, ExportMenu, Form, IconButton, Loaded, Pagination, Popover, SelectField, SortTh, usePagination, useSort } from "../components/ui";
+import { ActionButton, Button, Dialog, Dropdown, Empty, ExportMenu, Form, Loaded, Pagination, SelectField, SortTh, usePagination, useSort } from "../components/ui";
+import { useKept, useUndoDelete } from "../components/undoDelete";
 import { formatBandwidthMbps, serverBandwidthLabel, serverBandwidthMbps, sumBandwidthMbps } from "../lib/bandwidth";
 import { matches, number } from "../lib/format";
 import { useI18n } from "../lib/i18n";
 import { ENVIRONMENTS, serverStatuses } from "../lib/labels";
-import { usePreference, useProjectScope } from "../lib/store";
+import { read, usePreference, useProjectScope } from "../lib/store";
 import { useMe } from "../me";
 
-const COLUMNS = [
-  ["specs", "Cấu hình", "Specs"],
-  ["vmid", "VMID", "VMID"],
-  ["proj", "Dự án", "Project"],
-  ["func", "Chức năng", "Role"],
-  ["services", "Dịch vụ", "Services"],
-  ["env", "Môi trường", "Environment"],
-] as const;
 const EXPORT_FIELDS = [
   ["name", "Tên", "Name"],
   ["primary_ip", "IP", "IP"],
@@ -44,6 +41,10 @@ const EXPORT_FIELDS = [
 
 const K8S_ROLE = /\b(kubernetes|k8s)\b/i;
 
+/** Columns hidden with the previous column picker, used until this user saves table options. */
+const oldHiddenColumns = () => read("hidden-columns").split(" ").flatMap((key) =>
+  ({ specs: ["specs", "bandwidth"], proj: ["project"], func: ["role"] })[key] ?? (key ? [key] : []));
+
 export function Servers({ projectId }: { projectId?: string } = {}) {
   const { lang, t } = useI18n();
   const navigate = useNavigate();
@@ -55,13 +56,9 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
   const embedded = !!projectId;
   const scope = projectId ?? globalScope;
   const editable = canEditServers(scope || undefined);
-  const [params, setParams] = useSearchParams();
-  const [localFilters, setLocalFilters] = useState({ q: "", env: "", status: "" });
-  const [hidden, setHidden] = usePreference("hidden-columns");
   const [grouped, setGrouped] = usePreference("group-servers");
   const [groupByRole, setGroupByRole] = useState(embedded);
   const [collapsedRoles, setCollapsedRoles] = useState<Set<string>>(() => new Set());
-  const [columnsOpen, setColumnsOpen] = useState(false);
   const [manageGroupsOpen, setManageGroupsOpen] = useState(false);
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
   const [selected, setSelected] = useState("");
@@ -69,11 +66,11 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
   const refresh = useRefresh();
   const queryClient = useQueryClient();
 
-  const projectGroupsQuery = useQuery({
+  const projectGroupsQuery = useKept(useQuery({
     queryKey: ["project-server-groups", projectId],
     queryFn: () => api<ProjectServerGroup[]>("GET", `/projects/${projectId}/server-groups`),
     enabled: !!projectId,
-  });
+  }));
   const projectGroups = projectGroupsQuery.data ?? [];
 
   const assignServerGroup = async (serverId: string, nextGroupId: string) => {
@@ -90,30 +87,13 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
       return next;
     });
 
-  // Filters live in the address on standalone /servers, and in local state when embedded inside a Project tab.
-  const get = (key: keyof typeof localFilters) => (embedded ? localFilters[key] : params.get(key) ?? "");
-  const set = (key: keyof typeof localFilters, value: string) => {
-    if (embedded) {
-      setLocalFilters((prev) => ({ ...prev, [key]: value }));
-    } else {
-      const next = new URLSearchParams(params);
-      if (value) next.set(key, value);
-      else next.delete(key);
-      setParams(next, { replace: true });
-    }
-    paged.setPage(0);
-  };
-  const clearFilters = () => {
-    if (embedded) setLocalFilters({ q: "", env: "", status: "" });
-    else setParams({}, { replace: true });
-    paged.setPage(0);
-  };
-  const resetToAll = () => {
-    if (embedded) setLocalFilters((prev) => ({ q: prev.q, env: "", status: "" }));
-    else setParams(filters.q ? { q: filters.q } : {}, { replace: true });
-    paged.setPage(0);
-  };
-  const filters = { q: get("q"), env: get("env"), status: get("status") };
+  const state = useTableQuery(embedded ? "servers." : "", {
+    q: null, env: Object.keys(ENVIRONMENTS), status: Object.keys(statuses),
+  }, ["name", "ip", "vmid", "project", "role", "env", "status", "bandwidth"]);
+  const filters = state.values;
+  const set = (key: keyof typeof filters, value: string) => state.update({ [key]: value });
+  const clearFilters = () => state.update({ q: "", env: "", status: "" });
+  const resetToAll = () => state.update({ env: "", status: "" });
   const filtered = Object.values(filters).some(Boolean);
 
   const inScope = (servers.data ?? []).filter((server) => !scope || server.project_id === scope);
@@ -147,11 +127,13 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
           return statuses[server.status][0];
       }
     },
+    null,
+    state.control,
   );
   const ordered = group
     ? [...sorted].sort((a, b) => a.project_name.localeCompare(b.project_name, lang) || (sort ? 0 : a.name.localeCompare(b.name, lang)))
     : sorted;
-  const paged = usePagination(ordered, 25);
+  const paged = usePagination(ordered, 25, state.pagination);
   const rows = paged.items;
   const groupedByRole = useMemo(() => {
     type Bucket = { key: string; name: string; icon: IconName; note?: string; custom: boolean; order: number; servers: ServerRow[] };
@@ -198,9 +180,16 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
   const selectable = found.filter((server) => canEditServers(server.project_id));
   const chosen = selectable.filter((server) => checked.has(server.id));
   const current = inScope.find((server) => server.id === selected);
-  const visibleColumns = embedded ? COLUMNS.filter(([key]) => key !== "proj") : COLUMNS;
-  const effectiveHidden = embedded ? `${hidden} proj`.trim() : hidden;
   const addServerUrl = projectId ? `/servers/new?project=${projectId}` : "/servers/new";
+  const showGroupCol = editable && projectGroups.length > 0;
+  const options = useTableOptions("servers", {
+    ip: "IP / VIP", specs: t("Cấu hình", "Specs"), bandwidth: t("Băng thông", "Bandwidth"),
+    ...(embedded && groupByRole ? (showGroupCol ? { group: t("Nhóm", "Group") } : {}) : {
+      vmid: "VMID", ...(!embedded ? { project: t("Dự án", "Project") } : {}),
+      role: t("Chức năng", "Role"), services: t("Dịch vụ", "Services"),
+    }),
+    env: t("Môi trường", "Environment"), status: t("Trạng thái", "Status"),
+  }, state, oldHiddenColumns);
 
   const liveInScope = inScope.filter((s) => s.status !== "retired");
   const activeCount = liveInScope.filter((s) => s.status === "active").length;
@@ -312,13 +301,12 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
         )}
         {chosen.length === 0 ? (
           <div className="cluster relative">
-            <input
-              className="input !w-[200px]"
-              type="search"
+            <SearchInput
+              className="!w-[200px]"
               aria-label={t("Lọc trong bảng", "Filter table")}
               placeholder={t("Tên, IP, VMID, dịch vụ", "Name, IP, VMID, service")}
               value={filters.q}
-              onChange={(event) => set("q", event.target.value)}
+              onSearch={(q) => set("q", q)}
             />
             <Select label={t("Mọi môi trường", "All environments")} value={filters.env} onChange={(value) => set("env", value)} options={Object.entries(ENVIRONMENTS)} />
             <Select
@@ -339,7 +327,7 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
                   <Button small onClick={() => setManageGroupsOpen(true)}>
                     <Icon name="layers" size={13} />
                     {t("Quản lý nhóm", "Manage groups")}
-                    {projectGroups.length > 0 && <span className="proj-count-pill !h-[17px] !min-w-[17px] !px-1 !text-[10.5px]">{projectGroups.length}</span>}
+                    {projectGroups.length > 0 && <span className="proj-count-pill !h-[17px] !min-w-[17px] !px-1 !text-[11px]">{projectGroups.length}</span>}
                   </Button>
                 )}
                 <Button small active={groupByRole} onClick={() => setGroupByRole((v) => !v)}>
@@ -354,36 +342,7 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
                 </Button>
               )
             )}
-            {(!embedded || !groupByRole) && (
-              <div className="relative hide-mobile">
-                <IconButton
-                  label={t("Hiển thị cột", "Visible columns")}
-                  aria-expanded={columnsOpen}
-                  onClick={() => setColumnsOpen(!columnsOpen)}
-                >
-                  <Icon name="sliders" size={15} />
-                </IconButton>
-                <Popover label={t("Cột hiển thị", "Visible columns")} open={columnsOpen} onClose={() => setColumnsOpen(false)} className="top-[calc(100%+6px)] right-0 w-[196px]">
-                  <div className="popover-head">{t("Hiển thị cột", "Visible columns")}</div>
-                  {visibleColumns.map(([key, vi, en]) => {
-                    const off = hidden.split(" ").includes(key);
-                    return (
-                      <label key={key} className="list-item">
-                        <input
-                          type="checkbox"
-                          className="checkbox"
-                          checked={!off}
-                          onChange={() =>
-                            setHidden((off ? hidden.split(" ").filter((item) => item !== key) : [...hidden.split(" "), key]).join(" ").trim())
-                          }
-                        />
-                        <span>{t(vi, en)}</span>
-                      </label>
-                    );
-                  })}
-                </Popover>
-              </div>
-            )}
+            {options.menu}
           </div>
         ) : (
           <div className="cluster swap">
@@ -395,24 +354,23 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
             </Button>
           </div>
         )}
-        <Loaded query={servers}>
+        <Loaded query={servers} skeleton="table">
           {() =>
             found.length || (embedded && groupByRole && groupedByRole.length > 0) ? (
               embedded && groupByRole ? (() => {
-                const showGroupCol = editable && projectGroups.length > 0;
-                const colSpan = showGroupCol ? 7 : 6;
+                const colSpan = options.count + 1;
                 return (
                   <div className="table-scroll scroll-hover">
-                    <table className="table min-w-[680px]">
+                    <table style={options.style} className={`table min-w-[680px] ${options.className}`}>
                       <thead>
                         <tr>
-                          <th className={showGroupCol ? "w-[24%]" : "w-[28%]"}>{t("Tên", "Name")}</th>
-                          <th className={showGroupCol ? "w-[17%]" : "w-[20%]"}>IP / VIP</th>
-                          <th className="hide-mobile w-[14%]">{t("Cấu hình", "Specs")}</th>
-                          <SortTh col="bandwidth" sort={sort} onSort={toggleSort} className="hide-mobile w-[11%]">{t("Băng thông", "Bandwidth")}</SortTh>
-                          <th className="hide-mobile w-[11%]">{t("Môi trường", "Environment")}</th>
-                          {showGroupCol && <th className="hide-mobile w-[14%]">{t("Nhóm", "Group")}</th>}
-                          <th className="w-[11%]">{t("Trạng thái", "Status")}</th>
+                          <th className={`col-flex ${showGroupCol ? "w-[20%]" : "w-[25%]"}`}>{t("Tên", "Name")}</th>
+                          {options.show("ip") && <th className={`col-flex ${showGroupCol ? "w-[20%]" : "w-[21%]"}`}>IP / VIP</th>}
+                          {options.show("specs") && <th className="hide-mobile w-[14%]">{t("Cấu hình", "Specs")}</th>}
+                          {options.show("bandwidth") && <SortTh col="bandwidth" sort={sort} onSort={toggleSort} className="hide-mobile w-[11%]">{t("Băng thông", "Bandwidth")}</SortTh>}
+                          {options.show("env") && <th className="hide-mobile w-[11%]">{t("Môi trường", "Environment")}</th>}
+                          {options.show("group") && showGroupCol && <th className="hide-mobile w-[14%]">{t("Nhóm", "Group")}</th>}
+                          {options.show("status") && <th className="w-[15%]">{t("Trạng thái", "Status")}</th>}
                         </tr>
                       </thead>
                       {groupedByRole.map((bucket) => {
@@ -466,35 +424,21 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
                                           <Icon name={serverRoleIcon(server.role)} size={14} className="flex-none text-muted" />
                                           <span className="min-w-0 truncate">{server.name}</span>
                                           {bucket.name === "Kubernetes" && (
-                                            <span className="tag ml-auto flex-none !text-[10.5px] font-normal">
+                                            <span className="tag ml-auto flex-none !text-[11px] font-normal">
                                               {server.role.replace(K8S_ROLE, "").trim() || server.role}
                                             </span>
                                           )}
                                         </span>
                                       </th>
-                                      <td className="mono">
-                                        <div className="flex items-center gap-1.5">
-                                          <span>{server.primary_ip || "—"}</span>
-                                          {server.vip_ip && (
-                                            <span className="tag !px-1.5 !text-[10px]" title={`VIP: ${server.vip_ip}`}>
-                                              VIP
-                                            </span>
-                                          )}
-                                          {server.elastic_ip && (
-                                            <span className="tag !px-1.5 !text-[10px]" title={`Elastic IP: ${server.elastic_ip}`}>
-                                              EIP
-                                            </span>
-                                          )}
-                                        </div>
-                                      </td>
-                                      <td className="hide-mobile mono text-[12px] text-muted">
+                                      {options.show("ip") && <ServerAddressCell server={server} />}
+                                      {options.show("specs") && <td className="hide-mobile mono text-[12px] text-muted">
                                         {specParts.length ? specParts.join(" · ") : "—"}
-                                      </td>
-                                      <td className="hide-mobile text-muted" title={serverBandwidthLabel(server)}>{serverBandwidthLabel(server) || "—"}</td>
-                                      <td className="hide-mobile">
+                                      </td>}
+                                      {options.show("bandwidth") && <td className="hide-mobile text-muted" title={serverBandwidthLabel(server)}>{serverBandwidthLabel(server) || "—"}</td>}
+                                      {options.show("env") && <td className="hide-mobile">
                                         <span className="tag">{ENVIRONMENTS[server.environment]}</span>
-                                      </td>
-                                      {showGroupCol && (
+                                      </td>}
+                                      {options.show("group") && showGroupCol && (
                                         <td className="hide-mobile" onClick={(e) => e.stopPropagation()}>
                                           <Dropdown
                                             compact
@@ -508,9 +452,9 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
                                           />
                                         </td>
                                       )}
-                                      <td>
+                                      {options.show("status") && <td>
                                         <ServerStatusLabel server={server} />
-                                      </td>
+                                      </td>}
                                     </tr>
                                   );
                                 })
@@ -529,12 +473,7 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
                 );
               })() : (
               <div className="table-scroll scroll-hover">
-                <table
-                  className={`table server-table ${current ? "is-compact" : ""} ${effectiveHidden
-                    .split(" ")
-                    .map((key) => key && `hide-${key}`)
-                    .join(" ")}`}
-                >
+                <table style={options.style} className={`table server-table${options.className} ${current ? "is-compact" : ""}`}>
                   <thead>
                     <tr>
                       <th className="w-[34px] !pr-0 !text-clip">
@@ -548,16 +487,16 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
                           />
                         )}
                       </th>
-                      <SortTh col="name" sort={sort} onSort={toggleSort} className="w-[16%]">{t("Tên", "Name")}</SortTh>
-                      <SortTh col="ip" sort={sort} onSort={toggleSort} className="w-[13%]">IP / VIP</SortTh>
-                      <th className="col-specs w-[12%]">{t("Cấu hình", "Specs")}</th>
-                      <SortTh col="bandwidth" sort={sort} onSort={toggleSort} className="col-specs w-[11%]">{t("Băng thông", "Bandwidth")}</SortTh>
-                      <SortTh col="vmid" sort={sort} onSort={toggleSort} className="col-vmid w-[7%]">VMID</SortTh>
-                      <SortTh col="project" sort={sort} onSort={toggleSort} className="col-proj w-[10%]">{t("Dự án", "Project")}</SortTh>
-                      <SortTh col="role" sort={sort} onSort={toggleSort} className="col-func w-[8%]">{t("Chức năng", "Role")}</SortTh>
-                      <th className="col-services w-[18%]">{t("Dịch vụ", "Services")}</th>
-                      <SortTh col="env" sort={sort} onSort={toggleSort} className="col-env w-[10%]">{t("Môi trường", "Env")}</SortTh>
-                      <SortTh col="status" sort={sort} onSort={toggleSort} className="w-[10%]">{t("Trạng thái", "Status")}</SortTh>
+                      <SortTh col="name" sort={sort} onSort={toggleSort} className="col-flex w-[16%]">{t("Tên", "Name")}</SortTh>
+                      {options.show("ip") && <SortTh col="ip" sort={sort} onSort={toggleSort} className="col-flex col-ip w-[146px]">IP / VIP</SortTh>}
+                      {options.show("specs") && <th className="col-specs w-[12%]">{t("Cấu hình", "Specs")}</th>}
+                      {options.show("bandwidth") && <SortTh col="bandwidth" sort={sort} onSort={toggleSort} className="col-specs w-[11%]">{t("Băng thông", "Bandwidth")}</SortTh>}
+                      {options.show("vmid") && <SortTh col="vmid" sort={sort} onSort={toggleSort} className="col-vmid w-[7%]">VMID</SortTh>}
+                      {options.show("project") && <SortTh col="project" sort={sort} onSort={toggleSort} className="col-proj w-[10%]">{t("Dự án", "Project")}</SortTh>}
+                      {options.show("role") && <SortTh col="role" sort={sort} onSort={toggleSort} className="col-func w-[8%]">{t("Chức năng", "Role")}</SortTh>}
+                      {options.show("services") && <th className="col-flex col-services w-[18%]">{t("Dịch vụ", "Services")}</th>}
+                      {options.show("env") && <SortTh col="env" sort={sort} onSort={toggleSort} className="col-env w-[10%]">{t("Môi trường", "Env")}</SortTh>}
+                      {options.show("status") && <SortTh col="status" sort={sort} onSort={toggleSort} className="w-[122px]">{t("Trạng thái", "Status")}</SortTh>}
                     </tr>
                   </thead>
                   <tbody>
@@ -574,7 +513,7 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
                         groupCount > 0 && (
                           <tr key={`${server.project_id}g`} className="group-row">
                             <td />
-                            <th colSpan={10}>
+                            <th colSpan={options.count + 1}>
                               <span className="group-name">
                                 <b>{server.project_name}</b>{" "}
                                 <span className="text-muted">
@@ -608,39 +547,25 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
                               <span className="truncate">{server.name}</span>
                             </button>
                           </th>
-                          <td className="mono" title={server.ips}>
-                            <div className="flex items-center gap-1.5">
-                              <span>{server.primary_ip || "—"}</span>
-                              {server.vip_ip && (
-                                <span className="tag !px-1.5 !text-[10px]" title={`VIP: ${server.vip_ip}`}>
-                                  VIP
-                                </span>
-                              )}
-                              {server.elastic_ip && (
-                                <span className="tag !px-1.5 !text-[10px]" title={`Elastic IP: ${server.elastic_ip}`}>
-                                  EIP
-                                </span>
-                              )}
-                            </div>
-                          </td>
-                          <td className="col-specs mono text-[12px] text-muted" title={server.os}>
+                          {options.show("ip") && <ServerAddressCell server={server} />}
+                          {options.show("specs") && <td className="col-specs mono text-[12px] text-muted" title={server.os}>
                             {specParts.length ? specParts.join(" · ") : "—"}
-                          </td>
-                          <td className="col-specs mono text-[12px] text-muted" title={serverBandwidthLabel(server)}>{serverBandwidthLabel(server) || "—"}</td>
-                          <td className="mono col-vmid">{server.vmid}</td>
-                          <td className="col-proj" title={server.project_name}>
+                          </td>}
+                          {options.show("bandwidth") && <td className="col-specs mono text-[12px] text-muted" title={serverBandwidthLabel(server)}>{serverBandwidthLabel(server) || "—"}</td>}
+                          {options.show("vmid") && <td className="mono col-vmid">{server.vmid}</td>}
+                          {options.show("project") && <td className="col-proj" title={server.project_name}>
                             {server.project_name}
-                          </td>
-                          <td className="col-func">{server.role}</td>
-                          <td className="col-services">
+                          </td>}
+                          {options.show("role") && <td className="col-func">{server.role}</td>}
+                          {options.show("services") && <td className="col-services">
                             {server.services ? <ServiceTags value={server.services} limit={3} /> : "—"}
-                          </td>
-                          <td className="col-env">
+                          </td>}
+                          {options.show("env") && <td className="col-env">
                             <span className="tag">{ENVIRONMENTS[server.environment]}</span>
-                          </td>
-                          <td>
+                          </td>}
+                          {options.show("status") && <td>
                             <ServerStatusLabel server={server} />
-                          </td>
+                          </td>}
                         </tr>,
                       ];
                     })}
@@ -848,6 +773,7 @@ function ServerGroupsDialog({
   onChanged: () => Promise<void>;
 }) {
   const { t } = useI18n();
+  const remove = useUndoDelete();
   const [editing, setEditing] = useState<ProjectServerGroup | null>(null);
   const [name, setName] = useState("");
   const [icon, setIcon] = useState<IconName>("cluster");
@@ -855,7 +781,9 @@ function ServerGroupsDialog({
   const [sortOrder, setSortOrder] = useState(0);
   const [busy, setBusy] = useState(false);
 
+  const [initialOrder, setInitialOrder] = useState(0);
   const startNew = () => {
+    setInitialOrder(groups.length);
     setEditing(null);
     setName("");
     setIcon("cluster");
@@ -892,7 +820,9 @@ function ServerGroupsDialog({
   };
 
   return (
-    <Dialog title={t("Quản lý nhóm server của dự án", "Manage project server groups")} wide onClose={onClose}>
+    <Dialog dirty={name !== (editing?.name ?? "") || note !== (editing?.note ?? "") ||
+      icon !== (editing ? editing.icon || "server" : "cluster") || sortOrder !== (editing?.sort_order ?? initialOrder)}
+      title={t("Quản lý nhóm server của dự án", "Manage project server groups")} wide onClose={onClose}>
       <div className="flex flex-col gap-4">
         <p className="text-[12.5px] text-muted">
           {t(
@@ -984,10 +914,8 @@ function ServerGroupsDialog({
                   variant="quiet"
                   ask={t(`Xóa nhóm "${g.name}"? Các server trong nhóm sẽ tự quay về gom theo Role.`, `Delete group "${g.name}"? Servers in it will fall back to Role grouping.`)}
                   action={async () => {
-                    await api("DELETE", `/server-groups/${g.id}`);
-                    await onChanged();
+                    remove({ id: g.id, path: `/server-groups/${g.id}`, name: t(`nhóm ${g.name}`, `group ${g.name}`) });
                     if (editing?.id === g.id) startNew();
-                    toast(t(`Đã xóa nhóm ${g.name}`, `Deleted group ${g.name}`));
                   }}
                 >
                   <Icon name="trash" size={13} />

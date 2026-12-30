@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useKept } from "../components/undoDelete";
 import { useMe } from "../me";
 import { api } from "./client";
 import type {
@@ -44,7 +45,7 @@ export interface Issue {
 }
 
 const useList = <T>(path: string, enabled = true) =>
-  useQuery({ queryKey: [path], queryFn: () => api<T[]>("GET", `/${path}`), enabled, staleTime: 15_000 });
+  useKept(useQuery({ queryKey: [path], queryFn: () => api<T[]>("GET", `/${path}`), enabled, staleTime: 15_000 }));
 
 export const useServers = () => useList<ServerRow>("servers");
 export const useServerServices = (enabled = true) => useList<ServerServiceRow>("server-services", enabled);
@@ -85,15 +86,15 @@ export function vulnerabilityListOptions(params?: VulnerabilityQuery) {
 }
 
 export function useVulnerabilities(params?: VulnerabilityQuery) {
-  return useQuery(vulnerabilityListOptions(params));
+  return useKept(useQuery(vulnerabilityListOptions(params)));
 }
 
 export function useVulnerability(id: string | undefined) {
-  return useQuery({
+  return useKept(useQuery({
     queryKey: ["vulnerability", id],
     queryFn: () => api<VulnerabilityDetail>("GET", `/vulnerabilities/${id}`),
     enabled: !!id,
-  });
+  }));
 }
 
 export const useVulnerabilitySla = () =>

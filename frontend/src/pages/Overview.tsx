@@ -5,16 +5,21 @@ import { Link, useNavigate } from "react-router";
 import { api } from "../api/client";
 import { useIssues, useProjects, useServers } from "../api/queries";
 import type { AuditEntry, ServerRow } from "../api/types";
+import { CompletenessScore, useCompletenessScores } from "../components/Completeness";
 import { History } from "../components/History";
 import { Icon } from "../components/Icon";
 import { ProjectIcon } from "../components/ProjectIcon";
+import { ServerAddressCell } from "../components/ServerAddresses";
 import { ServerPanel, ServerStatusLabel, formatStorage, serverRoleIcon } from "../components/ServerPanel";
+import { WorkList, WorkListSkeleton } from "../components/WorkList";
+import "../components/overview.css";
 import { Button, Empty, Loaded, Status, Tabs } from "../components/ui";
 import { formatBandwidthMbps, sumBandwidthMbps } from "../lib/bandwidth";
 import { matches, number } from "../lib/format";
 import { useI18n, useT } from "../lib/i18n";
 import { ENVIRONMENTS, issueLabels } from "../lib/labels";
 import { useProjectScope } from "../lib/store";
+import { workGroups } from "../lib/worklist";
 import { useMe } from "../me";
 
 /** How many servers a project shows before linking to the full list. */
@@ -25,12 +30,13 @@ export function Overview() {
   const { lang, t } = useI18n();
   const navigate = useNavigate();
   const issueMap = issueLabels(lang);
-  const { canEditServers } = useMe();
+  const { canEditServers, canManageProject } = useMe();
   const canViewHistory = canEditServers();
   const [scope] = useProjectScope();
   const servers = useServers();
   const projects = useProjects();
   const issues = useIssues();
+  const scores = useCompletenessScores();
   const changes = useQuery({
     queryKey: ["changes"],
     queryFn: () => api<AuditEntry[]>("GET", "/changes"),
@@ -41,6 +47,7 @@ export function Overview() {
   const [query, setQuery] = useState("");
   const [opened, setOpened] = useState<Record<string, boolean>>({});
   const [selected, setSelected] = useState("");
+  const [byScore, setByScore] = useState(false);
 
   const byServer = useMemo(() => {
     const map = new Map<string, NonNullable<typeof issues.data>>();
@@ -67,104 +74,47 @@ export function Overview() {
     .filter((project) => !scope || project.id === scope)
     .map((project) => ({ project, servers: shown.filter((server) => server.project_id === project.id) }))
     .filter((group) => group.servers.length || (!filtering && !group.project.archived));
+  if (byScore) {
+    // Projects without a score have nothing to fill in, so they go last.
+    const scoreOf = (id: string) => scores.data?.[id]?.score ?? Infinity;
+    groups.sort((a, b) => {
+      const [left, right] = [scoreOf(a.project.id), scoreOf(b.project.id)];
+      return left === right ? 0 : left - right;
+    });
+  }
   const isOpen = (id: string) => opened[id] ?? (!!query || !!scope);
   const setAll = (value: boolean) => setOpened(Object.fromEntries(groups.map((group) => [group.project.id, value])));
   const current = inScope.find((server) => server.id === selected);
   const vulnerabilityIssues = (issues.data ?? []).filter((issue) => issue.entity === "vulnerability" && (!scope || issue.project_id === scope));
-  const needsWork = inScope.filter((server) => byServer.has(server.id)).length + vulnerabilityIssues.length;
-  const firstIssueKind = ISSUE_KINDS.find((kind) => withIssue(kind).length > 0) ?? (vulnerabilityIssues.length ? "vulnerabilities" : undefined);
+  const work = workGroups(
+    (issues.data ?? []).filter((issue) => !scope || issue.project_id === scope),
+    { servers: servers.data ?? [], projects: projects.data ?? [], access: { canEditServers, canManageProject }, lang },
+  );
+
+  // Show everything at once, so the list on top does not push the rest down when it arrives.
+  if (issues.isPending || servers.isPending || projects.isPending) {
+    return <div className="overview min-w-0 flex-[1_1_0]"><WorkListSkeleton /></div>;
+  }
 
   return (
     <>
-      <div className="flex min-h-0 min-w-0 flex-[1_1_0] flex-col gap-3">
-        {/* 4-Column Compact Brand KPI Strip */}
-        {servers.data && projects.data && (
-          <div className="proj-stats proj-stats--brand flex-none">
-            <button
-              type="button"
-              onClick={() => {
-                setTab("all");
-                setOpened({});
-              }}
-              className="proj-stat cursor-pointer text-left"
-            >
-              <div className="proj-stat__head">
-                <span>{t("Server đang dùng", "Active servers")}</span>
-                <span className="proj-stat__icon">
-                  <Icon name="server" size={12} />
-                </span>
-              </div>
-              <div className="proj-stat__val">{number(live.length)}</div>
-              <div className="proj-stat__sub">
-                {t(`${number(activeCount)} đang chạy`, `${number(activeCount)} running`)}
-              </div>
-            </button>
-
-            <Link to="/projects" className="proj-stat text-inherit no-underline">
-              <div className="proj-stat__head">
-                <span>{t("Dự án", "Projects")}</span>
-                <span className="proj-stat__icon">
-                  <Icon name="folder" size={12} />
-                </span>
-              </div>
-              <div className="proj-stat__val">{number(activeProjectCount)}</div>
-              <div className="proj-stat__sub">{t("Đang hoạt động", "Active workspace")}</div>
-            </Link>
-
-            <div className="proj-stat">
-              <div className="proj-stat__head">
-                <span>{t("Tổng tài nguyên", "Compute footprint")}</span>
-                <span className="proj-stat__icon">
-                  <Icon name="cpu" size={12} />
-                </span>
-              </div>
-              <div className="proj-stat__val">
-                {totalCpu > 0 ? (
-                  <>
-                    {number(totalCpu)}
-                    <span className="ml-1 text-[12px] font-medium opacity-75">vCPU</span>
-                  </>
-                ) : (
-                  "—"
-                )}
-              </div>
-              <div className="proj-stat__sub">
-                {totalRam > 0 && <span>{number(totalRam)} GB RAM · </span>}
-                {totalDisk > 0 && <span>{formatStorage(totalDisk)} · </span>}
-                <span className="whitespace-nowrap" title={t("Tổng băng thông", "Total bandwidth")}>{formatBandwidthMbps(totalBandwidthMbps)}</span>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              disabled={!firstIssueKind}
-              onClick={() => {
-                if (firstIssueKind) {
-                  setTab(firstIssueKind);
-                  setOpened({});
-                  if (firstIssueKind === "vulnerabilities") setSelected("");
-                }
-              }}
-              className={`proj-stat text-left ${firstIssueKind ? "cursor-pointer" : "cursor-default"}`}
-            >
-              <div className="proj-stat__head">
-                <span>{t("Cần xử lý", "Needs attention")}</span>
-                <span className={`proj-stat__icon ${needsWork > 0 ? "proj-stat__icon--warn" : "proj-stat__icon--ok"}`}>
-                  <Icon name={needsWork > 0 ? "warning" : "check"} size={12} />
-                </span>
-              </div>
-              <div className={`proj-stat__val ${needsWork > 0 ? "text-warn" : "text-ok"}`}>{number(needsWork)}</div>
-              <div className="proj-stat__sub">
-                {needsWork > 0
-                  ? t("Bấm để xem việc cần xử lý", "Click to view issues")
-                  : t("Tất cả hệ thống ổn định", "All systems healthy")}
-              </div>
-            </button>
-          </div>
+      <div className="overview flex min-w-0 flex-[1_1_0] flex-col gap-3">
+        {!(projects.data?.length === 0 && !issues.data?.length) && (
+          <Loaded query={issues}>{() => <WorkList groups={work} />}</Loaded>
         )}
 
-        {/* Elevated Workspace Table Card */}
-        <div className="panel panel--fill flex min-h-0 min-w-0 flex-1 flex-col gap-3 px-5 pt-3.5 pb-5">
+        {servers.data && projects.data && (
+          <p className="overview-facts flex-none">
+            <span><b>{number(live.length)}</b> {t(`server đang dùng, ${number(activeCount)} đang chạy`, `servers in use, ${number(activeCount)} running`)}</span>
+            <Link className="link" to="/projects"><b>{number(activeProjectCount)}</b> {t("dự án", activeProjectCount === 1 ? "project" : "projects")}</Link>
+            {totalCpu > 0 && <span><b>{number(totalCpu)}</b> vCPU</span>}
+            {totalRam > 0 && <span><b>{number(totalRam)}</b> GB RAM</span>}
+            {totalDisk > 0 && <span><b>{formatStorage(totalDisk)}</b> {t("lưu trữ", "storage")}</span>}
+            {totalBandwidthMbps > 0 && <span><b>{formatBandwidthMbps(totalBandwidthMbps)}</b> {t("băng thông", "bandwidth")}</span>}
+          </p>
+        )}
+
+        <div className="panel flex min-w-0 flex-none flex-col gap-3 px-5 pt-3.5 pb-5 max-sm:px-3">
 
         <div className="flex flex-none flex-wrap items-center justify-between gap-2">
           <div className="min-w-0 flex-1">
@@ -214,7 +164,7 @@ export function Overview() {
           </div>
         ) : tab === "changes" ? (
           <div className="table-scroll scroll-hover">
-            <Loaded query={changes}>{(entries) => <History entries={entries} />}</Loaded>
+            <Loaded query={changes} skeleton="table">{(entries) => <History entries={entries} />}</Loaded>
           </div>
         ) : (
           <>
@@ -233,6 +183,9 @@ export function Overview() {
                 </button>
               )}
               <div className="flex-1" />
+              <Button small active={byScore} onClick={() => setByScore(!byScore)}>
+                {t("Dữ liệu thiếu nhiều trước", "Least complete first")}
+              </Button>
               <Button small variant="quiet" onClick={() => setAll(true)}>
                 {t("Mở hết", "Expand all")}
               </Button>
@@ -247,13 +200,13 @@ export function Overview() {
                     <table className={`table min-w-[760px] ${current ? "is-compact" : ""}`}>
                       <thead>
                         <tr>
-                          <th className="w-[29%]">{t("Dự án / Server", "Project / Server")}</th>
-                          <th className="w-[14%]">IP / VIP</th>
+                          <th className="w-[25%]">{t("Dự án / Server", "Project / Server")}</th>
+                          <th className="w-[16%]">IP</th>
                           <th className="col-func w-[13%]">{t("Chức năng", "Role")}</th>
                           <th className="col-env w-[10%]">{t("Môi trường", "Env")}</th>
                           <th className="col-own w-[13%]">Owner</th>
                           <th className="col-iss w-[12%]">{t("Cần xử lý", "Attention")}</th>
-                          <th className="w-[9%]">{t("Trạng thái", "Status")}</th>
+                          <th className="w-[11%]">{t("Trạng thái", "Status")}</th>
                         </tr>
                       </thead>
                       {groups.map(({ project, servers: rows }) => {
@@ -279,7 +232,8 @@ export function Overview() {
                                   : "bg-surface hover:bg-hover"
                               }`}
                             >
-                              <th colSpan={4} className="!py-2.5">
+                              {/* The quick view hides the role, environment and owner columns. */}
+                              <th colSpan={current ? 2 : 4} className="!py-2.5">
                                 <div className="flex min-w-0 items-center gap-2">
                                   <Icon
                                     name="right"
@@ -288,10 +242,19 @@ export function Overview() {
                                   />
                                   <ProjectIcon project={project} size="xs" />
                                   <span className="truncate font-semibold text-[13px] text-text">{project.name}</span>
-                                  <span className="mono rounded bg-subtle px-1.5 py-0.5 text-[10.5px] font-medium text-muted">
+                                  <span className="mono rounded bg-subtle px-1.5 py-0.5 text-[11px] font-medium text-muted">
                                     {project.code}
                                   </span>
-                                  {project.category && <span className="tag hide-mobile !text-[10.5px]">{project.category}</span>}
+                                  {project.category && <span className="tag hide-mobile !text-[11px]">{project.category}</span>}
+                                  <span className="hide-mobile flex-1" />
+                                  <Link
+                                    to={`/projects/${project.id}?missing=1`}
+                                    className="flex-none text-inherit no-underline"
+                                    onClick={(event) => event.stopPropagation()}
+                                    onKeyDown={(event) => event.stopPropagation()}
+                                  >
+                                    <CompletenessScore summary={scores.data?.[project.id]} />
+                                  </Link>
                                 </div>
                               </th>
                               <td className="col-own truncate text-[12.5px] text-muted">
@@ -332,7 +295,7 @@ export function Overview() {
                                   ))}
                                   {rows.length > PER_PROJECT && (
                                     <tr>
-                                      <td colSpan={7} className="!py-2 !pl-9 text-left">
+                                      <td colSpan={current ? 4 : 7} className="!py-2 !pl-9 text-left">
                                         <Link className="link text-[12px]" to={`/projects/${project.id}?tab=servers`}>
                                           {t(`Xem đủ ${rows.length} server trong dự án →`, `View all ${rows.length} servers in project →`)}
                                         </Link>
@@ -342,7 +305,7 @@ export function Overview() {
                                 </>
                               ) : (
                                 <tr>
-                                  <td colSpan={7} className="!py-2.5 !pl-9 text-[12.5px] text-muted">
+                                  <td colSpan={current ? 4 : 7} className="!py-2.5 !pl-9 text-[12.5px] text-muted">
                                     {t("Chưa có server nào.", "No servers yet.")}
                                   </td>
                                 </tr>
@@ -390,21 +353,7 @@ function ServerLine(props: {
           <span className="truncate">{server.name}</span>
         </span>
       </th>
-      <td className="mono">
-        <div className="flex items-center gap-1.5">
-          <span className="truncate">{server.primary_ip || "—"}</span>
-          {server.vip_ip && (
-            <span className="tag !px-1 !py-0 !text-[10px]" title={`VIP: ${server.vip_ip}`}>
-              VIP
-            </span>
-          )}
-          {server.elastic_ip && (
-            <span className="tag !px-1 !py-0 !text-[10px]" title={`Elastic IP: ${server.elastic_ip}`}>
-              EIP
-            </span>
-          )}
-        </div>
-      </td>
+      <ServerAddressCell server={server} />
       <td className="col-func text-muted">{server.role}</td>
       <td className="col-env">
         <span className="tag">{ENVIRONMENTS[server.environment]}</span>

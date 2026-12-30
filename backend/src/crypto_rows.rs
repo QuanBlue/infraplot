@@ -16,6 +16,13 @@ pub(crate) struct Layout {
 
 pub(crate) const TABLES: &[Layout] = &[
     Layout {
+        table: "completeness_marks",
+        keys: &["id"],
+        text: &["reason"],
+        json: &[],
+        indexes: &[],
+    },
+    Layout {
         table: "mailboxes",
         keys: &["id"],
         text: &["password"],
@@ -126,6 +133,13 @@ pub(crate) const TABLES: &[Layout] = &[
         indexes: &["name"],
     },
     Layout {
+        table: "rule_exceptions",
+        keys: &["id"],
+        text: &["identity_key", "reason", "accepted_by"],
+        json: &[],
+        indexes: &["identity_key"],
+    },
+    Layout {
         table: "firewall_rules",
         keys: &["id"],
         text: &[
@@ -148,11 +162,12 @@ pub(crate) const TABLES: &[Layout] = &[
         json: &[],
         indexes: &[],
     },
+    Layout { table: "tls_monitors", keys: &["id"], text: &[], json: &["live"], indexes: &[] },
     Layout {
         table: "domain_files",
         keys: &["id"],
         text: &["name", "uploaded_by"],
-        json: &[],
+        json: &["certificate"],
         indexes: &[],
     },
     Layout {
@@ -485,6 +500,7 @@ impl Cipher {
                 ("pm", "contacts.name", "pm_id"),
                 ("app_bo", "contacts.name", "app_bo_id"),
                 ("deploy_dev", "contacts.name", "deploy_dev_id"),
+                ("project_dev", "contacts.name", "project_dev_id"),
             ],
             "vulnerabilities" => &[
                 ("project", "projects.code", "project_id"),

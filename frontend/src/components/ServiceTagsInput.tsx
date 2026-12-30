@@ -19,11 +19,11 @@ export function ServiceTags({ value, limit }: { value: string; limit?: number })
   return (
     <span className={limit ? "flex flex-wrap gap-1 py-1" : "flex flex-wrap justify-end gap-1"} title={value}>
       {visible.map((name) => (
-        <span key={name} className={limit ? "tag max-w-full !px-1.5 !text-[10px] !leading-4" : "tag max-w-full !whitespace-normal [overflow-wrap:anywhere]"}>
+        <span key={name} className={limit ? "tag max-w-full !px-1.5 !text-[11px] !leading-4" : "tag max-w-full !whitespace-normal [overflow-wrap:anywhere]"}>
           <span className={limit ? "truncate" : ""}>{name}</span>
         </span>
       ))}
-      {visible.length < names.length && <span className="tag !px-1 !text-[10px] !leading-4">+{names.length - visible.length}</span>}
+      {visible.length < names.length && <span className="tag !px-1 !text-[11px] !leading-4">+{names.length - visible.length}</span>}
     </span>
   );
 }

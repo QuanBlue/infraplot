@@ -1,3 +1,4 @@
+import { useDialogSelection } from "./dialogEdits";
 import {
   Children,
   type ReactElement,
@@ -102,7 +103,9 @@ export function Dropdown({
 
   const selectedOption = useMemo(() => options.find((o) => o.value === current), [options, current]);
 
+  const track = useDialogSelection(current);
   const pick = (next: string) => {
+    track(next, triggerRef.current);
     if (!controlled) setInternal(next);
     onChange?.(next);
     setOpen(false);

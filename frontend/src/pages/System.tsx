@@ -1,9 +1,9 @@
+import { IntegrationsSettings } from "../components/IntegrationsSettings";
 import { MailSettings } from "../components/MailSettings";
-import { WikiHubSettingsTab } from "../components/WikiHubSettings";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Link } from "react-router";
-import { api } from "../api/client";
+import { api, flushDeletes } from "../api/client";
 import { useBackups, useVulnerabilitySla } from "../api/queries";
 import type { AlertSettings, AlertTestResult, AppAppearance, AuditEntry, AuditPage, VulnerabilitySlaSettings } from "../api/types";
 import { ActionBadge, ActorAvatar, AuditDiffPills, extractAuditMeta } from "../components/History";
@@ -11,15 +11,15 @@ import { Icon, Logo } from "../components/Icon";
 import { toast } from "../components/toast";
 import { ActionButton, Button, Empty, ErrorMessage, Field, Form, Loaded, Pagination, Panel, SortTh, Status, Tabs, usePagination, useSort } from "../components/ui";
 import { THEME_PRESETS, applyAppearance, getAppearance, subscribeAppearance } from "../lib/appearance";
-import { describe } from "../lib/changes";
-import { dateTime, dateTimeFull, fileSize, matches, number } from "../lib/format";
+import { describe, FIELDS_BY_LANG } from "../lib/changes";
+import { dateTime, dateTimeFull, fileSize, fold, number } from "../lib/format";
 import { useI18n, useT } from "../lib/i18n";
 import { actionLabels, entityLabels, vulnSeverities } from "../lib/labels";
 import { Select } from "./Servers";
 
 export function System() {
   const t = useT();
-  const [tab, setTab] = useState<"audit" | "backups" | "appearance" | "alerts" | "mail" | "sla" | "wikihub">("audit");
+  const [tab, setTab] = useState<"audit" | "backups" | "appearance" | "alerts" | "mail" | "sla" | "integrations">("audit");
   const subtitle = {
     audit: t("Theo dõi mọi thao tác thay đổi trên toàn hệ thống theo thời gian thực.", "Track every administrative and infrastructure change across the platform."),
     backups: t("Quản lý lịch sao lưu mã hóa tự động, sao lưu thủ công và trạng thái bản sao dự phòng.", "Manage encrypted automated backups, manual snapshots, and offsite redundancy."),
@@ -27,7 +27,7 @@ export function System() {
     mail: t("Quản lý hộp thư SMTP theo quản trị viên và theo dõi thư đã gửi.", "Manage administrator SMTP accounts and delivery logs."),
     alerts: t("Cấu hình ngưỡng cảnh báo hết hạn và kênh gửi thông báo nội bộ qua LAN.", "Configure expiry thresholds and internal LAN notification channels."),
     sla: t("Đặt thời hạn khắc phục theo mức độ lỗ hổng và thời điểm cảnh báo.", "Set remediation deadlines by severity and choose when to warn about upcoming deadlines."),
-    wikihub: t("Kết nối WikiHub bằng Integration API Token để đồng bộ và xem tài liệu vận hành theo từng dự án.", "Connect WikiHub via Integration API Token to browse and link operational documentation per project."),
+    integrations: t("Kết nối InfraPlot với các nền tảng và ứng dụng bên ngoài như WikiHub và các tích hợp mở rộng.", "Connect InfraPlot with external platforms and tools such as WikiHub and future integrations."),
   }[tab];
 
   return (
@@ -49,7 +49,7 @@ export function System() {
           ["mail", "Email"],
           ["alerts", t("Cảnh báo", "Alerts")],
           ["sla", t("SLA Lỗ hổng ATTT", "Vulnerability SLA")],
-          ["wikihub", "WikiHub"],
+          ["integrations", t("Tích hợp", "Integrations")],
         ]}
       />
       <div key={tab} className={`swap flex min-h-0 flex-1 flex-col gap-4 ${tab === "audit" || tab === "backups" || tab === "mail" ? "" : "scroll-hover overflow-y-auto pr-1"}`}>
@@ -59,7 +59,7 @@ export function System() {
         {tab === "mail" && <MailSettings />}
         {tab === "alerts" && <AlertSettingsTab />}
         {tab === "sla" && <VulnerabilitySlaTab />}
-        {tab === "wikihub" && <WikiHubSettingsTab />}
+        {tab === "integrations" && <IntegrationsSettings />}
       </div>
     </Panel>
   );
@@ -279,6 +279,7 @@ function AppearanceSettings() {
         });
       }
       if (pendingIconFile) {
+        await flushDeletes();
         const res = await fetch("/api/v1/settings/icon", { method: "PUT", credentials: "same-origin", body: pendingIconFile });
         if (!res.ok) {
           const errBody = (await res.json().catch(() => null)) as { message?: string } | null;
@@ -292,6 +293,7 @@ function AppearanceSettings() {
         latest = await api<AppAppearance>("DELETE", "/settings/icon");
       }
       if (pendingLoginFile) {
+        await flushDeletes();
         const res = await fetch("/api/v1/settings/login-image", { method: "PUT", credentials: "same-origin", body: pendingLoginFile });
         if (!res.ok) {
           const errBody = (await res.json().catch(() => null)) as { message?: string } | null;
@@ -678,7 +680,7 @@ function AppearanceSettings() {
                     <div className="flex items-center gap-1.5">
                       {renderPreviewIcon(14, true)}
                       <span
-                        className="text-[6.5px] font-bold tracking-[0.16em]"
+                        className="text-[11px] font-bold tracking-[0.16em]"
                         style={{ color: `color-mix(in srgb, ${previewAccent} 55%, #ffffff)` }}
                       >
                         INFRASTRUCTURE
@@ -690,11 +692,11 @@ function AppearanceSettings() {
                     </div>
                   </div>
 
-                  <div className="mx-2.5 mb-1 border-b border-white/12 pb-1 text-[8px] font-semibold text-white/90">
+                  <div className="mx-2.5 mb-1 border-b border-white/12 pb-1 text-[11px] font-semibold text-white/90">
                     {t("Quản lý dự án", "Project management")}
                   </div>
                   <div
-                    className="flex items-center justify-between px-2.5 py-1.5 text-[10px] font-semibold text-white"
+                    className="flex items-center justify-between px-2.5 py-1.5 text-[11px] font-semibold text-white"
                     style={{
                       background: `linear-gradient(90deg, rgba(255,255,255,0.03) 0%, color-mix(in srgb, ${previewAccent} 38%, rgba(255,255,255,0.22)) 100%)`,
                     }}
@@ -705,15 +707,15 @@ function AppearanceSettings() {
                       </span>
                       {t("Tổng quan", "Overview")}
                     </span>
-                    <span className="rounded-full bg-white/15 px-1.5 text-[8px]">15</span>
+                    <span className="rounded-full bg-white/15 px-1.5 text-[11px]">15</span>
                   </div>
-                  <div className="flex items-center gap-1.5 px-2.5 py-1.5 text-[10px] text-white/75">
+                  <div className="flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] text-white/75">
                     <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-black/15">
                       <Icon name="folder" size={9} />
                     </span>
                     {t("Dự án", "Projects")}
                   </div>
-                  <div className="flex items-center gap-1.5 px-2.5 py-1.5 text-[10px] text-white/75">
+                  <div className="flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] text-white/75">
                     <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-black/15">
                       <Icon name="key" size={9} />
                     </span>
@@ -722,8 +724,8 @@ function AppearanceSettings() {
                 </div>
 
                 <div className="mx-2.5 border-t border-white/12 pt-2">
-                  <div className="flex items-center gap-1.5 text-[9.5px] text-white/80">
-                    <span className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-white/20 bg-white/15 text-[7px] font-semibold">
+                  <div className="flex items-center gap-1.5 text-[11px] text-white/80">
+                    <span className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-white/20 bg-white/15 text-[11px] font-semibold">
                       TQ
                     </span>
                     <span className="truncate">Admin</span>
@@ -735,11 +737,11 @@ function AppearanceSettings() {
               <div className="flex min-w-0 flex-col bg-subtle/40">
                 {/* Mini Topbar */}
                 <div className="flex items-center justify-between gap-2 border-b border-border bg-surface px-3 py-1.5">
-                  <span className="truncate text-[9.5px] text-muted">
+                  <span className="truncate text-[11px] text-muted">
                     {t("Quản lý dự án", "Project management")} <span className="mx-0.5">›</span>{" "}
                     <b className="font-semibold text-text">{t("Tổng quan", "Overview")}</b>
                   </span>
-                  <span className="rounded border border-border bg-subtle/60 px-2 py-0.5 text-[8.5px] text-muted">
+                  <span className="rounded border border-border bg-subtle/60 px-2 py-0.5 text-[11px] text-muted">
                     ⌘K
                   </span>
                 </div>
@@ -749,7 +751,7 @@ function AppearanceSettings() {
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[12.5px] font-semibold text-text">{t("Tổng quan", "Overview")}</span>
                     <span
-                      className="inline-flex items-center gap-1 rounded-[5px] px-2 py-1 text-[10px] font-medium text-white"
+                      className="inline-flex items-center gap-1 rounded-[5px] px-2 py-1 text-[11px] font-medium text-white"
                       style={{ background: previewAccent }}
                     >
                       <Icon name="plus" size={10} />
@@ -758,7 +760,7 @@ function AppearanceSettings() {
                   </div>
 
                   {/* Mini Tabs */}
-                  <div className="flex gap-3 border-b border-border text-[10px]">
+                  <div className="flex gap-3 border-b border-border text-[11px]">
                     <span
                       className="pb-1 font-semibold"
                       style={{ color: previewAccent, borderBottom: `2px solid ${previewAccent}` }}
@@ -769,7 +771,7 @@ function AppearanceSettings() {
                   </div>
 
                   {/* Mini Tree Table */}
-                  <div className="flex flex-col divide-y divide-border overflow-hidden rounded-md border border-border text-[10px]">
+                  <div className="flex flex-col divide-y divide-border overflow-hidden rounded-md border border-border text-[11px]">
                     <div
                       className="flex items-center justify-between bg-surface px-2 py-1.5 font-semibold text-text"
                       style={{ boxShadow: `inset 2.5px 0 0 ${previewAccent}` }}
@@ -777,23 +779,23 @@ function AppearanceSettings() {
                       <span className="flex items-center gap-1.5">
                         <Icon name="folder" size={10} className="text-muted" />
                         Core API
-                        <span className="mono rounded bg-subtle px-1 text-[8.5px] font-normal text-muted">CORE</span>
+                        <span className="mono rounded bg-subtle px-1 text-[11px] font-normal text-muted">CORE</span>
                       </span>
-                      <span className="rounded-full bg-subtle px-1.5 text-[8.5px] text-muted">2</span>
+                      <span className="rounded-full bg-subtle px-1.5 text-[11px] text-muted">2</span>
                     </div>
                     <div className="flex items-center justify-between bg-subtle/30 px-2 py-1.5 pl-4">
                       <span className="flex items-center gap-1.5 border-l border-border pl-2 font-medium text-text">
                         app-prod-01
                       </span>
-                      <span className="mono text-[9px] text-muted">10.20.20.108</span>
-                      <span className="text-[9px] font-medium text-ok">● Active</span>
+                      <span className="mono text-[11px] text-muted">10.20.20.108</span>
+                      <span className="text-[11px] font-medium text-ok">● Active</span>
                     </div>
                     <div className="flex items-center justify-between bg-subtle/30 px-2 py-1.5 pl-4">
                       <span className="flex items-center gap-1.5 border-l border-border pl-2 font-medium text-text">
                         db-prod-01
                       </span>
-                      <span className="mono text-[9px] text-muted">10.20.31.107</span>
-                      <span className="text-[9px] font-medium text-ok">● Active</span>
+                      <span className="mono text-[11px] text-muted">10.20.31.107</span>
+                      <span className="text-[11px] font-medium text-ok">● Active</span>
                     </div>
                   </div>
                 </div>
@@ -820,26 +822,56 @@ function Audit() {
   const [entity, setEntity] = useState("");
   const [action, setAction] = useState("");
   const [query, setQuery] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [q, setQ] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setQ(query.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  const params = new URLSearchParams();
+  if (entity) params.set("entity", entity);
+  if (action) params.set("action", action);
+  if (from) params.set("from", new Date(from + "T00:00").toISOString());
+  if (to) {
+    // The next local midnight can be 23 or 25 hours away.
+    const end = new Date(to + "T12:00");
+    end.setHours(24, 0, 0, 0);
+    params.set("to", end.toISOString());
+  }
+  if (q) {
+    params.set("q", q);
+    const words = fold(q).split(/\s+/);
+    const addLabels = (param: string, labels: Record<string, string>) => {
+      const matching = Object.entries(labels).filter(([, label]) => {
+        const text = fold(label);
+        return words.some((word) => text.includes(word));
+      });
+      if (matching.length) params.set(param, JSON.stringify(Object.fromEntries(matching)));
+    };
+    addLabels("q_actions", actions);
+    addLabels("q_entities", { ...entities, server: "Máy chủ Server", system: entityLabel("system"), report: entityLabel("report") });
+    addLabels("q_fields", FIELDS_BY_LANG[lang]);
+  }
+  const filters = params.toString();
   const audit = useInfiniteQuery({
-    queryKey: ["audit", entity],
+    queryKey: ["audit", filters],
     queryFn: ({ pageParam }) => {
-      const queryParams = new URLSearchParams();
+      const queryParams = new URLSearchParams(filters);
       if (pageParam) queryParams.set("before", String(pageParam));
-      if (entity) queryParams.set("entity", entity);
       return api<AuditPage>("GET", `/audit?${queryParams}`);
     },
     initialPageParam: 0,
     getNextPageParam: (page) => page.next,
+    gcTime: 0,
   });
-  const all = audit.data?.pages.flatMap((page) => page.entries) ?? [];
-  const actionOptions = [...new Set(all.map((e) => e.action))].map((key) => [
-    key,
-    (actions[key] ?? key).replace(/^./, (c) => c.toUpperCase()),
+  const entries = audit.data?.pages.flatMap((page) => page.entries) ?? [];
+  const lastPage = audit.data?.pages.at(-1);
+  const limited = lastPage?.scan_limited;
+  const actionOptions = Object.entries(actions).map(([key, label]) => [
+    key, label.replace(/^./, (c) => c.toUpperCase()),
   ] as const);
-  const entries = all.filter((entry) => {
-    if (action && entry.action !== action) return false;
-    return matches(query, entry.actor_email, entityLabel(entry.entity), entry.action, describe(entry, lang));
-  });
   const { sorted, sort, toggle: toggleSort } = useSort(
     entries,
     (entry, key: "at" | "actor" | "action" | "entity" | "detail") => {
@@ -859,11 +891,36 @@ function Audit() {
   );
   const paged = usePagination(sorted, 25);
 
+  const clear = () => {
+    setQuery("");
+    setQ("");
+    setEntity("");
+    setAction("");
+    setFrom("");
+    setTo("");
+    paged.setPage(0);
+  };
+  const continuation = limited && (
+    <div className="cluster flex-wrap text-muted">
+      {lastPage.scanned_through && (
+        <span>
+          {t("Đã tìm đến", "Searched back to")}{" "}
+          <time dateTime={lastPage.scanned_through}>{dateTimeFull(lastPage.scanned_through)}</time>.
+        </span>
+      )}
+      {t("Chưa tìm trong các dòng cũ hơn.", "Older entries haven’t been searched yet.")}
+      <Button small disabled={audit.isFetchingNextPage} onClick={() => audit.fetchNextPage()}>
+        {t("Tiếp tục tìm", "Continue searching")}
+      </Button>
+    </div>
+  );
+
   return (
     <>
       <div className="cluster flex-none flex-wrap">
         <input
-          className="input !w-[260px]"
+          className="input !w-[260px] max-w-full"
+          maxLength={200}
           type="search"
           aria-label={t("Lọc nhật ký", "Filter audit log")}
           placeholder={t("Lọc người thực hiện, đối tượng, chi tiết…", "Filter by actor, target, or details…")}
@@ -881,8 +938,7 @@ function Audit() {
             paged.setPage(0);
           }}
           options={Object.entries(entities)
-            .filter(([, name]) => name)
-            .map(([key, name]) => [key, name.charAt(0).toUpperCase() + name.slice(1)] as const)}
+            .map(([key]) => [key, entityLabel(key)] as const)}
         />
         {actionOptions.length > 1 && (
           <Select
@@ -895,8 +951,18 @@ function Audit() {
             options={actionOptions}
           />
         )}
-        {(query || entity || action) && (
-          <button type="button" className="link" onClick={() => (setQuery(""), setEntity(""), setAction(""), paged.setPage(0))}>
+        <label className="cluster">
+          {t("Từ", "From")}
+          <input type="date" className="input !w-auto" value={from} max={to}
+            onChange={(event) => { setFrom(event.target.value); paged.setPage(0); }} />
+        </label>
+        <label className="cluster">
+          {t("Đến", "To")}
+          <input type="date" className="input !w-auto" value={to} min={from}
+            onChange={(event) => { setTo(event.target.value); paged.setPage(0); }} />
+        </label>
+        {(query || filters) && (
+          <button type="button" className="link" onClick={clear}>
             {t("Xóa bộ lọc", "Clear filters")}
           </button>
         )}
@@ -906,12 +972,13 @@ function Audit() {
           {t("Chỉ đọc · Bất biến", "Read-only · Immutable")}
         </span>
       </div>
-      <Loaded query={audit}>
+      <Loaded query={audit} skeleton="table">
         {() => {
           if (!entries.length) {
-            return query || entity || action ? (
+            if (limited) return continuation;
+            return filters ? (
               <Empty title={t("Không có dòng nhật ký nào khớp", "No matching audit entries")}>
-                <Button onClick={() => (setQuery(""), setEntity(""), setAction(""))}>{t("Xóa bộ lọc", "Clear filters")}</Button>
+                <Button onClick={clear}>{t("Xóa bộ lọc", "Clear filters")}</Button>
               </Empty>
             ) : (
               <Empty title={t("Chưa có nhật ký nào", "No audit entries yet")} />
@@ -919,6 +986,8 @@ function Audit() {
           }
           return (
             <>
+              {continuation}
+              {audit.hasNextPage && <small className="text-muted">{t("Chỉ sắp xếp các dòng đã tải.", "Sorting applies to loaded entries only.")}</small>}
               <div className="table-scroll scroll-hover">
                 <table className="table table--wrap min-w-[1040px]">
                   <thead>
@@ -983,7 +1052,7 @@ function Audit() {
                 onPageSize={paged.setPageSize}
                 unit={t("dòng", "entries")}
                 extra={
-                  audit.hasNextPage && (
+                  audit.hasNextPage && !limited && (
                     <Button small disabled={audit.isFetchingNextPage} onClick={() => audit.fetchNextPage()}>
                       {audit.isFetchingNextPage ? t("Đang tải…", "Loading…") : t("Tải thêm cũ hơn", "Load older")}
                     </Button>
@@ -1008,7 +1077,7 @@ function Backups() {
     return t("Sao lưu", "Backup");
   };
   return (
-    <Loaded query={backups}>
+    <Loaded query={backups} skeleton="table">
       {(data) =>
         data.configured ? (
           <>
@@ -1249,7 +1318,7 @@ function AlertSettingsTab() {
                   {form.enabled && form.webhook_enabled ? t("Đang bật", "Enabled") : t("Đang tắt", "Disabled")}
                 </Status>
               </div>
-              <div className="proj-stat__sub mono truncate">{form.webhook_url || t("Chưa cấu hình URL", "No URL set")}</div>
+              <div className="proj-stat__sub mono truncate">{form.webhook_url ? t("Đã nhập URL", "URL set") : t("Chưa cấu hình URL", "No URL set")}</div>
             </div>
           </div>
 
@@ -1290,7 +1359,7 @@ function AlertSettingsTab() {
               <div className="profile-card__head">
                 <div>
                   <h2>{t("Webhook nội bộ", "Internal Webhook")}</h2>
-                  <p>{t("Gửi JSON cảnh báo tới máy chủ chat/webhook chạy trong mạng LAN công ty.", "Post JSON alerts to an internal LAN webhook receiver.")}</p>
+                  <p>{t("Gửi JSON khi tên miền, SSL, bảo hành hoặc SLA lỗ hổng sắp đến hạn và đến hạn. Webhook cũng báo khi tên miền đang được giám sát gặp sự cố, hoạt động lại hoặc đổi chứng chỉ. Khi bật Webhook, nút kiểm tra gửi sự kiện thử đến URL đã lưu.", "Post JSON when domains, SSL certificates, warranties or vulnerability SLAs are due soon or due. It also reports when a monitored domain goes down, recovers or changes its certificate. With Webhook enabled, Test sends a test event to the saved URL.")}</p>
                 </div>
               </div>
               <div className="profile-card__body flex flex-col gap-3">
@@ -1388,7 +1457,7 @@ function AlertSettingsTab() {
             </Button>
             <Button type="button" disabled={testing} onClick={() => void runTest()}>
               <Icon name="activity" size={14} />
-              {testing ? t("Đang kiểm tra…", "Testing…") : t("Kiểm tra kết nối", "Test connection")}
+              {testing ? t("Đang kiểm tra…", "Testing…") : t("Kiểm tra cấu hình đã lưu", "Test saved settings")}
             </Button>
           </div>
         </form>

@@ -1,3 +1,4 @@
+import { useDialogSelection } from "./dialogEdits";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { matches } from "../lib/format";
@@ -35,7 +36,12 @@ export function Picker(props: {
   onCreate?: (name: string) => Promise<string>;
 }) {
   const t = useT();
-  const { options, value, onChange, onCreate } = props;
+  const { options, value, onCreate } = props;
+  const track = useDialogSelection(value);
+  const onChange = (next: string) => {
+    track(next, input.current);
+    props.onChange(next);
+  };
   const field = useField(props.name, props.hint);
   const listId = useId();
   const input = useRef<HTMLInputElement>(null);

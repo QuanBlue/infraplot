@@ -73,7 +73,7 @@ export function ActorAvatar({ email, name }: { email?: string; name?: string }) 
     .join("") || "?";
   return (
     <span
-      className="inline-flex h-5 w-5 flex-none items-center justify-center rounded-full border border-border bg-subtle text-[10px] font-semibold text-text"
+      className="inline-flex h-5 w-5 flex-none items-center justify-center rounded-full border border-border bg-subtle text-[11px] font-semibold text-text"
       aria-hidden="true"
     >
       {initials}

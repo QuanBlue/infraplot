@@ -25,6 +25,7 @@ const sampleProject: Project = {
   bo_id: null,
   app_bo_id: null,
   deploy_dev_id: null,
+  project_dev_id: null,
   archived: false,
   version: 1,
   updated_at: "2026-12-30T00:00:00Z",
@@ -331,4 +332,33 @@ test("WikiHubSettingsTab loads settings and displays connection test result", as
     expect(box.textContent).toContain("OPS");
     expect(box.textContent).toContain("Operations");
   });
+});
+
+test("document snippets are guarded and delete confirmation closes without a second prompt", async () => {
+  const { client, box, render, fetchMock } = setup();
+  const original = HTMLDialogElement.prototype.showModal;
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  onTestFinished(() => { HTMLDialogElement.prototype.showModal = original; });
+  const doc = {
+    id: "doc-1", title: "Recovery", category: "runbook", tags: [], kind: "markdown", status: "published",
+    content: "Restore backup", version: 1, updated_at: "2026-12-30T00:00:00Z",
+  };
+  client.setQueryData(["project-docs", sampleProject.id], [doc]);
+  client.setQueryData(["project-doc-detail", doc.id], { doc, files: [], revision_count: 1 });
+  client.setQueryData(["project-wikihub", sampleProject.id], { configured: false });
+  render(<ProjectDocs project={sampleProject} />, ownerMe);
+  const click = (text: string) => act(() => Array.from(box.querySelectorAll("button")).find((button) => button.textContent === text)!.click());
+  click("Delete");
+  expect(box.querySelector("dialog")?.textContent).toContain("Delete document");
+  await act(async () => box.querySelector<HTMLButtonElement>('dialog [aria-label="Close"]')!.click());
+  expect(box.querySelector("dialog")).toBeNull();
+  expect(fetchMock).not.toHaveBeenCalled();
+  click("Write doc");
+  click("Checklist");
+  click("Cancel");
+  click("Stay");
+  expect(box.querySelector<HTMLTextAreaElement>("dialog textarea")?.value).toContain("- [ ]");
+  click("Cancel");
+  click("Discard");
+  expect(box.querySelector("dialog")).toBeNull();
 });

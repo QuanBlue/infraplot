@@ -7,7 +7,8 @@ import { useT } from "../lib/i18n";
 import { Icon } from "./Icon";
 import { SgServersBadge } from "./ProjectCloudNetwork";
 import { toast } from "./toast";
-import { ActionButton, Button, CopyButton, Dialog, Dropdown, Field, Form, IconButton, Pagination, Status, TextField, usePagination } from "./ui";
+import { Button, CopyButton, Dialog, Dropdown, Field, Form, IconButton, Pagination, Status, TextField, usePagination } from "./ui";
+import { useKept, useUndoDelete } from "./undoDelete";
 
 type Kind = ProjectService["kind"];
 
@@ -54,10 +55,11 @@ export function ProjectCloudServices({
 }) {
   const t = useT();
   const client = useQueryClient();
-  const services = useQuery({
+  const services = useKept(useQuery({
     queryKey: ["project-services", projectId],
     queryFn: () => api<ProjectService[]>("GET", `/projects/${projectId}/services`),
-  });
+  }));
+  const remove = useUndoDelete();
   const [edit, setEdit] = useState<{ kind: Kind; record: ProjectService | null } | null>(null);
   const reload = () => client.invalidateQueries({ queryKey: ["project-services", projectId] });
 
@@ -103,7 +105,7 @@ export function ProjectCloudServices({
         <div className="space-y-1.5">
           {s.endpoint ? (
             <div className="flex items-center gap-1.5 whitespace-nowrap">
-              <span className="inline-flex min-w-[54px] flex-none items-center justify-center whitespace-nowrap rounded border border-border bg-subtle px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted [overflow-wrap:normal]">
+              <span className="inline-flex min-w-[54px] flex-none items-center justify-center whitespace-nowrap rounded border border-border bg-subtle px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-muted [overflow-wrap:normal]">
                 VIP
               </span>
               <span className="mono text-[12.5px] font-medium text-text">{s.endpoint}</span>
@@ -114,7 +116,7 @@ export function ProjectCloudServices({
           ) : null}
           {s.public_ip && (
             <div className="flex items-center gap-1.5 whitespace-nowrap">
-              <span className="inline-flex min-w-[54px] flex-none items-center justify-center whitespace-nowrap rounded border border-accent/25 bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-accent [overflow-wrap:normal]">
+              <span className="inline-flex min-w-[54px] flex-none items-center justify-center whitespace-nowrap rounded border border-accent/25 bg-accent-soft px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-accent [overflow-wrap:normal]">
                 Public
               </span>
               <span className="mono text-[12.5px] text-text">{s.public_ip}</span>
@@ -280,18 +282,14 @@ export function ProjectCloudServices({
                               <Button small variant="quiet" title={t("Sửa", "Edit")} onClick={() => setEdit({ kind: activeSection.kind, record: s })}>
                                 <Icon name="edit" size={13} />
                               </Button>
-                              <ActionButton
+                              <Button
                                 small
                                 variant="quiet"
-                                ask={t(`Xóa "${s.name}"?`, `Delete "${s.name}"?`)}
-                                action={async () => {
-                                  await api("DELETE", `/services/${s.id}`);
-                                  await reload();
-                                  toast(t(`Đã xóa ${s.name}`, `Deleted ${s.name}`));
-                                }}
+                                aria-label={t(`Xóa ${s.name}`, `Delete ${s.name}`)}
+                                onClick={() => remove({ id: s.id, path: `/services/${s.id}`, name: s.name })}
                               >
                                 <Icon name="trash" size={13} />
-                              </ActionButton>
+                              </Button>
                             </div>
                           </td>
                         )}
@@ -381,7 +379,7 @@ function ServiceDialog({
     set({ access_rules: details.access_rules.map((r, i) => (i === index ? { ...r, ...part } : r)) });
 
   return (
-    <Dialog
+    <Dialog draft={details}
       title={record ? `${t("Sửa", "Edit")} ${record.name}` : `${t("Thêm", "Add")} ${title}`}
       wide
       className={lb ? "!w-[min(860px,calc(100vw-32px))]" : ""}
@@ -695,7 +693,7 @@ function ServerMultiSelect({
           )}
         </span>
         {selectedServers.length > 0 && (
-          <span className="proj-count-pill !h-[18px] !min-w-[18px] !px-1.5 !text-[10.5px]">
+          <span className="proj-count-pill !h-[18px] !min-w-[18px] !px-1.5 !text-[11px]">
             {selectedServers.length}
           </span>
         )}

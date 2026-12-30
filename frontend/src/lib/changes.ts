@@ -2,7 +2,7 @@ import type { AuditEntry } from "../api/types";
 import { type Lang, getLang } from "./i18n";
 import { actionLabels, entityLabels } from "./labels";
 
-const FIELDS_BY_LANG: Record<Lang, Record<string, string>> = {
+export const FIELDS_BY_LANG: Record<Lang, Record<string, string>> = {
   vi: {
     name: "tên",
     code: "mã",
@@ -36,6 +36,14 @@ const FIELDS_BY_LANG: Record<Lang, Record<string, string>> = {
     holder_id: "người giữ",
     email: "email",
     username: "tên đăng nhập",
+    enabled: "bật",
+    paused: "tạm dừng",
+    interval_seconds: "chu kỳ kiểm tra",
+    threshold: "số lần lỗi liên tiếp",
+    port: "cổng",
+    allow_untrusted: "chấp nhận CA không tin cậy",
+    not_applicable: "mục không áp dụng",
+    reason: "lý do",
   },
   en: {
     name: "name",
@@ -70,6 +78,14 @@ const FIELDS_BY_LANG: Record<Lang, Record<string, string>> = {
     holder_id: "holder",
     email: "email",
     username: "username",
+    enabled: "enabled",
+    paused: "paused",
+    interval_seconds: "check interval",
+    threshold: "consecutive failures",
+    port: "port",
+    allow_untrusted: "accept untrusted issuer",
+    not_applicable: "not applicable",
+    reason: "reason",
   },
 };
 

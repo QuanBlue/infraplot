@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, useSearchParams } from "react-router";
+import { RuleSummary } from "./RuleSummary";
 import { api } from "../api/client";
 import { useFirewall, useRefresh, useServers } from "../api/queries";
 import type {
@@ -27,7 +28,6 @@ import { ProjectCloudServices } from "./ProjectCloudServices";
 import { serverRoleIcon } from "./ServerPanel";
 import { toast } from "./toast";
 import {
-  ActionButton,
   Button,
   CopyButton,
   Dialog,
@@ -44,6 +44,7 @@ import {
   usePagination,
   useSort,
 } from "./ui";
+import { useKept, useUndoDelete } from "./undoDelete";
 
 const PROVIDERS = [
   { value: "AWS", label: "AWS" },
@@ -106,26 +107,27 @@ export function ProjectCloudNetwork({ project, editable }: { project: ProjectRow
   const t = useT();
   const client = useQueryClient();
   const refresh = useRefresh();
-  const vpcs = useQuery({
+  const remove = useUndoDelete();
+  const vpcs = useKept(useQuery({
     queryKey: ["project-vpcs", project.id],
     queryFn: () => api<ProjectVpc[]>("GET", `/projects/${project.id}/vpcs`),
-  });
-  const peerings = useQuery({
+  }));
+  const peerings = useKept(useQuery({
     queryKey: ["project-peerings", project.id],
     queryFn: () => api<ProjectPeering[]>("GET", `/projects/${project.id}/peerings`),
-  });
-  const sgs = useQuery({
+  }));
+  const sgs = useKept(useQuery({
     queryKey: ["project-sgs", project.id],
     queryFn: () => api<ProjectSecurityGroup[]>("GET", `/projects/${project.id}/security-groups`),
-  });
-  const subnets = useQuery({
+  }));
+  const subnets = useKept(useQuery({
     queryKey: ["project-subnets", project.id],
     queryFn: () => api<ProjectSubnet[]>("GET", `/projects/${project.id}/subnets`),
-  });
-  const services = useQuery({
+  }));
+  const services = useKept(useQuery({
     queryKey: ["project-services", project.id],
     queryFn: () => api<ProjectService[]>("GET", `/projects/${project.id}/services`),
-  });
+  }));
   // The open section lives in the address, so reload and back keep it.
   const [params, setParams] = useSearchParams();
   const requested = params.get("section");
@@ -154,6 +156,15 @@ export function ProjectCloudNetwork({ project, editable }: { project: ProjectRow
   const [expandedVpcs, setExpandedVpcs] = useState<Set<string>>(() => new Set());
   const [expandedSgs, setExpandedSgs] = useState<Set<string>>(() => new Set());
   const [sgDirTab, setSgDirTab] = useState<Record<string, "inbound" | "outbound">>({});
+
+  const editId = params.get("edit");
+  const selectedSg = sgEdit ?? (editable && section === "sgs" && sgs.data?.find(s => s.id === editId));
+  const selectedFw = fwEdit ?? (editable && section === "firewall" && projectRules.find(f => f.id === editId));
+  const closeRule = () => {
+    setSgEdit(null);
+    setFwEdit(null);
+    if (editId) setParams(prev => { prev.delete("edit"); return prev; }, { replace: true });
+  };
 
   const reloadAll = async () => {
     await Promise.all([
@@ -227,6 +238,7 @@ export function ProjectCloudNetwork({ project, editable }: { project: ProjectRow
         ))}
       </nav>
       <div className="proj-subnav-pane flex min-h-0 min-w-0 flex-1 flex-col">
+      <RuleSummary project={project.id} />
       {/* 1. VPC & Subnets */}
       {section === "vpcs" && (
       <section className="profile-card">
@@ -276,7 +288,7 @@ export function ProjectCloudNetwork({ project, editable }: { project: ProjectRow
                     className={`flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 cursor-pointer select-none md:grid md:grid-cols-[minmax(0,1fr)_148px_124px_108px_auto] ${expanded ? "border-b border-border bg-subtle" : "hover:bg-hover"}`}
                   >
                     {/* Col 1: Identity */}
-                    <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                    <div className="flex min-w-0 flex-1 items-start gap-2.5 max-md:basis-full">
                       <Icon
                         name="right"
                         size={14}
@@ -344,18 +356,14 @@ export function ProjectCloudNetwork({ project, editable }: { project: ProjectRow
                           <Button small variant="quiet" onClick={() => setVpcEdit(vpc)} title={t("Sửa", "Edit")}>
                             <Icon name="edit" size={13} />
                           </Button>
-                          <ActionButton
+                          <Button
                             small
                             variant="quiet"
-                            ask={t(`Xóa VPC "${vpc.name}"?`, `Delete VPC "${vpc.name}"?`)}
-                            action={async () => {
-                              await api("DELETE", `/vpcs/${vpc.id}`);
-                              await reloadAll();
-                              toast(t(`Đã xóa VPC ${vpc.name}`, `Deleted VPC ${vpc.name}`));
-                            }}
+                            aria-label={t(`Xóa VPC ${vpc.name}`, `Delete VPC ${vpc.name}`)}
+                            onClick={() => remove({ id: vpc.id, path: `/vpcs/${vpc.id}`, name: `VPC ${vpc.name}` })}
                           >
                             <Icon name="trash" size={13} />
-                          </ActionButton>
+                          </Button>
                         </>
                       )}
                     </div>
@@ -401,17 +409,14 @@ export function ProjectCloudNetwork({ project, editable }: { project: ProjectRow
                                   </td>
                                   {editable && (
                                     <td className="!h-auto !py-2.5 text-right">
-                                      <ActionButton
+                                      <Button
                                         small
                                         variant="quiet"
-                                        ask={t(`Xóa Subnet "${s.name}"?`, `Delete subnet "${s.name}"?`)}
-                                        action={async () => {
-                                          await api("DELETE", `/subnets/${s.id}`);
-                                          await reloadAll();
-                                        }}
+                                        aria-label={t(`Xóa subnet ${s.name}`, `Delete subnet ${s.name}`)}
+                                        onClick={() => remove({ id: s.id, path: `/subnets/${s.id}`, name: `subnet ${s.name}` })}
                                       >
                                         <Icon name="trash" size={12} />
-                                      </ActionButton>
+                                      </Button>
                                     </td>
                                   )}
                                 </tr>
@@ -503,18 +508,14 @@ export function ProjectCloudNetwork({ project, editable }: { project: ProjectRow
                               <Button small variant="quiet" onClick={() => setPeeringEdit(p)}>
                                 <Icon name="edit" size={13} />
                               </Button>
-                              <ActionButton
+                              <Button
                                 small
                                 variant="quiet"
-                                ask={t(`Xóa kết nối "${p.name}"?`, `Delete connection "${p.name}"?`)}
-                                action={async () => {
-                                  await api("DELETE", `/peerings/${p.id}`);
-                                  await reloadAll();
-                                  toast(t(`Đã xóa ${p.name}`, `Deleted ${p.name}`));
-                                }}
+                                aria-label={t(`Xóa kết nối ${p.name}`, `Delete connection ${p.name}`)}
+                                onClick={() => remove({ id: p.id, path: `/peerings/${p.id}`, name: t(`kết nối ${p.name}`, `connection ${p.name}`) })}
                               >
                                 <Icon name="trash" size={13} />
-                              </ActionButton>
+                              </Button>
                             </div>
                           </td>
                         )}
@@ -595,7 +596,7 @@ export function ProjectCloudNetwork({ project, editable }: { project: ProjectRow
                     className={`flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 cursor-pointer select-none md:grid md:grid-cols-[minmax(0,1fr)_124px_196px_auto] ${expanded ? "border-b border-border bg-subtle" : "hover:bg-hover"}`}
                   >
                     {/* Col 1: Identity (Name, VPC, ID) */}
-                    <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                    <div className="flex min-w-0 flex-1 items-start gap-2.5 max-md:basis-full">
                       <Icon
                         name="right"
                         size={14}
@@ -675,18 +676,14 @@ export function ProjectCloudNetwork({ project, editable }: { project: ProjectRow
                             <Icon name="edit" size={13} />
                             {t("Sửa rules", "Edit rules")}
                           </Button>
-                          <ActionButton
+                          <Button
                             small
                             variant="quiet"
-                            ask={t(`Xóa Security Group "${sg.name}"?`, `Delete Security Group "${sg.name}"?`)}
-                            action={async () => {
-                              await api("DELETE", `/security-groups/${sg.id}`);
-                              await reloadAll();
-                              toast(t(`Đã xóa ${sg.name}`, `Deleted ${sg.name}`));
-                            }}
+                            aria-label={t(`Xóa Security Group ${sg.name}`, `Delete Security Group ${sg.name}`)}
+                            onClick={() => remove({ id: sg.id, path: `/security-groups/${sg.id}`, name: `Security Group ${sg.name}` })}
                           >
                             <Icon name="trash" size={13} />
-                          </ActionButton>
+                          </Button>
                         </>
                       )}
                     </div>
@@ -831,18 +828,14 @@ export function ProjectCloudNetwork({ project, editable }: { project: ProjectRow
                                 <Button small variant="quiet" onClick={() => setFwEdit(r)}>
                                   <Icon name="edit" size={13} />
                                 </Button>
-                                <ActionButton
+                                <Button
                                   small
                                   variant="quiet"
-                                  ask={t("Xóa luật firewall này?", "Delete this firewall rule?")}
-                                  action={async () => {
-                                    await api("DELETE", `/firewall/${r.id}`);
-                                    await reloadAll();
-                                    toast(t("Đã xóa luật firewall", "Deleted firewall rule"));
-                                  }}
+                                  aria-label={t(`Xóa luật ${r.source} → ${r.destination}`, `Delete rule ${r.source} → ${r.destination}`)}
+                                  onClick={() => remove({ id: r.id, path: `/firewall/${r.id}`, name: t(`luật ${r.source} → ${r.destination}`, `rule ${r.source} → ${r.destination}`) })}
                                 >
                                   <Icon name="trash" size={13} />
-                                </ActionButton>
+                                </Button>
                               </div>
                             </td>
                           )}
@@ -895,22 +888,22 @@ export function ProjectCloudNetwork({ project, editable }: { project: ProjectRow
           onSaved={reloadAll}
         />
       )}
-      {sgEdit && (
+      {selectedSg && (
         <SecurityGroupDialog
           projectId={project.id}
           vpcs={vpcList}
           allSgs={sgList}
           servers={projectServers}
-          record={sgEdit === "new" ? null : sgEdit}
-          onClose={() => setSgEdit(null)}
+          record={selectedSg === "new" ? null : selectedSg}
+          onClose={closeRule}
           onSaved={reloadAll}
         />
       )}
-      {fwEdit && (
+      {selectedFw && (
         <FirewallDialog
-          record={fwEdit === "new" ? null : fwEdit}
+          record={selectedFw === "new" ? null : selectedFw}
           defaultProjectId={project.id}
-          onClose={() => setFwEdit(null)}
+          onClose={closeRule}
         />
       )}
     </div>
@@ -1210,7 +1203,7 @@ function SecurityGroupDialog({
   };
 
   return (
-    <Dialog
+    <Dialog draft={rules}
       title={record ? t(`Sửa Security Group ${record.name}`, `Edit SG ${record.name}`) : t("Thêm Security Group", "Add Security Group")}
       wide
       className="!w-[min(1040px,95vw)] !max-w-[1040px]"

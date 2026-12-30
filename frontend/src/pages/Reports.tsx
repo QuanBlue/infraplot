@@ -4,8 +4,10 @@ import { api, exportReport } from "../api/client";
 import { type Saved, useAssets, useContacts, useDomains, useFirewall, useIps, useIssues, useProjects, useRefresh, useServers, useServerServices, useTemplates, vulnerabilityListOptions } from "../api/queries";
 import type { Column, Dataset, FileFormat, Filter, Operator, ReportDefinition, ReportField, ReportTemplate } from "../api/types";
 import { Icon } from "../components/Icon";
+import { Skeleton } from "../components/Skeleton";
 import { toast } from "../components/toast";
-import { ActionButton, Button, Dropdown, Empty, ErrorMessage, ExportMenu, IconButton, Loaded, Loading, Panel, SortTh, useSort } from "../components/ui";
+import { ActionButton, Button, Dropdown, Empty, ErrorMessage, ExportMenu, IconButton, Loaded, Panel, SortTh, useSort } from "../components/ui";
+import { useKept, useUndoDelete } from "../components/undoDelete";
 import { number } from "../lib/format";
 import { useI18n } from "../lib/i18n";
 import { datasetLabels, keep, reportChoices, reportPresets, show } from "../lib/report";
@@ -26,6 +28,7 @@ function ReportEditor({ allowAccess }: { allowAccess: boolean }) {
   const { lang, t } = useI18n();
   const { can } = useMe();
   const refresh = useRefresh();
+  const remove = useUndoDelete();
   const [scope] = useProjectScope();
   const project = useProjects().data?.find((item) => item.id === scope)?.code;
   const templates = useTemplates();
@@ -213,21 +216,18 @@ function ReportEditor({ allowAccess }: { allowAccess: boolean }) {
                     <Icon name="duplicate" size={14} />
                     {t("Lưu bản sao", "Save as new")}
                   </ActionButton>
-                  <ActionButton
+                  <Button
                     variant="quiet"
                     className="!px-2.5 text-danger hover:!bg-danger/10 hover:!text-danger"
                     title={t("Xóa mẫu này", "Delete template")}
                     aria-label={t("Xóa mẫu này", "Delete template")}
-                    ask={t(`Xóa mẫu ${saved.name}?`, `Delete template ${saved.name}?`)}
-                    action={async () => {
-                      await api("DELETE", `/report-templates/${saved.id}?version=${saved.version}`);
-                      await refresh();
+                    onClick={() => {
+                      remove({ id: saved.id, path: `/report-templates/${saved.id}?version=${saved.version}`, name: t(`mẫu ${saved.name}`, `template ${saved.name}`) });
                       setSaved(null);
-                      toast(t("Đã xóa mẫu", "Template deleted"));
                     }}
                   >
                     <Icon name="trash" size={14} />
-                  </ActionButton>
+                  </Button>
                 </>
               )}
               <span className="mx-1 hidden h-6 w-px bg-border sm:inline-block" aria-hidden="true" />
@@ -444,9 +444,7 @@ function ReportEditor({ allowAccess }: { allowAccess: boolean }) {
           </div>
 
           {!previewRows ? (
-            <div className="p-6">
-              <Loading />
-            </div>
+            <Skeleton shape="table" />
           ) : previewRows.length && report.columns.length ? (
             <>
               <div ref={headScrollRef} className="report-preview__thead">
@@ -600,7 +598,7 @@ function useRows(report: ReportDefinition) {
   const assets = useAssets().data;
   const contacts = useContacts().data;
   const issues = useIssues().data;
-  const vulnerabilities = useQuery({ ...vulnerabilityListOptions(), enabled: report.dataset === "vulnerabilities" }).data;
+  const vulnerabilities = useKept(useQuery({ ...vulnerabilityListOptions(), enabled: report.dataset === "vulnerabilities" })).data;
   const data = {
     projects,
     servers,

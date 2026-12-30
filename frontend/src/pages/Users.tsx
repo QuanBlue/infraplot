@@ -1,3 +1,5 @@
+import { useTableOptions } from "../components/TableOptions";
+import { useTableQuery, useTableTab } from "../lib/tableQuery";
 import { AccountDelivery, RequestInbox, useInbox } from "../components/AccountMail";
 import { SentMailPanel, useMailLogs } from "../components/MailLogs";
 import { ProfileHover } from "../components/ProfileCard";
@@ -8,8 +10,9 @@ import { type Saved, useAccounts, useContacts, useGroups, useProfileDetail, useP
 import type { AccountRow, AccountWithPassword, Contact, Group, Permission, Role } from "../api/types";
 import { Icon } from "../components/Icon";
 import { Picker } from "../components/Picker";
+import { SearchInput } from "../components/SearchInput";
 import { toast } from "../components/toast";
-import { ActionButton, Button, Dialog, Empty, ErrorMessage, Field, Form, Loaded, Pagination, Panel, QuickPanel, Row, SelectField, SortTh, Status, Tabs, usePagination, useSort, useUnsavedGuard } from "../components/ui";
+import { ActionButton, Button, Dialog, Empty, ErrorMessage, Field, Form, Loaded, Pagination, Panel, PreserveEditor, QuickPanel, Row, SelectField, SortTh, Status, Tabs, usePagination, useSort, useUnsavedGuard } from "../components/ui";
 import { ago, date, dateTime, matches } from "../lib/format";
 import { useI18n, useT } from "../lib/i18n";
 import { ROLE_PERMISSIONS, permissionGroups, roleLabels } from "../lib/labels";
@@ -24,7 +27,8 @@ const canGrantThroughGroup = (permission: Permission) => permission !== "secrets
 type UsersTab = "users" | "groups" | "inbox" | "sent";
 
 export function Users() {
-  const [tab, setTab] = useState<UsersTab>("users");
+  const { isSuperAdmin } = useMe();
+  const [tab, setTab] = useTableTab<UsersTab>("users.tab", isSuperAdmin ? ["users", "groups", "inbox", "sent"] : ["users", "groups", "inbox"]);
   const guardRef = useRef<(action: () => void) => void>((fn) => fn());
   const switchTab = (next: UsersTab) => guardRef.current(() => setTab(next));
   if (tab === "inbox") return <RequestInbox tabs={<Views value={tab} onChange={switchTab} />} />;
@@ -75,9 +79,14 @@ function Accounts({ tabs, guardRef }: { tabs: React.ReactNode; guardRef: React.M
   const accounts = useAccounts();
   const projects = useProjects();
   const refresh = useRefresh();
-  const [query, setQuery] = useState("");
-  const [role, setRole] = useState("");
-  const [noTwoFactor, setNoTwoFactor] = useState(false);
+  const state = useTableQuery("users.", { q: null, role: roles, no2fa: ["1"] }, ["name", "username", "email", "role", "projects", "two_factor", "status", "last_login_at"]);
+  const { q: query, role, no2fa } = state.values;
+  const noTwoFactor = no2fa === "1";
+  const options = useTableOptions("users", {
+    username: t("Tên đăng nhập", "Username"), email: "Email", role: t("Vai trò", "Role"),
+    projects: t("Dự án", "Projects"), two_factor: t("Hai lớp", "2FA"),
+    status: t("Trạng thái", "Status"), last_login_at: t("Đăng nhập cuối", "Last sign-in"),
+  }, state);
   const [selected, setSelected] = useState("");
   const [adding, setAdding] = useState(false);
   const [password, setPassword] = useState<AccountWithPassword | null>(null);
@@ -112,8 +121,10 @@ function Accounts({ tabs, guardRef }: { tabs: React.ReactNode; guardRef: React.M
           return account.last_login_at;
       }
     },
+    null,
+    state.control,
   );
-  const paged = usePagination(sorted, 25);
+  const paged = usePagination(sorted, 25, state.pagination);
   const without = all.filter((account) => account.active && !account.two_factor).length;
   return (
     <>
@@ -127,58 +138,53 @@ function Accounts({ tabs, guardRef }: { tabs: React.ReactNode; guardRef: React.M
               </p>
             )}
           </div>
+          {options.menu}
           <Button variant="primary" onClick={() => setAdding(true)}>
             {t("Thêm người dùng", "Add user")}
           </Button>
         </div>
         {tabs}
         <div className="cluster">
-          <input
-            className="input !w-[240px]"
-            type="search"
+          <SearchInput
+            className="!w-[240px]"
             aria-label={t("Tìm người dùng", "Search users")}
             placeholder={t("Tên, tên đăng nhập hoặc email", "Name, username or email")}
             value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              paged.setPage(0);
-            }}
+            onSearch={(q) => state.update({ q })}
           />
           <Select
             label={t("Mọi vai trò", "All roles")}
             value={role}
             onChange={(v) => {
-              setRole(v);
-              paged.setPage(0);
+              state.update({ role: v });
             }}
             options={roles.map((key) => [key, roleMap[key][0]] as const)}
           />
           <Button
             active={noTwoFactor}
             onClick={() => {
-              setNoTwoFactor(!noTwoFactor);
-              paged.setPage(0);
+              state.update({ no2fa: noTwoFactor ? "" : "1" });
             }}
           >
             {t("Chưa bật hai lớp", "No 2FA")}
           </Button>
         </div>
-        <Loaded query={accounts}>
+        <Loaded query={accounts} skeleton="table">
           {() =>
             found.length ? (
               <>
                 <div className="table-scroll scroll-hover">
-                  <table className={`table user-table min-w-[880px] ${current ? "is-compact" : ""}`}>
+                  <table style={options.style} className={`table user-table min-w-[880px] ${options.className} ${current ? "is-compact" : ""}`}>
                     <thead>
                       <tr>
-                        <SortTh col="name" sort={sort} onSort={toggleSort} className="w-[15%]">{t("Họ tên", "Name")}</SortTh>
-                        <SortTh col="username" sort={sort} onSort={toggleSort} className="w-[11%]">{t("Tên đăng nhập", "Username")}</SortTh>
-                        <SortTh col="email" sort={sort} onSort={toggleSort} className="w-[19%]">Email</SortTh>
-                        <SortTh col="role" sort={sort} onSort={toggleSort} className="w-[11%]">{t("Vai trò", "Role")}</SortTh>
-                        <SortTh col="projects" sort={sort} onSort={toggleSort}>{t("Dự án", "Projects")}</SortTh>
-                        <SortTh col="two_factor" sort={sort} onSort={toggleSort} className="w-[9%]">{t("Hai lớp", "2FA")}</SortTh>
-                        <SortTh col="status" sort={sort} onSort={toggleSort} className="w-[13%]">{t("Trạng thái", "Status")}</SortTh>
-                        <SortTh col="last_login_at" sort={sort} onSort={toggleSort} className="w-[10%]">{t("Đăng nhập cuối", "Last sign-in")}</SortTh>
+                        <SortTh col="name" sort={sort} onSort={toggleSort} className="w-[14%]">{t("Họ tên", "Name")}</SortTh>
+                        {options.show("username") && <SortTh col="username" sort={sort} onSort={toggleSort} className="w-[13%]">{t("Tên đăng nhập", "Username")}</SortTh>}
+                        {options.show("email") && <SortTh col="email" sort={sort} onSort={toggleSort} className="w-[17%]">Email</SortTh>}
+                        {options.show("role") && <SortTh col="role" sort={sort} onSort={toggleSort} className="w-[11%]">{t("Vai trò", "Role")}</SortTh>}
+                        {options.show("projects") && <SortTh col="projects" sort={sort} onSort={toggleSort} className="col-flex">{t("Dự án", "Projects")}</SortTh>}
+                        {options.show("two_factor") && <SortTh col="two_factor" sort={sort} onSort={toggleSort} className="col-two-factor w-[9%]">{t("Hai lớp", "2FA")}</SortTh>}
+                        {options.show("status") && <SortTh col="status" sort={sort} onSort={toggleSort} className="w-[12%]">{t("Trạng thái", "Status")}</SortTh>}
+                        {options.show("last_login_at") && <SortTh col="last_login_at" sort={sort} onSort={toggleSort} className="w-[13%]">{t("Đăng nhập cuối", "Last sign-in")}</SortTh>}
                       </tr>
                     </thead>
                     <tbody>
@@ -194,15 +200,15 @@ function Accounts({ tabs, guardRef }: { tabs: React.ReactNode; guardRef: React.M
                               <button type="button" className="cursor-pointer">{account.name}</button>
                             </ProfileHover>
                           </th>
-                          <td title={account.username}>{account.username}</td>
-                          <td title={account.email}>{account.email}</td>
-                          <td>{roleMap[account.role][0]}</td>
-                          <td title={scope(account)}>{scope(account) || <span className="text-muted">{t("Chưa gán", "Unassigned")}</span>}</td>
-                          <td>{account.two_factor ? <Status tone="ok">{t("Đã bật", "Enabled")}</Status> : <span className="missing">{t("Chưa bật", "Off")}</span>}</td>
-                          <td>
+                          {options.show("username") && <td title={account.username}>{account.username}</td>}
+                          {options.show("email") && <td title={account.email}>{account.email}</td>}
+                          {options.show("role") && <td>{roleMap[account.role][0]}</td>}
+                          {options.show("projects") && <td title={scope(account)}>{scope(account) || <span className="text-muted">{t("Chưa gán", "Unassigned")}</span>}</td>}
+                          {options.show("two_factor") && <td className="col-two-factor">{account.two_factor ? <Status tone="ok">{t("Đã bật", "Enabled")}</Status> : <span className="missing">{t("Chưa bật", "Off")}</span>}</td>}
+                          {options.show("status") && <td>
                             <AccountState account={account} />
-                          </td>
-                          <td title={dateTime(account.last_login_at)}>{ago(account.last_login_at)}</td>
+                          </td>}
+                          {options.show("last_login_at") && <td title={dateTime(account.last_login_at)}>{ago(account.last_login_at)}</td>}
                         </tr>
                       ))}
                     </tbody>
@@ -809,7 +815,15 @@ function AccountPanel({
           </>
         )}
       </QuickPanel>
-      {modal}
+      <PreserveEditor value={({ currentLocation, nextLocation }) => {
+        if (currentLocation.pathname !== nextLocation.pathname || currentLocation.hash !== nextLocation.hash) return false;
+        const other = (search: string) => {
+          const params = new URLSearchParams(search);
+          for (const key of ["q", "role", "no2fa", "sort", "page", "size"]) params.delete("users." + key);
+          return params.toString();
+        };
+        return currentLocation.search !== nextLocation.search && other(currentLocation.search) === other(nextLocation.search);
+      }}>{modal}</PreserveEditor>
     </>
   );
 }
@@ -839,7 +853,7 @@ function Groups({ tabs }: { tabs: React.ReactNode }) {
         )}
       </div>
       {tabs}
-      <Loaded query={groups}>
+      <Loaded query={groups} skeleton="table">
         {() => (
           <div className="overflow-x-auto">
             <table className="table role-matrix">

@@ -21,7 +21,7 @@ use crate::{
     auth::{Permission, User},
     crud::{self, Edit, Table},
     error::{ApiError, ApiResult, Body, text},
-    ipam,
+    ipam, monitor,
     security::safe_spreadsheet_cell,
     table,
 };
@@ -33,6 +33,8 @@ pub fn routes() -> Router<AppState> {
         .route("/domains", get(list).post(create))
         .route("/domains/export", get(export_xlsx))
         .route("/domains/{id}", patch_delete())
+        .route("/domains/{id}/monitor", get(monitor::details).put(monitor::configure))
+        .route("/domains/{id}/check", axum::routing::post(monitor::check_now))
         .route("/domains/{id}/files", get(list_files))
 }
 
@@ -87,6 +89,22 @@ pub struct DomainRow {
     pub currency: String,
     pub note: String,
     pub file_count: i32,
+    #[ts(optional = nullable)]
+    pub monitoring: Option<bool>,
+    #[ts(optional = nullable)]
+    pub paused: Option<bool>,
+    #[ts(optional = nullable)]
+    pub healthy: Option<bool>,
+    #[ts(optional = nullable)]
+    pub live_until: Option<NaiveDate>,
+    #[ts(optional = nullable)]
+    pub file_until: Option<NaiveDate>,
+    /// Which certificate counts (`live`, `file`, or `stale` for an old live reading) and its last day.
+    #[ts(optional = nullable)]
+    pub cert_source: Option<String>,
+    #[ts(optional = nullable)]
+    pub cert_until: Option<NaiveDate>,
+
     pub version: i32,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -96,6 +114,11 @@ impl DomainRow {
     fn redact_files(&mut self, user: &User) {
         if !user.can_access_domain_files(self.project_id) {
             self.file_count = 0;
+            self.file_until = None;
+            if self.cert_source.as_deref() == Some("file") {
+                self.cert_source = None;
+                self.cert_until = None;
+            }
         }
     }
 }
@@ -267,7 +290,11 @@ async fn require_edit(
     Ok(())
 }
 
-async fn lock_for_edit(db: &mut PgConnection, user: &User, id: Uuid) -> ApiResult<Option<Uuid>> {
+pub(crate) async fn lock_for_edit(
+    db: &mut PgConnection,
+    user: &User,
+    id: Uuid,
+) -> ApiResult<Option<Uuid>> {
     let project_id = sqlx::query_scalar("SELECT project_id FROM domains WHERE id = $1 FOR UPDATE")
         .bind(id)
         .fetch_one(&mut *db)
@@ -336,6 +363,10 @@ async fn create(
     check_server(&mut tx, &user, &input).await?;
     let id = Uuid::now_v7();
     let row = crud::insert(&state.cipher, &mut tx, &TABLE, id, &input).await?;
+    sqlx::query("UPDATE domains SET manual_expiry=expires_on WHERE id=$1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     audit::record(&state.cipher, &mut tx, Some(&user), "create", "domain", id, row).await?;
     let saved = sqlx::query_scalar("SELECT to_jsonb(rec) FROM domain_rows rec WHERE id = $1")
         .bind(id)
@@ -364,10 +395,31 @@ async fn update(
     check_server(&mut tx, &user, &input.data).await?;
     let before = crud::lock(&state.cipher, &mut tx, &TABLE, id, input.version).await?;
     let after = crud::update(&state.cipher, &mut tx, &TABLE, id, &input.data).await?;
-    sqlx::query("UPDATE domains SET updated_at = now() WHERE id = $1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
+    if before["name"] != after["name"]
+        || before["port"] != after["port"]
+        || before["kind"] != after["kind"]
+    {
+        if input.data.kind == DomainKind::License {
+            sqlx::query("DELETE FROM tls_monitors WHERE id=$1").bind(id).execute(&mut *tx).await?;
+        } else {
+            sqlx::query("UPDATE tls_monitors SET live=NULL,live_until=NULL,read_at=NULL,failing_since=NULL,healthy=NULL,failures=0,lease=NULL,next_check=now() WHERE id=$1").bind(id).execute(&mut *tx).await?;
+        }
+        sqlx::query("DELETE FROM tls_heartbeats WHERE domain_id=$1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    // The form sends back the certificate's date. Only a date someone typed is a manual one.
+    sqlx::query(
+        "UPDATE domains SET updated_at=now(),manual_expiry=CASE WHEN kind='ssl' AND $2 AND EXISTS
+            (SELECT FROM domain_rows WHERE id=$1 AND cert_until IS NOT NULL)
+          THEN manual_expiry ELSE expires_on END WHERE id=$1",
+    )
+    .bind(id)
+    .bind(before["expires_on"] == after["expires_on"])
+    .execute(&mut *tx)
+    .await?;
+    monitor::sync(&mut tx, id).await?;
     audit::record(
         &state.cipher,
         &mut tx,
@@ -424,6 +476,8 @@ pub struct DomainFile {
     pub kind: String,
     pub size: i32,
     pub uploaded_by: String,
+    #[sqlx(skip)]
+    pub certificate: Option<monitor::Certificate>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -457,7 +511,7 @@ async fn require_file_access(
 }
 
 async fn lock_for_files(db: &mut PgConnection, user: &User, domain_id: Uuid) -> ApiResult<()> {
-    let project_id = sqlx::query_scalar("SELECT project_id FROM domains WHERE id = $1 FOR SHARE")
+    let project_id = sqlx::query_scalar("SELECT project_id FROM domains WHERE id = $1 FOR UPDATE")
         .bind(domain_id)
         .fetch_one(&mut *db)
         .await?;
@@ -472,7 +526,7 @@ async fn list_files(
     let mut tx = state.db.begin().await?;
     lock_for_files(&mut tx, &user, domain_id).await?;
     let files = sqlx::query_scalar(
-        "SELECT to_jsonb(rec) FROM (SELECT id, domain_id, name, kind, size, uploaded_by, created_at
+        "SELECT to_jsonb(rec) FROM (SELECT id, domain_id, name, kind, size, uploaded_by, created_at, certificate
          FROM domain_files WHERE domain_id = $1 ORDER BY created_at DESC) rec",
     )
     .bind(domain_id)
@@ -526,6 +580,7 @@ async fn upload_file(
     .bind(state.cipher.encrypt_text(&format!("domain_files.uploaded_by:{id}"), &user.email)?)
     .fetch_one(&mut *tx)
     .await?;
+    file.certificate = monitor::attach(&state, &mut tx, domain_id, id, &body).await?;
     file.name = name.clone();
     file.uploaded_by = user.email.clone();
     audit::record(
@@ -591,7 +646,7 @@ async fn delete_file(
     let (domain_id, name, project_id): (Uuid, String, Option<Uuid>) = sqlx::query_as(
         "SELECT f.domain_id, f.name, d.project_id
          FROM domain_files f JOIN domains d ON d.id = f.domain_id
-         WHERE f.id = $1 FOR SHARE OF d",
+         WHERE f.id = $1 FOR UPDATE OF d",
     )
     .bind(file_id)
     .fetch_one(&mut *tx)
@@ -599,6 +654,7 @@ async fn delete_file(
     require_file_access(&mut tx, &user, project_id).await?;
     let name = state.cipher.decrypt_text(&format!("domain_files.name:{file_id}"), &name)?;
     sqlx::query("DELETE FROM domain_files WHERE id = $1").bind(file_id).execute(&mut *tx).await?;
+    monitor::sync(&mut tx, domain_id).await?;
     audit::record(
         &state.cipher,
         &mut tx,

@@ -108,6 +108,10 @@ function useKindLabels(): Record<string, string> {
     comment: t("Bình luận lỗ hổng", "Vulnerability comment"),
     domain_due: t("Hết hạn tên miền / SSL", "Domain / SSL expiry"),
     domain_soon: t("Nhắc hạn tên miền / SSL", "Domain / SSL reminder"),
+    cert_due: t("Hết hạn chứng chỉ TLS", "TLS certificate expiry"),
+    cert_soon: t("Nhắc hạn chứng chỉ TLS", "TLS certificate reminder"),
+    tls_down: t("Tên miền gặp sự cố", "Domain down"),
+    tls_recovered: t("Tên miền hoạt động lại", "Domain recovered"),
     sla_due: t("Đến hạn SLA", "SLA due"),
     sla_soon: t("Nhắc hạn SLA", "SLA reminder"),
     warranty_due: t("Hết bảo hành", "Warranty expired"),
@@ -314,7 +318,7 @@ export function MailLogsView({ senderOptions }: { senderOptions?: string[] }) {
         </div>
       </div>
 
-      <Loaded query={logs}>
+      <Loaded query={logs} skeleton="table">
         {() =>
           filtered.length ? (
             <>

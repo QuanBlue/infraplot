@@ -18,7 +18,7 @@ export function MyAssets() {
     <Panel>
       <h1>{t("Thiết bị của tôi", "My devices")}</h1>
       <div className="text-muted"><ProfileHover userId={user.id} name={user.name} /></div>
-      <Loaded query={assets}>
+      <Loaded query={assets} skeleton="cards">
         {(data) =>
           data.length ? (
             <ul className="flex max-w-[720px] flex-col">

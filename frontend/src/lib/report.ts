@@ -195,6 +195,7 @@ export function reportPresets(lang: Lang = getLang()): { name: string; definitio
         ["pm", "PM"],
         ["bo", t("BO hạ tầng", "Infra BO")],
         ["app_bo", t("BO ứng dụng", "App BO")],
+        ["project_dev", t("Dev dự án", "Project dev")],
         ["deploy_dev", t("Dev triển khai", "Deploy dev")],
         ["servers", "Servers"],
         ["domains", t("Tên miền", "Domains")],

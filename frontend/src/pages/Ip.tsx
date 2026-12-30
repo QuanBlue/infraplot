@@ -1,12 +1,13 @@
 import { useMemo, useState } from "react";
-import { api, exportReport } from "../api/client";
-import { type Saved, useInternetLinks, useIps, useNetworks, usePrefixes, useProjects, useRefresh } from "../api/queries";
+import { exportReport } from "../api/client";
+import { type Saved, useInternetLinks, useIps, useNetworks, usePrefixes, useProjects } from "../api/queries";
 import type { InternetLink, IpRow, Network, Prefix } from "../api/types";
 import { Icon } from "../components/Icon";
 import { AssignEmployeeIpDialog, IpAddresses, IpTable, PrefixDialog, isInactiveStaffIp, isProjectNetwork } from "../components/IpWidgets";
 import { RecordDialog } from "../components/RecordDialog";
 import { toast } from "../components/toast";
 import { ActionButton, Button, Empty, Field, Loaded, Pagination, Panel, SortTh, Status, usePagination, useSort } from "../components/ui";
+import { useUndoDelete } from "../components/undoDelete";
 import { matches, number } from "../lib/format";
 import { useT } from "../lib/i18n";
 import { contains, range } from "../lib/ip";
@@ -23,7 +24,7 @@ export function Ip() {
   const t = useT();
   const { can } = useMe();
   const editable = can("networks.edit");
-  const refresh = useRefresh();
+  const release = useUndoDelete();
   const networks = useNetworks();
   const prefixes = usePrefixes();
   const projects = useProjects();
@@ -175,7 +176,7 @@ export function Ip() {
       </div>
 
       <div className="cluster">
-        <h2 className="flex-1 text-[15px] font-semibold">
+        <h2 className="min-w-[180px] flex-1 text-[15px] font-semibold">
           {t("Dải mạng văn phòng / dùng chung", "Office / shared prefixes")}
         </h2>
         <input
@@ -188,7 +189,7 @@ export function Ip() {
         />
       </div>
 
-      <Loaded query={prefixes}>
+      <Loaded query={prefixes} skeleton="table">
         {() =>
           shown.length ? (
             <div className="overflow-x-auto">
@@ -348,7 +349,7 @@ export function Ip() {
                             <span className="truncate">{ip.contact}</span>
                             {inactive && (
                               <span
-                                className="inline-flex flex-none items-center gap-1 rounded border border-warn/40 bg-[color-mix(in_srgb,var(--color-warn)_14%,var(--color-surface))] px-1.5 py-0.5 text-[10.5px] font-semibold leading-none text-warn"
+                                className="inline-flex flex-none items-center gap-1 rounded border border-warn/40 bg-[color-mix(in_srgb,var(--color-warn)_14%,var(--color-surface))] px-1.5 py-0.5 text-[11px] font-semibold leading-none text-warn"
                                 title={t("Nhân viên đã nghỉ việc, IP chưa được thu hồi", "Employee is inactive, IP has not been released")}
                               >
                                 {t("Đã nghỉ · chưa thu hồi", "Inactive · unreleased")}
@@ -360,17 +361,13 @@ export function Ip() {
                         <td>{ip.note}</td>
                         {editable && (
                           <td className="text-right">
-                            <ActionButton
+                            <Button
                               small
                               variant={inactive ? "danger" : "quiet"}
-                              action={async () => {
-                                await api("DELETE", `/ips/${ip.id}`);
-                                await refresh();
-                                toast(t(`Đã thu hồi ${ip.address}`, `Released ${ip.address}`));
-                              }}
+                              onClick={() => release({ id: ip.id, path: `/ips/${ip.id}`, name: `IP ${ip.address}`, release: true })}
                             >
                               {t("Thu hồi", "Release")}
-                            </ActionButton>
+                            </Button>
                           </td>
                         )}
                       </tr>

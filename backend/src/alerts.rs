@@ -1,5 +1,7 @@
 //! In-app alerts summary + optional internal SMTP / Webhook alert settings for air-gapped LANs.
 
+pub(crate) mod webhook;
+
 use std::{io, net::IpAddr, time::Duration};
 
 use axum::{
@@ -158,6 +160,14 @@ async fn save_settings(
         }
     }
     let mut tx = state.db.begin().await?;
+    let (enabled, webhook_enabled, previous): (bool, bool, String) = sqlx::query_as(
+        "SELECT enabled, webhook_enabled, webhook_url FROM alert_settings WHERE id=1 FOR UPDATE",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    let reset = (!enabled && input.enabled)
+        || (!webhook_enabled && input.webhook_enabled)
+        || state.cipher.decrypt_text("alert_settings.webhook_url:1", &previous)? != webhook_url;
     let row: AlertSettings = sqlx::query_as(
         "UPDATE alert_settings
          SET enabled = $1, warn_days = $2, smtp_enabled = $3, smtp_host = $4, smtp_port = $5,
@@ -177,6 +187,20 @@ async fn save_settings(
     .bind(state.cipher.encrypt_text("alert_settings.webhook_url:1",&webhook_url)?)
     .fetch_one(&mut *tx)
     .await?;
+    if reset {
+        // Keep any live lease until its owner reports success or releases it.
+        sqlx::query(
+            "UPDATE webhook_deliveries SET attempts=0, next_try=now(), finished=false
+             WHERE delivered_at IS NULL
+               AND ((kind,resource,deadline) IN (SELECT kind,resource,deadline FROM alert_deadlines)
+                 OR (notice_id IN (SELECT id FROM tls_notices WHERE occurred_at>now()-interval '24 hours')
+                   -- Finished without an attempt means skipped on purpose, such as a stopped monitor.
+                   -- A recovery may only have been skipped because its outage message never arrived.
+                   AND (NOT finished OR attempts>0 OR kind='tls_recovered')))",
+        )
+        .execute(&mut *tx)
+        .await?;
+    }
     audit::record(&state.cipher, &mut tx,
         Some(&user),
         "update",
@@ -208,6 +232,7 @@ async fn test_alert(user: User, State(state): State<AppState>) -> ApiResult<Json
 
     let settings = settings.decrypt(&state.cipher)?;
     let mut notes = Vec::new();
+    let mut ok = true;
     if settings.smtp_enabled {
         if !valid_smtp_host(&settings.smtp_host) {
             return Err(ApiError::invalid("smtp_host", "SMTP Host không hợp lệ."));
@@ -223,23 +248,20 @@ async fn test_alert(user: User, State(state): State<AppState>) -> ApiResult<Json
                 notes.push(format!("SMTP {addr}: kết nối thành công."));
             }
             _ => {
-                return Ok(Json(AlertTestResult {
-                    ok: false,
-                    message: format!("Không kết nối được máy chủ SMTP nội bộ {addr}."),
-                }));
+                ok = false;
+                notes.push(format!("Không kết nối được máy chủ SMTP nội bộ {addr}."));
             }
         }
     }
     if settings.webhook_enabled {
-        let (host, port) = webhook_target(&settings.webhook_url)?;
-        let target = format!("{host}:{port}");
-        match connect(&host, port).await {
-            Ok(_) => notes.push(format!("Webhook {target}: kết nối TCP thành công.")),
-            _ => {
-                return Ok(Json(AlertTestResult {
-                    ok: false,
-                    message: format!("Không kết nối được tới Webhook nội bộ ({target})."),
-                }));
+        let test = json!({"kind":"test", "title":"InfraPlot webhook test",
+            "text":"InfraPlot webhook test", "sent_at":Utc::now(),
+            "record":null, "project_id":null, "deadline":null, "link":null});
+        match webhook::send(&settings.webhook_url, test).await {
+            Ok(status) => notes.push(format!("Webhook HTTP {status}")),
+            Err(reason) => {
+                ok = false;
+                notes.push(format!("Webhook: {reason}"));
             }
         }
     }
@@ -249,7 +271,7 @@ async fn test_alert(user: User, State(state): State<AppState>) -> ApiResult<Json
             message: "Đang dùng chế độ chỉ cảnh báo trong ứng dụng (In-app).".into(),
         }));
     }
-    Ok(Json(AlertTestResult { ok: true, message: notes.join(" ") }))
+    Ok(Json(AlertTestResult { ok, message: notes.join(" ") }))
 }
 
 impl AlertSettings {

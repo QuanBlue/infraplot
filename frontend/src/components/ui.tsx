@@ -16,17 +16,19 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { Link, useBlocker } from "react-router";
+import { type BlockerFunction, Link, UNSAFE_DataRouterContext, useBlocker } from "react-router";
 import { ApiError } from "../api/client";
 import { copyText } from "../lib/clipboard";
 import { number } from "../lib/format";
 import { useI18n, useLang, useT } from "../lib/i18n";
 import type { Tone } from "../lib/labels";
+import { DialogContext } from "./dialogEdits";
 import { Dropdown, type DropdownOption, optionsFromChildren } from "./Dropdown";
 import { Icon, Logo } from "./Icon";
 
 export { Dropdown, type DropdownOption };
-import { toast } from "./toast";
+import { Skeleton, type SkeletonShape } from "./Skeleton";
+import { Toaster, toast } from "./toast";
 
 const variants = {
   primary: "btn btn--primary",
@@ -37,16 +39,21 @@ const variants = {
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: keyof typeof variants;
+  dialogCancel?: boolean;
   small?: boolean;
   active?: boolean;
 };
 
-export function Button({ variant = "secondary", small, active, className = "", ...props }: ButtonProps) {
+export function Button({ dialogCancel, variant = "secondary", small, active, className = "", ...props }: ButtonProps) {
+  const dialog = useContext(DialogContext);
+  // Only intercept user dismissals. Save handlers call onClose directly.
+  const cancel = dialog && (dialogCancel || props.onClick === dialog.close);
   return (
     <button
       type="button"
       aria-pressed={active}
       {...props}
+      onClick={cancel ? dialog.requestClose : props.onClick}
       className={`${variants[variant]} ${small ? "btn--small" : ""} ${active ? "is-active" : ""} ${className}`}
     />
   );
@@ -122,7 +129,8 @@ export const FormError = createContext<ApiError | null>(null);
 type FormProps = {
   children: ReactNode;
   submit: string;
-  onSubmit: (values: Record<string, string>) => Promise<unknown>;
+  /** Call saved before a successful submit navigates in the same tick. */
+  onSubmit: (values: Record<string, string>, saved: () => void) => Promise<unknown>;
   actions?: ReactNode;
   danger?: boolean;
 };
@@ -133,6 +141,7 @@ export function Form({ children, submit, onSubmit, actions, danger }: FormProps)
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const form = useRef<HTMLFormElement>(null);
+  const dialog = useContext(DialogContext);
 
   const fieldError = error instanceof ApiError && error.field ? error : null;
   const known = fieldError && form.current?.elements.namedItem(fieldError.field ?? "");
@@ -142,13 +151,20 @@ export function Form({ children, submit, onSubmit, actions, danger }: FormProps)
       ref={form}
       className="flex flex-col gap-3.5"
       onSubmit={async (event) => {
+        if (event.target !== event.currentTarget) return;
         event.preventDefault();
         const values: Record<string, string> = {};
         for (const [name, value] of new FormData(event.currentTarget)) values[name] = String(value);
         setBusy(true);
         setError(null);
         try {
-          await onSubmit(values);
+          let committed = false;
+          const saved = () => {
+            if (!committed) dialog?.saved();
+            committed = true;
+          };
+          await onSubmit(values, saved);
+          saved();
         } catch (failure) {
           setError(failure);
         } finally {
@@ -419,49 +435,116 @@ export function SelectField({ label, name, hint, children, value, defaultValue, 
   );
 }
 
-/** Modal built on the native element, which handles focus and the Escape key. */
+type Control = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+function controlValue(field: Control) {
+  return field instanceof HTMLInputElement && ["checkbox", "radio"].includes(field.type)
+    ? String(field.checked) : field.value;
+}
+
 export function Dialog({
-  title,
-  onClose,
-  children,
-  wide,
-  className = "",
+  title, onClose, children, wide, className = "", dirty, draft,
 }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
   wide?: boolean;
   className?: string;
+  /** Override automatic tracking for confirmations or fully controlled editors. */
+  dirty?: boolean;
+  /** Additional serializable values changed by buttons or custom editors. */
+  draft?: unknown;
 }) {
   const t = useT();
   const dialog = useRef<HTMLDialogElement>(null);
   const id = useId();
-  useEffect(() => {
+  const [baseline, setBaseline] = useState(() => JSON.stringify(draft));
+  const initial = useRef(new Map<Element | string, string>());
+  const modified = useRef(new Set<Element | string>());
+  const [changed, setChanged] = useState(false);
+  const { guard, modal, release } = useUnsavedGuard({ dirty: dirty ?? (changed || baseline !== JSON.stringify(draft)) });
+  const requestClose = () => guard(onClose);
+  const capture = (el: HTMLDialogElement) => {
+    el.querySelectorAll<Control>("form input, form textarea, form select").forEach((field) => {
+      if (field.closest("dialog") === el) initial.current.set(field, controlValue(field));
+    });
+  };
+  const saved = () => {
+    release();
+    modified.current.clear();
+    initial.current.clear();
+    if (dialog.current) capture(dialog.current);
+    setBaseline(JSON.stringify(draft));
+    setChanged(false);
+  };
+  const change = (key: Element | string, before: string, after: string) => {
+    if (dirty !== undefined) return;
+    if (!initial.current.has(key)) initial.current.set(key, before);
+    if (initial.current.get(key) === after) modified.current.delete(key);
+    else modified.current.add(key);
+    setChanged(modified.current.size > 0);
+  };
+  useLayoutEffect(() => {
     const el = dialog.current;
     if (!el) return;
+    const previous = document.activeElement;
+    if (dirty === undefined) capture(el);
     el.showModal();
     el.querySelector<HTMLElement>("[data-autofocus]")?.focus();
+    return () => {
+      if (el.open) el.close?.();
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+    };
   }, []);
   return (
-    <dialog
-      ref={dialog}
-      aria-labelledby={id}
-      onClose={onClose}
-      onMouseDown={(event) => event.target === event.currentTarget && dialog.current?.close()}
-      className={`sheet ${wide ? "sheet--wide" : ""} ${className}`}
-    >
-      <div className="flex min-h-0 flex-[1_1_auto] flex-col gap-3.5" onMouseDown={(event) => event.stopPropagation()}>
-        <div className="flex items-start gap-2">
-          <h2 id={id} className="flex-1 !text-[17px]">
-            {title}
-          </h2>
-          <IconButton label={t("Đóng", "Close")} className="-mt-1 -mr-2" onClick={() => dialog.current?.close()}>
-            <Icon name="close" />
-          </IconButton>
+    <DialogContext value={{ close: onClose, requestClose, saved, change }}>
+      <dialog
+        ref={dialog}
+        aria-labelledby={id}
+        onChangeCapture={(event) => {
+          const field = event.target;
+          if (!(field instanceof HTMLInputElement || field instanceof HTMLSelectElement || field instanceof HTMLTextAreaElement)
+            || field.closest("form")?.closest("dialog") !== event.currentTarget || field.closest("dialog") !== event.currentTarget
+            || field.matches('[type="search"], [role="combobox"], [data-filter]')) return;
+          const before = field instanceof HTMLSelectElement ? field.querySelector("option[selected]")?.getAttribute("value") ?? ""
+            : field instanceof HTMLInputElement && ["checkbox", "radio"].includes(field.type) ? String(field.defaultChecked)
+            : field.defaultValue;
+          change(field, before, controlValue(field));
+        }}
+        onCancel={(event) => {
+          if (event.target !== event.currentTarget) return;
+          event.preventDefault();
+          requestClose();
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || event.defaultPrevented || (event.target as Element).closest("dialog") !== event.currentTarget) return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (!event.repeat) requestClose();
+        }}
+        onClose={(event) => {
+          // Browsers can force a close after consecutive cancel requests.
+          if (event.target !== event.currentTarget || event.currentTarget.open) return;
+          event.currentTarget.showModal();
+          requestClose();
+        }}
+        onMouseDown={(event) => {
+          if (event.target === event.currentTarget && event.button === 0) requestClose();
+        }}
+        className={`sheet ${wide ? "sheet--wide" : ""} ${className}`}
+      >
+        <div className="flex min-h-0 flex-[1_1_auto] flex-col gap-3.5" onMouseDown={(event) => event.stopPropagation()}>
+          <div className="flex items-start gap-2">
+            <h2 id={id} className="flex-1 !text-[17px]">{title}</h2>
+            <IconButton label={t("Đóng", "Close")} className="-mt-1 -mr-2" onClick={requestClose}>
+              <Icon name="close" />
+            </IconButton>
+          </div>
+          {children}
         </div>
-        {children}
-      </div>
-    </dialog>
+        <Toaster inDialog />
+      </dialog>
+      {modal}
+    </DialogContext>
   );
 }
 
@@ -666,14 +749,17 @@ export function Empty({ title, children }: { title: string; children?: ReactNode
 /** What a list shows before it has rows: loading, failed, or the rows themselves. */
 export function Loaded<T>({
   query,
+  skeleton,
   children,
 }: {
   query: { data: T | undefined; error: unknown; isPending: boolean; refetch: () => unknown };
+  /** Shows the outline of the page while it loads. Without it, the logo. */
+  skeleton?: SkeletonShape;
   children: (data: T) => ReactNode;
 }) {
   const t = useT();
   if (query.data !== undefined) return children(query.data);
-  if (query.isPending) return <Loading />;
+  if (query.isPending) return skeleton ? <Skeleton shape={skeleton} /> : <Loading />;
   const { error } = query;
   if (error instanceof ApiError && error.status === 403) {
     return (
@@ -817,11 +903,15 @@ export function ExportMenu({
   );
 }
 
-const DEFAULT_PAGE_SIZES = [10, 15, 25, 50, 100] as const;
+export const DEFAULT_PAGE_SIZES = [10, 15, 25, 50, 100] as const;
 
-export function usePagination<T>(items: T[], defaultSize = 25) {
-  const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(defaultSize);
+export function usePagination<T>(items: T[], defaultSize = 25, control?: {
+  page: number; pageSize: number; setPage: (page: number) => void; setPageSize: (size: number) => void;
+}) {
+  const [localPage, setPage] = useState(0);
+  const [localSize, setPageSize] = useState(defaultSize);
+  const pageSize = control?.pageSize ?? localSize;
+  const page = control?.page ?? localPage;
   const total = items.length;
   const pages = Math.max(1, Math.ceil(total / pageSize));
   const safePage = Math.min(page, pages - 1);
@@ -834,11 +924,11 @@ export function usePagination<T>(items: T[], defaultSize = 25) {
     total,
     start,
     end: Math.min(start + pageSize, total),
-    setPage,
-    setPageSize: (next: number) => {
+    setPage: control?.setPage ?? setPage,
+    setPageSize: control?.setPageSize ?? ((next: number) => {
       setPageSize(next);
       setPage(0);
-    },
+    }),
   };
 }
 
@@ -878,14 +968,16 @@ export function Pagination({
         {extra}
         <label className="flex items-center gap-1.5 text-[12px] text-muted">
           <span>{t("Hiển thị", "Rows")}</span>
-          <Dropdown
-            compact
-            className="!w-[68px]"
-            aria-label={t("Số dòng mỗi trang", "Rows per page")}
-            value={String(pageSize)}
-            options={DEFAULT_PAGE_SIZES.map((size) => ({ value: String(size), label: String(size) }))}
-            onChange={(next) => onPageSize(Number(next))}
-          />
+          <DialogContext value={null}>
+            <Dropdown
+              compact
+              className="!w-[68px]"
+              aria-label={t("Số dòng mỗi trang", "Rows per page")}
+              value={String(pageSize)}
+              options={DEFAULT_PAGE_SIZES.map((size) => ({ value: String(size), label: String(size) }))}
+              onChange={(next) => onPageSize(Number(next))}
+            />
+          </DialogContext>
         </label>
         {pages > 1 && (
           <div className="flex items-center gap-1">
@@ -919,27 +1011,56 @@ export function Pagination({
   );
 }
 
-/**
- * Guards against losing unsaved edits in side panels or forms when closing,
- * switching items/tabs, or navigating to another route.
- */
-export function useUnsavedGuard({
-  dirty,
-  onSave,
-  onDiscard,
-}: {
+// React Router supports one blocker per router. The latest dirty editor owns
+// navigation while mounted, including a dialog opened above a dirty panel.
+const owners = new WeakMap<object, Map<string, () => void>>();
+export const PreserveEditor = createContext<BlockerFunction | null>(null);
+function NavigationGuard({ enabled, children, fallback }: {
+  fallback: ReactNode;
+  enabled: () => boolean;
+  children: (stay: () => void, proceed: () => void) => ReactNode;
+}) {
+  const preservesEditor = useContext(PreserveEditor);
+  const blocker = useBlocker((navigation) => enabled() && !preservesEditor?.(navigation));
+  return blocker.state === "blocked" ? children(blocker.reset, blocker.proceed) : fallback;
+}
+
+function GuardOwner(props: Parameters<typeof NavigationGuard>[0]) {
+  const router = useContext(UNSAFE_DataRouterContext)?.router;
+  const id = useId();
+  const subscribe = useMemo(() => (notify: () => void) => {
+    if (!router) return () => {};
+    const stack = owners.get(router) ?? new Map<string, () => void>();
+    owners.set(router, stack);
+    stack.set(id, notify);
+    stack.forEach((update) => update());
+    return () => {
+      stack.delete(id);
+      stack.forEach((update) => update());
+    };
+  }, [router, id]);
+  const active = useSyncExternalStore(subscribe, () =>
+    !!router && Array.from(owners.get(router)?.keys() ?? []).at(-1) === id);
+  return active ? <NavigationGuard {...props} /> : props.fallback;
+}
+
+export function useUnsavedGuard({ dirty, onSave, onDiscard }: {
   dirty: boolean;
-  onSave: () => Promise<boolean>;
+  onSave?: () => Promise<boolean>;
   onDiscard?: () => void;
 }) {
   const t = useT();
-  const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
+  const [pending, setPending] = useState<(() => void) | null>(null);
   const [saving, setSaving] = useState(false);
-  const blocker = useBlocker(dirty);
-
+  // A successful request can navigate synchronously, before React commits.
+  const released = useRef(false);
+  useLayoutEffect(() => { released.current = false; }, [dirty]);
+  const release = () => { released.current = true; };
+  const enabled = () => !released.current;
   useEffect(() => {
     if (!dirty) return;
     const warn = (event: BeforeUnloadEvent) => {
+      if (released.current) return;
       event.preventDefault();
       event.returnValue = "";
     };
@@ -948,65 +1069,54 @@ export function useUnsavedGuard({
   }, [dirty]);
 
   const guard = (action: () => void) => {
-    if (!dirty) {
-      action();
-      return;
-    }
-    setPendingAction(() => action);
+    if (dirty && enabled()) setPending(() => action);
+    else action();
   };
 
-  const open = blocker.state === "blocked" || pendingAction !== null;
-
-  const stay = () => {
-    setPendingAction(null);
-    if (blocker.state === "blocked") blocker.reset();
-  };
-
-  const discard = () => {
-    const next = pendingAction;
-    setPendingAction(null);
-    onDiscard?.();
-    if (blocker.state === "blocked") blocker.proceed();
-    else next?.();
-  };
-
-  const saveAndContinue = async () => {
-    setSaving(true);
-    try {
-      const ok = await onSave();
-      if (!ok) return;
-      const next = pendingAction;
-      setPendingAction(null);
-      if (blocker.state === "blocked") blocker.proceed();
-      else next?.();
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const modal = open ? (
-    <Dialog title={t("Có thay đổi chưa lưu", "Unsaved changes")} onClose={stay}>
+  const prompt = (stay: () => void, proceed: () => void) => (
+    <Dialog title={t("Có thay đổi chưa lưu", "Unsaved changes")} onClose={stay} dirty={false}>
       <p className="text-muted">
-        {t(
+        {onSave ? t(
           "Bạn đang chỉnh sửa thông tin nhưng chưa lưu. Bạn muốn lưu trước khi rời đi hay bỏ các thay đổi?",
           "You have unsaved edits. Would you like to save before leaving or discard your changes?",
-        )}
+        ) : t("Bạn có muốn bỏ các thay đổi chưa lưu?", "Discard your unsaved changes?")}
       </p>
       <div className="flex flex-wrap justify-end gap-2 pt-2">
-        <Button disabled={saving} onClick={stay}>
-          {t("Ở lại", "Stay")}
-        </Button>
-        <Button variant="danger" disabled={saving} onClick={discard}>
-          {t("Bỏ thay đổi", "Discard")}
-        </Button>
-        <Button variant="primary" disabled={saving} onClick={() => void saveAndContinue()}>
-          {saving ? t("Đang lưu…", "Saving…") : t("Lưu & tiếp tục", "Save & continue")}
-        </Button>
+        <Button data-autofocus disabled={saving} onClick={stay}>{t("Ở lại", "Stay")}</Button>
+        <Button variant="danger" disabled={saving} onClick={() => {
+          onDiscard?.();
+          proceed();
+        }}>{t("Bỏ thay đổi", "Discard")}</Button>
+        {onSave && (
+          <Button variant="primary" disabled={saving} onClick={async () => {
+            setSaving(true);
+            try {
+              if (await onSave()) proceed();
+            } finally {
+              setSaving(false);
+            }
+          }}>
+            {saving ? t("Đang lưu…", "Saving…") : t("Lưu & tiếp tục", "Save & continue")}
+          </Button>
+        )}
       </div>
     </Dialog>
-  ) : null;
+  );
 
-  return { guard, modal };
+  const local = pending && prompt(() => setPending(null), () => {
+    setPending(null);
+    release();
+    pending();
+  });
+  const modal = dirty ? (
+    <GuardOwner enabled={enabled} fallback={local}>
+      {(stay, proceed) => prompt(
+        () => { setPending(null); stay(); },
+        () => { setPending(null); proceed(); },
+      )}
+    </GuardOwner>
+  ) : local;
+  return { guard, modal, release };
 }
 
 export type SortState<K extends string = string> = { key: K; dir: "asc" | "desc" } | null;
@@ -1038,14 +1148,18 @@ export function useSort<T, K extends string>(
   items: readonly T[],
   accessor: (item: T, key: K) => string | number | boolean | null | undefined,
   initial: SortState<K> = null,
+  control?: { sort: SortState<K>; onSort: (sort: SortState<K>) => void },
 ) {
-  const [sort, setSort] = useState<SortState<K>>(initial);
+  const [localSort, setSort] = useState<SortState<K>>(initial);
+  const sort = control ? control.sort : localSort;
   const toggle = (key: K) => {
-    setSort((prev) => {
+    const next = (prev: SortState<K>): SortState<K> => {
       if (!prev || prev.key !== key) return { key, dir: "asc" };
       if (prev.dir === "asc") return { key, dir: "desc" };
       return null;
-    });
+    };
+    if (control) control.onSort(next(sort));
+    else setSort(next);
   };
   const sorted = useMemo(() => {
     if (!sort) return [...items];

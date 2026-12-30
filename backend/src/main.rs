@@ -203,6 +203,7 @@ async fn main() -> Result<()> {
                 cipher,
                 backup,
             };
+            tokio::spawn(infraplot::monitor::run(state.clone()));
             tokio::spawn(infraplot::mail::run(state.clone()));
             let app = router(state);
             let listener = TcpListener::bind(listen).await?;

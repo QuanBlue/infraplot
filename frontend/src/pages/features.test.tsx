@@ -268,11 +268,13 @@ test("Projects Trash view lists deleted projects, restores them, and restricts p
       pm_id: null,
       app_bo_id: null,
       deploy_dev_id: null,
+      project_dev_id: null,
       owner: null,
       bo: null,
       pm: null,
       app_bo: null,
       deploy_dev: null,
+      project_dev: null,
       servers: 3,
       domains: 1,
       maps: 2,
@@ -363,4 +365,59 @@ test("Audit log widens Action, Actor, and Entity columns and avoids ellipsis cli
   expect(box.textContent).toContain("Exported a report");
   expect(box.textContent).toContain("Account request");
   expect(box.textContent).toContain("Report");
+});
+
+test("Audit sends filters, continues a partial search, and clears all filters", async () => {
+  const { box, fetch, render } = mount(adminMe, "/system");
+  fetch.mockImplementation(async (url) => {
+    const params = new URL(url, "https://example.org").searchParams;
+    const limited = params.has("q") && !params.has("before");
+    return Response.json({
+      entries: [], next: limited ? 42 : null, scan_limited: limited,
+      scanned_through: limited ? "2026-03-07T12:30:00Z" : null,
+    });
+  });
+  const latest = () => new URL(fetch.mock.calls.at(-1)![0], "https://example.org").searchParams;
+  const input = (element: HTMLInputElement, value: string) => act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(element, value);
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+    element.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  const select = (label: string, option: string) => {
+    act(() => box.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click());
+    act(() => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]'))
+      .find((item) => item.textContent === option)!.click());
+  };
+  const click = (label: string) => act(() => Array.from(box.querySelectorAll("button"))
+    .find((item) => item.textContent === label)!.click());
+  render(<System />);
+  select("All actions", "Signed in");
+  select("All entities", "Server");
+  const dates = box.querySelectorAll<HTMLInputElement>('input[type="date"]');
+  const from = dates.item(0);
+  const to = dates.item(1);
+  input(from, "2026-03-07");
+  input(to, "2026-03-08");
+  const search = box.querySelector<HTMLInputElement>('input[type="search"]')!;
+  input(search, "Signed in");
+  expect(latest().has("q")).toBe(false);
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 360)); });
+  expect(Object.fromEntries(latest())).toMatchObject({
+    action: "login", entity: "server", q: "Signed in", q_actions: JSON.stringify({ login: "signed in" }),
+    from: new Date("2026-03-07T00:00").toISOString(),
+    to: new Date("2026-03-09T00:00").toISOString(),
+  });
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  expect(box.textContent).toContain("Older entries");
+  expect(box.textContent).toContain("Searched back to");
+  expect(box.querySelector("time")?.dateTime).toBe("2026-03-07T12:30:00Z");
+  expect(box.textContent).not.toContain("No matching audit entries");
+  click("Continue searching");
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  expect(latest().get("before")).toBe("42");
+  expect(box.textContent).not.toContain("Searched back to");
+  expect(box.textContent).toContain("No matching audit entries");
+  click("Clear filters");
+  expect(latest().size).toBe(0);
+  expect([search.value, from.value, to.value]).toEqual(["", "", ""]);
 });

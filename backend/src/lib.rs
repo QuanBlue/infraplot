@@ -1,3 +1,7 @@
+#[cfg(test)]
+#[path = "../tests/common/mod.rs"]
+mod common;
+
 pub mod alerts;
 pub mod assets;
 pub mod attachments;
@@ -6,6 +10,7 @@ pub mod auth;
 pub mod backup;
 pub mod cloud_network;
 pub mod cloud_services;
+pub mod completeness;
 pub mod crud;
 pub mod crypto;
 pub mod crypto_migrate;
@@ -21,9 +26,11 @@ pub mod import;
 pub mod ipam;
 pub mod mail;
 pub mod maps;
+pub mod monitor;
 pub mod profiles;
 pub mod projects;
 pub mod reports;
+pub mod rule_review;
 pub mod search;
 pub mod secrets;
 pub mod security;
@@ -81,6 +88,7 @@ pub fn router(state: AppState) -> Router {
         .merge(ipam::routes())
         .merge(servers::routes())
         .merge(import::routes())
+        .merge(completeness::routes())
         .merge(maps::routes())
         .merge(assets::routes())
         .merge(reports::routes())
@@ -90,6 +98,7 @@ pub fn router(state: AppState) -> Router {
         .merge(docs::routes())
         .merge(wikihub::routes())
         .merge(firewall::routes())
+        .merge(rule_review::routes())
         .merge(cloud_network::routes())
         .merge(cloud_services::routes())
         .merge(alerts::routes())
@@ -113,7 +122,10 @@ pub fn router(state: AppState) -> Router {
         .fallback(web::serve)
         .layer(middleware::from_fn_with_state(state.clone(), security::response_headers))
         .layer(CompressionLayer::new())
-        .layer(TraceLayer::new_for_http())
+        // Search terms and other query parameters must stay out of request spans.
+        .layer(TraceLayer::new_for_http().make_span_with(|request: &axum::extract::Request| {
+            tracing::debug_span!("request", method = %request.method(), path = request.uri().path())
+        }))
         .with_state(state)
 }
 

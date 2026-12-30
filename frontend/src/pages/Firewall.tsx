@@ -1,3 +1,5 @@
+import { useTableOptions } from "../components/TableOptions";
+import { useTableQuery } from "../lib/tableQuery";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
@@ -5,9 +7,9 @@ import { api } from "../api/client";
 import { useFirewall, useProjects, useRefresh, useServers } from "../api/queries";
 import type { FirewallInput, FirewallRow, ProjectSecurityGroup, ProjectVpc } from "../api/types";
 import { Icon } from "../components/Icon";
+import { SearchInput } from "../components/SearchInput";
 import { toast } from "../components/toast";
 import {
-  ActionButton,
   Button,
   Dialog,
   Dropdown,
@@ -23,6 +25,7 @@ import {
   usePagination,
   useSort,
 } from "../components/ui";
+import { useKept, useUndoDelete } from "../components/undoDelete";
 import { matches } from "../lib/format";
 import { useT } from "../lib/i18n";
 import { useProjectScope } from "../lib/store";
@@ -45,12 +48,17 @@ export function Firewall() {
   const t = useT();
   const { can, canEditServers } = useMe();
   const [scope] = useProjectScope();
-  const refresh = useRefresh();
+  const remove = useUndoDelete();
   const rules = useFirewall();
   const projects = useProjects();
-  const [projectFilter, setProjectFilter] = useState("");
-  const [statusFilter, setStatusFilter] = useState("");
-  const [query, setQuery] = useState("");
+  const state = useTableQuery("fw.", {
+    q: null, project: projects.data?.map(p => p.id) ?? null, status: Object.keys(STATUS_META),
+  }, ["project", "direction", "source", "destination", "port", "nat", "status", "ticket"]);
+  const { q: query, project: projectFilter, status: statusFilter } = state.values;
+  const options = useTableOptions("firewall", {
+    direction: t("Chiều", "Direction"), source: "Source", destination: "Destination", port: "Port / Proto",
+    nat: "NAT", status: t("Trạng thái", "Status"), ticket: "Ticket",
+  }, state);
   const [editing, setEditing] = useState<FirewallRow | null | "new">(null);
 
   const activeProject = scope || projectFilter;
@@ -90,8 +98,10 @@ export function Firewall() {
           return r.ticket;
       }
     },
+    null,
+    state.control,
   );
-  const paged = usePagination(sorted, 25);
+  const paged = usePagination(sorted, 25, state.pagination);
 
   const exportUrl = () => {
     const params = new URLSearchParams();
@@ -123,15 +133,12 @@ export function Firewall() {
       </div>
 
       <div className="cluster">
-        <input
-          className="input !w-[240px]"
-          type="search"
+        <SearchInput
+          className="!w-[240px]"
+          aria-label={t("Tìm luật", "Search rules")}
           placeholder={t("Source, Dest, Port, NAT, Ticket…", "Source, Dest, Port, NAT, Ticket…")}
           value={query}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            paged.setPage(0);
-          }}
+          onSearch={(q) => state.update({ q })}
         />
         {!scope && (
           <Dropdown
@@ -142,8 +149,7 @@ export function Firewall() {
               ...(projects.data ?? []).map((p) => ({ value: p.id, label: `${p.code} — ${p.name}` })),
             ]}
             onChange={(next) => {
-              setProjectFilter(next);
-              paged.setPage(0);
+              state.update({ project: next });
             }}
           />
         )}
@@ -158,8 +164,7 @@ export function Firewall() {
             { value: "closed", label: t("Đã đóng", "Closed") },
           ]}
           onChange={(next) => {
-            setStatusFilter(next);
-            paged.setPage(0);
+            state.update({ status: next });
           }}
         />
         {(query || projectFilter || statusFilter) && (
@@ -167,9 +172,7 @@ export function Firewall() {
             type="button"
             className="link"
             onClick={() => {
-              setQuery("");
-              setProjectFilter("");
-              setStatusFilter("");
+              state.update({ q: "", project: "", status: "" });
             }}
           >
             {t("Xóa lọc", "Clear")}
@@ -177,25 +180,26 @@ export function Firewall() {
         )}
         <span className="flex-1" />
         <span className="text-[12.5px] text-muted">{t(`${filtered.length} luật`, `${filtered.length} rules`)}</span>
+        {options.menu}
       </div>
 
-      <Loaded query={rules}>
+      <Loaded query={rules} skeleton="table">
         {() =>
           filtered.length ? (
             <>
               <div className="table-scroll scroll-hover">
-                <table className="table min-w-[920px]">
+                <table style={options.style} className={`table min-w-[920px] ${options.className}`}>
                   <thead>
                     <tr>
-                      <SortTh col="project" sort={sort} onSort={toggleSort} className="w-[10%]">{t("Dự án", "Project")}</SortTh>
-                      <SortTh col="direction" sort={sort} onSort={toggleSort} className="w-[11%]">{t("Chiều", "Dir")}</SortTh>
-                      <SortTh col="source" sort={sort} onSort={toggleSort} className="w-[17%]">Source</SortTh>
-                      <SortTh col="destination" sort={sort} onSort={toggleSort} className="w-[17%]">Destination</SortTh>
-                      <SortTh col="port" sort={sort} onSort={toggleSort} className="w-[11%]">Port / Proto</SortTh>
-                      <SortTh col="nat" sort={sort} onSort={toggleSort} className="w-[14%]">NAT</SortTh>
-                      <SortTh col="status" sort={sort} onSort={toggleSort} className="w-[10%]">{t("Trạng thái", "Status")}</SortTh>
-                      <SortTh col="ticket" sort={sort} onSort={toggleSort} className="w-[10%]">Ticket</SortTh>
-                      {editable && <th className="w-[74px]" />}
+                      <SortTh col="project" sort={sort} onSort={toggleSort} className="w-[9%]">{t("Dự án", "Project")}</SortTh>
+                      {options.show("direction") && <SortTh col="direction" sort={sort} onSort={toggleSort} className="w-[14%]">{t("Chiều", "Dir")}</SortTh>}
+                      {options.show("source") && <SortTh col="source" sort={sort} onSort={toggleSort} className="col-flex w-[14%]">Source</SortTh>}
+                      {options.show("destination") && <SortTh col="destination" sort={sort} onSort={toggleSort} className="col-flex w-[14%]">Destination</SortTh>}
+                      {options.show("port") && <SortTh col="port" sort={sort} onSort={toggleSort} className="w-[11.5%]">Port / Proto</SortTh>}
+                      {options.show("nat") && <SortTh col="nat" sort={sort} onSort={toggleSort} className="col-flex w-[10%]">NAT</SortTh>}
+                      {options.show("status") && <SortTh col="status" sort={sort} onSort={toggleSort} className="w-[12%]">{t("Trạng thái", "Status")}</SortTh>}
+                      {options.show("ticket") && <SortTh col="ticket" sort={sort} onSort={toggleSort} className="w-[8%]">Ticket</SortTh>}
+                      {editable && <th className="w-[74px]" aria-label={t("Thao tác", "Actions")} />}
                     </tr>
                   </thead>
                   <tbody>
@@ -212,23 +216,23 @@ export function Firewall() {
                               <span className="text-muted">{t("Chung", "Shared")}</span>
                             )}
                           </td>
-                          <td>
+                          {options.show("direction") && <td>
                             <span className="tag">
                               {DIR_LABELS[r.direction]} · {r.action.toUpperCase()}
                             </span>
-                          </td>
-                          <td className="mono">{r.source}</td>
-                          <td className="mono">{r.destination}</td>
-                          <td className="mono">
+                          </td>}
+                          {options.show("source") && <td className="mono">{r.source}</td>}
+                          {options.show("destination") && <td className="mono">{r.destination}</td>}
+                          {options.show("port") && <td className="mono">
                             {r.port || "any"} <span className="text-muted">{r.protocol.toUpperCase()}</span>
-                          </td>
-                          <td className="mono text-[12px]">
+                          </td>}
+                          {options.show("nat") && <td className="mono text-[12px]">
                             {r.nat_public || r.nat_private ? `${r.nat_public || "—"} → ${r.nat_private || "—"}` : <span className="text-muted">—</span>}
-                          </td>
-                          <td>
+                          </td>}
+                          {options.show("status") && <td>
                             <Status tone={tone}>{t(vi, en)}</Status>
-                          </td>
-                          <td className="mono text-muted">{r.ticket || "—"}</td>
+                          </td>}
+                          {options.show("ticket") && <td className="mono text-muted">{r.ticket || "—"}</td>}
                           {editable && (
                             <td className="text-right">
                               {(canEditShared || (r.project_id && canEditServers(r.project_id))) && (
@@ -236,18 +240,14 @@ export function Firewall() {
                                   <Button small variant="quiet" onClick={() => setEditing(r)} title={t("Sửa", "Edit")}>
                                     <Icon name="edit" size={13} />
                                   </Button>
-                                  <ActionButton
+                                  <Button
                                     small
                                     variant="quiet"
-                                    ask={t("Xóa luật firewall này?", "Delete this firewall rule?")}
-                                    action={async () => {
-                                      await api("DELETE", `/firewall/${r.id}`);
-                                      await refresh();
-                                      toast(t("Đã xóa luật firewall", "Deleted firewall rule"));
-                                    }}
+                                    aria-label={t(`Xóa luật ${r.source} → ${r.destination}`, `Delete rule ${r.source} → ${r.destination}`)}
+                                    onClick={() => remove({ id: r.id, path: `/firewall/${r.id}`, name: t(`luật ${r.source} → ${r.destination}`, `rule ${r.source} → ${r.destination}`) })}
                                   >
                                     <Icon name="trash" size={13} />
-                                  </ActionButton>
+                                  </Button>
                                 </div>
                               )}
                             </td>
@@ -312,16 +312,16 @@ export function FirewallDialog({
   const [source, setSource] = useState(record?.source ?? "");
   const [destination, setDestination] = useState(record?.destination ?? "");
 
-  const projectVpcs = useQuery({
+  const projectVpcs = useKept(useQuery({
     queryKey: ["project-vpcs", projectId],
     queryFn: () => api<ProjectVpc[]>("GET", `/projects/${projectId}/vpcs`),
     enabled: !!projectId,
-  });
-  const projectSgs = useQuery({
+  }));
+  const projectSgs = useKept(useQuery({
     queryKey: ["project-sgs", projectId],
     queryFn: () => api<ProjectSecurityGroup[]>("GET", `/projects/${projectId}/security-groups`),
     enabled: !!projectId,
-  });
+  }));
 
   const endpointOptions = useMemo(() => {
     const opts: { value: string; label: string }[] = [{ value: "0.0.0.0/0", label: "Any (0.0.0.0/0)" }];

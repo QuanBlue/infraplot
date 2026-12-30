@@ -319,7 +319,7 @@ async fn load_project_link(
 }
 
 #[allow(deprecated)]
-fn tls_client_config() -> Arc<rustls::ClientConfig> {
+pub(crate) fn tls_client_config() -> Arc<rustls::ClientConfig> {
     let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     Arc::new(

@@ -51,7 +51,11 @@ export type Attachment = { id: string, name: string, size: number, category: str
 
 export type AuditEntry = { id: number, at: string, actor_id: string | null, actor_email: string, action: string, entity: string, entity_id: string, detail: Record<string, unknown>, };
 
-export type AuditPage = { entries: Array<AuditEntry>, next: number | null, };
+export type AuditPage = { entries: Array<AuditEntry>, next: number | null, scan_limited: boolean, 
+/**
+ * Timestamp of the cursor row when a bounded search was interrupted.
+ */
+scanned_through: string | null, };
 
 export type AvatarCrop = { zoom: number, x: number, y: number, };
 
@@ -82,9 +86,55 @@ cloud: boolean, active: boolean, };
 
 export type CatalogKind = "source" | "server_role" | "location" | "asset_type";
 
+export type Certificate = { subject: string, cn: string | null, sans: Array<string>, issuer: string, serial: string, fingerprint: string, not_before: string, not_after: string, };
+
 export type CheckResult = "pending" | "found" | "missing" | "mismatch";
 
 export type Column = { field: string, title: string, };
+
+export type CompletenessField = "owner" | "bo" | "map" | "docs" | "contacts" | "ip" | "cloud_network" | "os" | "cpu" | "ram" | "disk" | "ports" | "review" | "expiry";
+
+export type CompletenessGap = { field: CompletenessField, 
+/**
+ * The server or domain record. Null means the project itself.
+ */
+record: string | null, };
+
+export type CompletenessMark = { field: CompletenessField, 
+/**
+ * Null means the whole project.
+ */
+record: string | null, 
+/**
+ * Empty for people who cannot edit the project.
+ */
+reason: string, };
+
+export type CompletenessMarkInput = { field: CompletenessField, 
+/**
+ * Null means the whole project.
+ */
+record: string | null, 
+/**
+ * False takes the mark away again.
+ */
+not_applicable: boolean, reason: string, };
+
+export type CompletenessReport = { 
+/**
+ * Percent, or null when nothing applies.
+ */
+score: number | null, sections: Array<CompletenessTotal>, missing: Array<CompletenessGap>, marks: Array<CompletenessMark>, };
+
+export type CompletenessSection = "project" | "servers" | "domains";
+
+export type CompletenessSummary = { 
+/**
+ * Percent, or null when nothing applies.
+ */
+score: number | null, missing: number, };
+
+export type CompletenessTotal = { section: CompletenessSection, passed: number, applicable: number, };
 
 export type Contact = { kind: ContactKind, employee_code?: string, username?: string, name: string, email: string, phone: string, department: string, active: boolean, avatar_version?: number, };
 
@@ -110,13 +160,17 @@ export type DocKind = "markdown" | "file";
 
 export type DocStatus = "draft" | "published" | "deprecated";
 
-export type DomainFile = { id: string, domain_id: string, name: string, kind: string, size: number, uploaded_by: string, created_at: string, };
+export type DomainFile = { id: string, domain_id: string, name: string, kind: string, size: number, uploaded_by: string, certificate: Certificate | null, created_at: string, };
 
 export type DomainInput = { kind: DomainKind, name: string, project_id: string | null, server_id: string | null, record_type: string, proxied: boolean, zero_trust: boolean, port: number | null, path: string, target: string, provider: string, expires_on: string | null, auto_renew: boolean, cost: number | null, currency: string, note: string, };
 
 export type DomainKind = "domain" | "ssl" | "license";
 
-export type DomainRow = { id: string, kind: DomainKind, name: string, project_id: string | null, project: string | null, project_name: string | null, server_id: string | null, server: string | null, record_type: string, proxied: boolean, zero_trust: boolean, port: number | null, path: string, target: string, provider: string, expires_on: string | null, auto_renew: boolean, cost: number | null, currency: string, note: string, file_count: number, version: number, created_at: string, updated_at: string, };
+export type DomainRow = { id: string, kind: DomainKind, name: string, project_id: string | null, project: string | null, project_name: string | null, server_id: string | null, server: string | null, record_type: string, proxied: boolean, zero_trust: boolean, port: number | null, path: string, target: string, provider: string, expires_on: string | null, auto_renew: boolean, cost: number | null, currency: string, note: string, file_count: number, monitoring?: boolean | null, paused?: boolean | null, healthy?: boolean | null, live_until?: string | null, file_until?: string | null, 
+/**
+ * Which certificate counts (`live`, `file`, or `stale` for an old live reading) and its last day.
+ */
+cert_source?: string | null, cert_until?: string | null, version: number, created_at: string, updated_at: string, };
 
 export type Environment = "production" | "staging" | "development" | "test" | "dr";
 
@@ -246,7 +300,7 @@ location_id: string | null, };
 
 export type NewMap = { name: string, data: MapData | null, };
 
-export type NewProject = { code: string, name: string, category: string, summary: string, description: string, icon_name: string | null, icon_color: string | null, icon_data: string | null, links: Array<ProjectLink>, owner_id: string | null, bo_id: string | null, pm_id: string | null, app_bo_id: string | null, deploy_dev_id: string | null, };
+export type NewProject = { code: string, name: string, category: string, summary: string, description: string, icon_name: string | null, icon_color: string | null, icon_data: string | null, links: Array<ProjectLink>, owner_id: string | null, bo_id: string | null, pm_id: string | null, app_bo_id: string | null, deploy_dev_id: string | null, project_dev_id: string | null, };
 
 export type NewProjectMemberUser = { username: string, email: string, name: string, };
 
@@ -297,9 +351,9 @@ export type ProfileServer = { id: string, name: string, project_id: string, proj
 
 export type Project = { id: string, code: string, name: string, category: string, summary: string, description: string, icon_name: string | null, icon_color: string | null, icon_data: string | null, links: Array<ProjectLink>, archived: boolean, 
 /**
- * Suggested owner, PM, infra BO, application BO, and deployment dev contacts for the project.
+ * Suggested owner, PM, infra BO, application BO, deployment dev, and project dev contacts.
  */
-owner_id: string | null, bo_id: string | null, pm_id: string | null, app_bo_id: string | null, deploy_dev_id: string | null, version: number, updated_at: string, };
+owner_id: string | null, bo_id: string | null, pm_id: string | null, app_bo_id: string | null, deploy_dev_id: string | null, project_dev_id: string | null, version: number, updated_at: string, };
 
 export type ProjectDependency = { server_id: string, depends_on_id: string, note: string, };
 
@@ -329,11 +383,11 @@ export type ProjectPeering = { id: string, project_id: string, name: string, kin
 
 export type ProjectRole = "owner" | "infra_bo" | "app_bo" | "member";
 
-export type ProjectRow = { owner: string | null, bo: string | null, pm: string | null, app_bo: string | null, deploy_dev: string | null, servers: number, domains: number, maps: number, id: string, code: string, name: string, category: string, summary: string, description: string, icon_name: string | null, icon_color: string | null, icon_data: string | null, links: Array<ProjectLink>, archived: boolean, 
+export type ProjectRow = { owner: string | null, bo: string | null, pm: string | null, app_bo: string | null, deploy_dev: string | null, project_dev: string | null, servers: number, domains: number, maps: number, id: string, code: string, name: string, category: string, summary: string, description: string, icon_name: string | null, icon_color: string | null, icon_data: string | null, links: Array<ProjectLink>, archived: boolean, 
 /**
- * Suggested owner, PM, infra BO, application BO, and deployment dev contacts for the project.
+ * Suggested owner, PM, infra BO, application BO, deployment dev, and project dev contacts.
  */
-owner_id: string | null, bo_id: string | null, pm_id: string | null, app_bo_id: string | null, deploy_dev_id: string | null, version: number, updated_at: string, };
+owner_id: string | null, bo_id: string | null, pm_id: string | null, app_bo_id: string | null, deploy_dev_id: string | null, project_dev_id: string | null, version: number, updated_at: string, };
 
 export type ProjectSecurityGroup = { id: string, project_id: string, name: string, sg_id: string, vpc_name: string, description: string, rules: Array<SgRule>, version: number, created_at: string, updated_at: string, };
 
@@ -343,7 +397,7 @@ export type ProjectService = { id: string, project_id: string, kind: "load_balan
 
 export type ProjectSubnet = { id: string, vpc_id: string, vpc_name: string, network_id: string, name: string, external_id: string, cidr: string, note: string, };
 
-export type ProjectUpdate = { code: string, name: string, category: string, summary: string, description: string, icon_name: string | null, icon_color: string | null, icon_data: string | null, links: Array<ProjectLink>, owner_id: string | null, bo_id: string | null, pm_id: string | null, app_bo_id: string | null, deploy_dev_id: string | null, archived: boolean, version: number, };
+export type ProjectUpdate = { code: string, name: string, category: string, summary: string, description: string, icon_name: string | null, icon_color: string | null, icon_data: string | null, links: Array<ProjectLink>, owner_id: string | null, bo_id: string | null, pm_id: string | null, app_bo_id: string | null, deploy_dev_id: string | null, project_dev_id: string | null, archived: boolean, version: number, };
 
 export type ProjectVpc = { id: string, project_id: string, name: string, provider: string, region: string, vpc_id: string, cidr: string, subnets: string, note: string, version: number, created_at: string, updated_at: string, };
 
@@ -385,13 +439,21 @@ export type RevealedSecret = { value: string, passphrase: string, file_name: str
 
 export type Role = "superadmin" | "project_admin" | "office_admin" | "user";
 
+export type RuleAcceptance = { reason: string, accepted_by: string, accepted_at: string, expires: string | null, };
+
+export type RuleFinding = { key: string, kind: string, severity: string, detail: string, project_id: string | null, project: string, record_id: string, record: string, sg: boolean, rule: string, status: string, servers: Array<string>, editable: boolean, accepted: RuleAcceptance | null, };
+
 export type SavedAsset = { id: string, };
 
 export type SearchHit = { 
 /**
- * `server`, `project`, `asset` or `doc`.
+ * `server`, `project`, `domain`, `vulnerability`, `vpc`, `security_group`, `firewall`, `asset` or `doc`.
  */
-entity: string, id: string, name: string, detail: string, project_id?: string, };
+entity: string, id: string, name: string, detail: string, 
+/**
+ * Kind, severity or status, for the interface to put into words.
+ */
+tags: Array<string>, project_id?: string, };
 
 export type SecretAccess = { id: number, at: string, label: string, user_email: string, ip: string, };
 
@@ -462,11 +524,11 @@ export type SgRule = { direction: string, protocol: string, port: string, cidr_o
 
 export type SubnetInput = { vpc_id: string, name: string, external_id: string, cidr: string, note: string, };
 
-export type TrashedProjectRow = { owner: string | null, bo: string | null, pm: string | null, app_bo: string | null, deploy_dev: string | null, servers: number, domains: number, maps: number, deleted_at: string, purge_at: string, deleted_by: string | null, deleted_by_name: string | null, deleted_by_email: string | null, id: string, code: string, name: string, category: string, summary: string, description: string, icon_name: string | null, icon_color: string | null, icon_data: string | null, links: Array<ProjectLink>, archived: boolean, 
+export type TrashedProjectRow = { owner: string | null, bo: string | null, pm: string | null, app_bo: string | null, deploy_dev: string | null, project_dev: string | null, servers: number, domains: number, maps: number, deleted_at: string, purge_at: string, deleted_by: string | null, deleted_by_name: string | null, deleted_by_email: string | null, id: string, code: string, name: string, category: string, summary: string, description: string, icon_name: string | null, icon_color: string | null, icon_data: string | null, links: Array<ProjectLink>, archived: boolean, 
 /**
- * Suggested owner, PM, infra BO, application BO, and deployment dev contacts for the project.
+ * Suggested owner, PM, infra BO, application BO, deployment dev, and project dev contacts.
  */
-owner_id: string | null, bo_id: string | null, pm_id: string | null, app_bo_id: string | null, deploy_dev_id: string | null, version: number, updated_at: string, };
+owner_id: string | null, bo_id: string | null, pm_id: string | null, app_bo_id: string | null, deploy_dev_id: string | null, project_dev_id: string | null, version: number, updated_at: string, };
 
 export type TwoFactorSetup = { 
 /**

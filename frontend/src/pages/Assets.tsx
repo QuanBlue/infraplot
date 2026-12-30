@@ -1,3 +1,5 @@
+import { useTableOptions } from "../components/TableOptions";
+import { useTableQuery, useTableTab } from "../lib/tableQuery";
 import { ProfileHover } from "../components/ProfileCard";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
@@ -8,8 +10,9 @@ import type { AssetDetail, AssetInput, AssetRow, AssetStatus, AssignedIp, FileFo
 import { Attachments } from "../components/Attachments";
 import { Icon } from "../components/Icon";
 import { Picker } from "../components/Picker";
+import { SearchInput } from "../components/SearchInput";
 import { toast } from "../components/toast";
-import { Button, Dialog, Dropdown, Empty, ExportMenu, Field, Form, Loaded, Loading, Pagination, Panel, QuickPanel, Row, SelectField, SortTh, Status, Tabs, TextField, usePagination, useSort } from "../components/ui";
+import { Button, Dialog, Dropdown, Empty, ExportMenu, Field, Form, Loaded, Pagination, Panel, QuickPanel, Row, SelectField, SortTh, Status, Tabs, TextField, usePagination, useSort } from "../components/ui";
 import { date, formatDigits, formatMoney, matches } from "../lib/format";
 import { useI18n, useT } from "../lib/i18n";
 import { assetStatuses } from "../lib/labels";
@@ -34,11 +37,17 @@ export function Assets() {
   const { id } = useParams();
   const navigate = useNavigate();
   const assets = useAssets();
-  const [tab, setTab] = useState<"assets" | "inventories">("assets");
-  const [query, setQuery] = useState("");
-  const [type, setType] = useState("");
-  const [department, setDepartment] = useState("");
-  const [status, setStatus] = useState("");
+  const [tab, setTab] = useTableTab("assets.tab", ["assets", "inventories"]);
+  const state = useTableQuery("assets.", {
+    q: null, type: assets.data?.map(a => a.type) ?? null,
+    department: assets.data?.map(a => a.department ?? "") ?? null, status: Object.keys(statuses),
+  }, ["tag", "type", "model", "holder", "status", "warranty"]);
+  const { q: query, type, department, status } = state.values;
+  const options = useTableOptions("assets", {
+    type: t("Loại", "Type"), model: "Model", holder: t("Người giữ", "Holder"),
+    status: t("Trạng thái", "Status"), warranty: t("Bảo hành", "Warranty"),
+  }, state);
+  const selectAsset = (id?: string) => navigate({ pathname: id ? `/assets/${id}` : "/assets", search: state.search });
   const [adding, setAdding] = useState(false);
   const editable = can("assets.edit");
   const all = assets.data ?? [];
@@ -67,19 +76,12 @@ export function Assets() {
           return asset.warranty_until;
       }
     },
+    null,
+    state.control,
   );
-  const paged = usePagination(sorted, 25);
+  const paged = usePagination(sorted, 25, state.pagination);
   const filtering = !!(query || type || department || status);
-  const change = (set: (value: string) => void) => (value: string) => {
-    set(value);
-    paged.setPage(0);
-  };
-  const clear = () => {
-    setQuery("");
-    setType("");
-    setDepartment("");
-    setStatus("");
-  };
+  const clear = () => state.update({ q: "", type: "", department: "", status: "" });
   const exportFields: [string, string][] = [
     ["tag", t("Mã tài sản", "Asset tag")],
     ["type", t("Loại", "Type")],
@@ -126,6 +128,7 @@ export function Assets() {
               Import
             </Link>
           )}
+          {tab === "assets" && options.menu}
           <ExportMenu disabled={!found.length} onExport={(fmt) => save(fmt)} />
           {editable && (
             <Button variant="primary" onClick={() => setAdding(true)}>
@@ -148,20 +151,19 @@ export function Assets() {
         ) : (
           <>
             <div className="cluster">
-              <input
-                className="input !w-[240px]"
-                type="search"
+              <SearchInput
+                className="!w-[240px]"
                 aria-label={t("Tìm thiết bị", "Search devices")}
                 placeholder={t("Mã, model, serial, người giữ", "Tag, model, serial, holder")}
                 value={query}
-                onChange={(event) => change(setQuery)(event.target.value)}
+                onSearch={(q) => state.update({ q })}
               />
-              <Select label={t("Mọi loại", "All types")} value={type} onChange={change(setType)} options={same(unique(all.map((asset) => asset.type)))} />
-              <Select label={t("Mọi phòng ban", "All departments")} value={department} onChange={change(setDepartment)} options={same(unique(all.map((asset) => asset.department)))} />
+              <Select label={t("Mọi loại", "All types")} value={type} onChange={type => state.update({ type })} options={same(unique(all.map((asset) => asset.type)))} />
+              <Select label={t("Mọi phòng ban", "All departments")} value={department} onChange={department => state.update({ department })} options={same(unique(all.map((asset) => asset.department)))} />
               <Select
                 label={t("Mọi trạng thái", "All statuses")}
                 value={status}
-                onChange={change(setStatus)}
+                onChange={status => state.update({ status })}
                 options={Object.entries(statuses).map(([key, [name]]) => [key, name] as const)}
               />
               {filtering && (
@@ -176,20 +178,20 @@ export function Assets() {
                 </Link>
               )}
             </div>
-            <Loaded query={assets}>
+            <Loaded query={assets} skeleton="table">
               {() =>
                 found.length ? (
                   <>
                     <div className="table-scroll scroll-hover">
-                      <table className={`table min-w-[720px] ${id ? "is-compact" : ""}`}>
+                      <table style={options.style} className={`table min-w-[720px] ${options.className} ${id ? "is-compact" : ""}`}>
                         <thead>
                           <tr>
                             <SortTh col="tag" sort={sort} onSort={toggleSort} className="w-[13%]">{t("Mã", "Tag")}</SortTh>
-                            <SortTh col="type" sort={sort} onSort={toggleSort} className="w-[12%]">{t("Loại", "Type")}</SortTh>
-                            <SortTh col="model" sort={sort} onSort={toggleSort}>Model</SortTh>
-                            <SortTh col="holder" sort={sort} onSort={toggleSort} className="w-[23%]">{t("Người giữ", "Holder")}</SortTh>
-                            <SortTh col="status" sort={sort} onSort={toggleSort} className="w-[13%]">{t("Trạng thái", "Status")}</SortTh>
-                            <SortTh col="warranty" sort={sort} onSort={toggleSort} className="w-[15%]">{t("Bảo hành", "Warranty")}</SortTh>
+                            {options.show("type") && <SortTh col="type" sort={sort} onSort={toggleSort} className="w-[12%]">{t("Loại", "Type")}</SortTh>}
+                            {options.show("model") && <SortTh col="model" sort={sort} onSort={toggleSort} className="col-flex">Model</SortTh>}
+                            {options.show("holder") && <SortTh col="holder" sort={sort} onSort={toggleSort} className="w-[23%]">{t("Người giữ", "Holder")}</SortTh>}
+                            {options.show("status") && <SortTh col="status" sort={sort} onSort={toggleSort} className="w-[13%]">{t("Trạng thái", "Status")}</SortTh>}
+                            {options.show("warranty") && <SortTh col="warranty" sort={sort} onSort={toggleSort} className="w-[15%]">{t("Bảo hành", "Warranty")}</SortTh>}
                           </tr>
                         </thead>
                         <tbody>
@@ -198,20 +200,20 @@ export function Assets() {
                               key={asset.id}
                               data-href=""
                               className={asset.id === id ? "is-selected" : ""}
-                              onClick={() => navigate(asset.id === id ? "/assets" : `/assets/${asset.id}`)}
+                              onClick={() => selectAsset(asset.id === id ? undefined : asset.id)}
                             >
                               <th>
                                 <button type="button" className="mono cursor-pointer !font-medium">
                                   {asset.tag}
                                 </button>
                               </th>
-                              <td>{asset.type}</td>
-                              <td title={asset.model}>{asset.model}</td>
-                              <td>{asset.holder ? <ProfileHover contactId={asset.holder_id} name={asset.holder} /> : <span className="text-muted">{t("Chưa giao", "Unassigned")}</span>}</td>
-                              <td>
+                              {options.show("type") && <td>{asset.type}</td>}
+                              {options.show("model") && <td title={asset.model}>{asset.model}</td>}
+                              {options.show("holder") && <td>{asset.holder ? <ProfileHover contactId={asset.holder_id} name={asset.holder} /> : <span className="text-muted">{t("Chưa giao", "Unassigned")}</span>}</td>}
+                              {options.show("status") && <td>
                                 <AssetStatusLabel status={asset.status} />
-                              </td>
-                              <td>
+                              </td>}
+                              {options.show("warranty") && <td>
                                 {!asset.warranty_until ? (
                                   <span className="text-muted">{t("Chưa có", "None")}</span>
                                 ) : expired(asset) ? (
@@ -219,7 +221,7 @@ export function Assets() {
                                 ) : (
                                   t(`Đến ${date(asset.warranty_until)}`, `Until ${date(asset.warranty_until)}`)
                                 )}
-                              </td>
+                              </td>}
                             </tr>
                           ))}
                         </tbody>
@@ -270,8 +272,8 @@ export function Assets() {
           </>
         )}
       </Panel>
-      {id && <AssetPanel key={id} id={id} editable={editable} onClose={() => navigate("/assets")} />}
-      {adding && <AssetDialog onClose={() => setAdding(false)} onSaved={(saved) => navigate(`/assets/${saved}`)} />}
+      {id && <AssetPanel key={id} id={id} editable={editable} onClose={() => selectAsset()} />}
+      {adding && <AssetDialog onClose={() => setAdding(false)} onSaved={(saved) => selectAsset(saved)} />}
     </>
   );
 }
@@ -287,7 +289,7 @@ function AssetPanel({ id, editable, onClose }: { id: string; editable: boolean; 
   if (!detail.data) {
     return (
       <QuickPanel label={t("Thiết bị", "Device")} title={t("Thiết bị", "Device")} onClose={onClose}>
-        {detail.isPending ? <Loading /> : <Loaded query={detail}>{() => null}</Loaded>}
+        <Loaded query={detail} skeleton="detail">{() => null}</Loaded>
       </QuickPanel>
     );
   }
@@ -446,7 +448,7 @@ function IpsDialog({ asset, ips, onClose, onDone }: { asset: AssetRow; ips: Assi
   const edit = (at: number, change: Partial<AssignedIp>) => setRows(rows.map((row, index) => (index === at ? { ...row, ...change } : row)));
   const first = networks.data?.[0]?.id ?? "";
   return (
-    <Dialog title={t(`IP của ${asset.tag}`, `IPs for ${asset.tag}`)} onClose={onClose}>
+    <Dialog draft={rows} title={t(`IP của ${asset.tag}`, `IPs for ${asset.tag}`)} onClose={onClose}>
       <Form
         submit={t("Lưu", "Save")}
         actions={<Button onClick={onClose}>{t("Hủy", "Cancel")}</Button>}
@@ -497,7 +499,7 @@ function AssetDialog({ asset, onClose, onSaved }: { asset?: AssetRow; onClose: (
       <Form
         submit={t("Lưu", "Save")}
         actions={<Button onClick={onClose}>{t("Hủy", "Cancel")}</Button>}
-        onSubmit={async (values) => {
+        onSubmit={async (values, markSaved) => {
           const text = (name: string) => values[name]?.trim() ?? "";
           const digits = priceText.replace(/\D/g, "");
           const body: AssetInput = {
@@ -519,6 +521,7 @@ function AssetDialog({ asset, onClose, onSaved }: { asset?: AssetRow; onClose: (
             : await api<SavedAsset>("POST", "/assets", body);
           await refresh();
           toast(t(`Đã lưu ${body.tag}`, `Saved ${body.tag}`));
+          markSaved();
           onClose();
           if (!asset) onSaved?.((saved as SavedAsset).id);
         }}
@@ -613,7 +616,7 @@ function Inventories({ editable }: { editable: boolean }) {
           </Button>
         )}
       </div>
-      <Loaded query={inventories}>
+      <Loaded query={inventories} skeleton="table">
         {(data) =>
           data.length ? (
             <table className="table">
@@ -660,11 +663,12 @@ function Inventories({ editable }: { editable: boolean }) {
         <Dialog title={t("Bắt đầu kiểm kê", "Start inventory")} onClose={() => setAdding(false)}>
           <Form
             submit={t("Bắt đầu", "Start")}
-            actions={<Button onClick={() => setAdding(false)}>{t("Hủy", "Cancel")}</Button>}
-            onSubmit={async ({ name = "", location_id }) => {
+            actions={<Button dialogCancel>{t("Hủy", "Cancel")}</Button>}
+            onSubmit={async ({ name = "", location_id }, markSaved) => {
               const body: NewInventory = { name, location_id: location_id || null };
               const { id } = await api<SavedAsset>("POST", "/inventories", body);
               await refresh();
+              markSaved();
               await navigate(`/assets/inventories/${id}`);
             }}
           >

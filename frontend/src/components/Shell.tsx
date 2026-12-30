@@ -1,13 +1,12 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
-import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
+import { Link, NavLink, Outlet, useLocation } from "react-router";
 import { api } from "../api/client";
-import { useIssues, useProjects, useServers } from "../api/queries";
-import type { SearchHit } from "../api/types";
+import { useIssues, useProjects } from "../api/queries";
 import { useI18n, useT } from "../lib/i18n";
 import { issueLabels } from "../lib/labels";
 import { applyTheme, switchTheme, usePreference, useProjectScope } from "../lib/store";
 import { useMe } from "../me";
+import { CommandPalette, type PalettePage } from "./CommandPalette";
 import { Icon, type IconName, Logo } from "./Icon";
 import { Toaster } from "./toast";
 import { IconButton, Popover, TopbarBreadcrumb, useTopbarCrumbs } from "./ui";
@@ -35,6 +34,7 @@ function useMenuGroups(): MenuGroup[] {
         ...projectItems,
         // An assignee can have tasks without project membership.
         ["/vulnerabilities", t("Lỗ hổng ATTT", "Vulnerabilities"), t("Lỗ hổng", "Vulns"), "shield"],
+        ["/rule-review", t("Rà soát luật mạng", "Network rule review"), t("Luật mạng", "Rules"), "shield"],
       ],
     },
     {
@@ -66,6 +66,26 @@ export function useMenu(): Item[] {
   return first?.[0] === "/vulnerabilities" ? [...items.slice(1), first] : items;
 }
 
+/** Every page the menu offers, and the ones reached from inside a project. */
+function usePages(): PalettePage[] {
+  const t = useT();
+  const groups = useMenuGroups();
+  const pages = groups.flatMap((group) => group.items.map(([path, name, , icon]) => ({ path, name, icon })));
+  if (pages.some((page) => page.path === "/projects")) {
+    pages.push(
+      { path: "/servers", name: t("Server", "Servers"), icon: "server" },
+      { path: "/firewall", name: "Firewall & NAT", icon: "firewall" },
+    );
+  }
+  pages.push({ path: "/profile", name: t("Hồ sơ cá nhân", "Profile"), icon: "user" });
+  return pages;
+}
+
+function useDark() {
+  const [theme] = usePreference("theme");
+  return theme === "dark" || (!theme && document.documentElement.classList.contains("theme-dark"));
+}
+
 const SIDE = { min: 192, max: 340, usual: 240 };
 
 /** The menu. Its right edge can be dragged; far enough to the left folds it into icons. */
@@ -74,7 +94,6 @@ function Sidebar({ open, onOpen }: { open: boolean; onOpen: (open: boolean) => v
   const { pathname } = useLocation();
   const groups = useMenuGroups();
   const [scope] = useProjectScope();
-  const servers = useServers();
   const issues = useIssues();
   const nav = useRef<HTMLElement>(null);
   const [saved, setSaved] = usePreference("side-width");
@@ -86,11 +105,8 @@ function Sidebar({ open, onOpen }: { open: boolean; onOpen: (open: boolean) => v
     if (opens) setSaved(String(Math.round(Math.min(Math.max(to, SIDE.min), SIDE.max))));
   };
 
-  const inScope = (servers.data ?? []).filter((server) => !scope || server.project_id === scope);
-  const inScopeIds = new Set(inScope.map((server) => server.id));
-  const flaggedServers = new Set(issues.data?.filter((issue) => issue.entity === "server" && inScopeIds.has(issue.id)).map((issue) => issue.id));
-  const vulnerabilityIssues = (issues.data ?? []).filter((issue) => issue.entity === "vulnerability" && (!scope || issue.project_id === scope));
-  const issueCount = flaggedServers.size + vulnerabilityIssues.length;
+  // The same number as the to-do list on that page.
+  const issueCount = (issues.data ?? []).filter((issue) => !scope || issue.project_id === scope).length;
   const countOf = (path: string) => {
     if (path === "/overview" && issueCount) return issueCount;
     return null;
@@ -209,11 +225,11 @@ export function Shell() {
   const location = useLocation();
   const groups = useMenuGroups();
   const [side, setSide] = usePreference("side");
-  const [theme] = usePreference("theme");
-  const [open, setOpen] = useState<"search" | null>(null);
+  const pages = usePages();
+  const [searching, setSearching] = useState(false);
   const crumbs = useTopbarCrumbs();
   const wide = side !== "0";
-  const dark = theme === "dark" || (!theme && document.documentElement.classList.contains("theme-dark"));
+  const dark = useDark();
 
   const fallbackCrumbs = (() => {
     if (crumbs.length > 0) return crumbs;
@@ -236,7 +252,7 @@ export function Shell() {
     const shortcut = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
-        if (!document.querySelector("dialog[open]")) setOpen("search");
+        if (!document.querySelector("dialog[open]")) setSearching(true);
       }
     };
     window.addEventListener("keydown", shortcut);
@@ -258,12 +274,12 @@ export function Shell() {
             type="button"
             className="btn topbar-search"
             aria-haspopup="dialog"
-            aria-label={t("Tìm kiếm", "Search")}
-            onClick={() => setOpen("search")}
+            aria-label={t("Tìm kiếm và lệnh nhanh", "Search and commands")}
+            onClick={() => setSearching(true)}
           >
             <Icon name="search" size={14} />
             <span className="min-w-0 flex-1 truncate text-left">
-              {t("Tìm tên, IP, VMID, dự án, owner", "Search name, IP, VMID, project, owner")}
+              {t("Tìm tên, IP, dự án hoặc gõ lệnh", "Search name, IP, project or run a command")}
             </span>
             <span className="mono shortcut">⌘K</span>
           </button>
@@ -283,7 +299,7 @@ export function Shell() {
           </main>
         </div>
       </div>
-      {open === "search" && <SearchDialog onClose={() => setOpen(null)} />}
+      <CommandPalette open={searching} pages={pages} dark={dark} onClose={() => setSearching(false)} />
       <Toaster />
     </div>
   );
@@ -335,7 +351,7 @@ function AlertsBell() {
   const linkOf = (entity: string, id: string) => {
     if (entity === "server") return `/servers/${id}`;
     if (entity === "asset") return `/assets/${id}`;
-    if (entity === "domain") return "/domains";
+    if (entity === "domain") return `/domains?open=${id}`;
     if (entity === "vulnerability") return `/vulnerabilities/${id}`;
     return "/overview";
   };
@@ -350,7 +366,7 @@ function AlertsBell() {
       >
         <Icon name="bell" size={16} />
         {unreadCount > 0 && (
-          <span className="pointer-events-none absolute -top-0.5 -right-1 flex h-[15px] min-w-[15px] items-center justify-center rounded-full bg-accent px-1 text-[9.5px] font-bold leading-none text-white ring-2 ring-surface tabular-nums">
+          <span className="pointer-events-none absolute -top-0.5 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[11px] font-bold leading-none text-on-accent ring-2 ring-surface tabular-nums">
             {unreadCount > 99 ? "99+" : unreadCount}
           </span>
         )}
@@ -440,7 +456,7 @@ function UserMenu() {
   const { lang, setLang, t } = useI18n();
   const { user } = useMe();
   const [open, setOpen] = useState(false);
-  const [dark, setDark] = useState(() => document.documentElement.classList.contains("theme-dark"));
+  const dark = useDark();
   return (
     <div className="relative w-full">
       <button
@@ -481,7 +497,6 @@ function UserMenu() {
             className="user-popover__item"
             onClick={(event) => {
               switchTheme(dark ? "light" : "dark", { x: event.clientX, y: event.clientY });
-              setDark(!dark);
             }}
           >
             <Icon name={dark ? "sun" : "moon"} size={16} />
@@ -506,191 +521,6 @@ function UserMenu() {
         </div>
       </Popover>
     </div>
-  );
-}
-
-function getPlaces(t: <T>(vi: T, en: T) => T): Record<string, [string, string, IconName]> {
-  return {
-    server: ["Server", "/servers/", "server"],
-    project: [t("Dự án", "Project"), "/projects/", "folder"],
-    asset: [t("Thiết bị", "Device"), "/assets/", "screen"],
-    doc: [t("Tài liệu vận hành", "Ops doc"), "", "docs"],
-  };
-}
-
-function useLater(value: string, delay: number) {
-  const [later, setLater] = useState(value);
-  useEffect(() => {
-    const timer = setTimeout(() => setLater(value), delay);
-    return () => clearTimeout(timer);
-  }, [value, delay]);
-  return later;
-}
-
-/** Marks the part of a result that matched. */
-function Highlight({ text, part }: { text: string; part: string }): ReactNode {
-  const at = part ? text.toLowerCase().indexOf(part.toLowerCase()) : -1;
-  if (at < 0) return text;
-  return (
-    <>
-      {text.slice(0, at)}
-      <mark className="rounded-[2px] bg-accent-soft text-accent">{text.slice(at, at + part.length)}</mark>
-      {text.slice(at + part.length)}
-    </>
-  );
-}
-
-function SearchDialog({ onClose }: { onClose: () => void }) {
-  const t = useT();
-  const places = getPlaces(t);
-  const navigate = useNavigate();
-  const client = useQueryClient();
-  const [text, setText] = useState("");
-  const [at, setAt] = useState(0);
-  const dialog = useRef<HTMLDialogElement>(null);
-  const input = useRef<HTMLInputElement>(null);
-  const list = useRef<HTMLDivElement>(null);
-  const query = useLater(text.trim(), 150);
-  const hits = useQuery({
-    queryKey: ["search", query],
-    queryFn: () => api<SearchHit[]>("GET", `/search?q=${encodeURIComponent(query)}`),
-    enabled: !!query,
-    placeholderData: (previous) => (query ? previous : undefined),
-  });
-  const found = query ? (hits.data ?? []) : [];
-
-  useEffect(() => {
-    dialog.current?.showModal();
-    input.current?.focus();
-  }, []);
-
-  const go = (hit: SearchHit | undefined) => {
-    if (!hit) return;
-    client.removeQueries({ queryKey: ["search"] });
-    onClose();
-    if (hit.entity === "doc" && hit.project_id) {
-      void navigate(`/projects/${hit.project_id}?tab=docs&doc=${hit.id}`);
-      return;
-    }
-    void navigate(`${places[hit.entity]?.[1] ?? "/"}${hit.id}`);
-  };
-
-  return (
-    <dialog
-      ref={dialog}
-      aria-label={t("Tìm kiếm", "Search")}
-      onClose={onClose}
-      onMouseDown={(event) => event.target === event.currentTarget && dialog.current?.close()}
-      className="sheet sheet--cmd"
-    >
-      <div className="cmd-shell" onMouseDown={(event) => event.stopPropagation()}>
-        <div className="cmd-head">
-          <Icon name="search" size={17} className="cmd-head__icon" />
-          <input
-            ref={input}
-            className="cmd-input"
-            type="text"
-            role="combobox"
-            aria-expanded={found.length > 0}
-            aria-controls="search-results"
-            aria-activedescendant={found[at] ? `hit-${at}` : undefined}
-            aria-label={t("Tìm tên, IP, VMID, dự án, owner", "Search name, IP, VMID, project, owner")}
-            placeholder={t("Tìm server, IP, VMID, dự án, owner…", "Search servers, IP, VMID, project, owner…")}
-            value={text}
-            onChange={(event) => {
-              setText(event.target.value);
-              setAt(0);
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                go(found[at]);
-                return;
-              }
-              const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
-              if (!step || !found.length) return;
-              event.preventDefault();
-              const next = (at + step + found.length) % found.length;
-              setAt(next);
-              list.current?.querySelector(`#hit-${next}`)?.scrollIntoView({ block: "nearest" });
-            }}
-          />
-          {text && (
-            <button
-              type="button"
-              className="cmd-clear"
-              aria-label={t("Xóa từ khóa", "Clear query")}
-              onClick={() => {
-                setText("");
-                setAt(0);
-                input.current?.focus();
-              }}
-            >
-              <Icon name="close" size={14} />
-            </button>
-          )}
-          <button type="button" className="cmd-esc" onClick={() => dialog.current?.close()}>
-            ESC
-          </button>
-        </div>
-
-        <div id="search-results" ref={list} role="listbox" aria-label={t("Kết quả", "Results")} className="cmd-body scroll-hover">
-          {found.map((hit, index) => (
-            <div key={hit.id}>
-              {found[index - 1]?.entity !== hit.entity && (
-                <div className="cmd-group">{places[hit.entity]?.[0]}</div>
-              )}
-              <div
-                id={`hit-${index}`}
-                role="option"
-                aria-selected={index === at}
-                className={`cmd-item ${index === at ? "is-active" : ""}`}
-                onMouseEnter={() => setAt(index)}
-                onClick={() => go(hit)}
-              >
-                <span className="cmd-item__icon">
-                  <Icon name={places[hit.entity]?.[2] ?? "search"} size={15} />
-                </span>
-                <span className="cmd-item__name">
-                  <Highlight text={hit.name} part={query} />
-                </span>
-                <span className="cmd-item__detail">
-                  <Highlight text={hit.detail} part={query} />
-                </span>
-              </div>
-            </div>
-          ))}
-          {!query && (
-            <div className="cmd-empty">
-              <p>{t("Gõ tên server, địa chỉ IP, VMID, mã dự án hoặc người phụ trách.", "Type a server name, IP address, VMID, project code, or owner.")}</p>
-            </div>
-          )}
-          {query && hits.isFetching && !found.length && (
-            <div className="cmd-empty">
-              <p>{t("Đang tìm kiếm…", "Searching…")}</p>
-            </div>
-          )}
-          {query && hits.isSuccess && !found.length && (
-            <div className="cmd-empty">
-              <p className="text-text font-medium">{t(`Không tìm thấy "${query}"`, `No results for "${query}"`)}</p>
-              <p>{t("Thử từ khóa ngắn hơn hoặc kiểm tra lại IP / VMID.", "Try fewer characters or check the IP / VMID.")}</p>
-            </div>
-          )}
-        </div>
-
-        <div className="cmd-foot">
-          <span>
-            <kbd className="cmd-kbd">↑</kbd> <kbd className="cmd-kbd">↓</kbd> {t("Chọn", "Navigate")}
-          </span>
-          <span>
-            <kbd className="cmd-kbd">↵</kbd> {t("Mở", "Open")}
-          </span>
-          <span className="ml-auto">
-            <kbd className="cmd-kbd">ESC</kbd> {t("Đóng", "Close")}
-          </span>
-        </div>
-      </div>
-    </dialog>
   );
 }
 

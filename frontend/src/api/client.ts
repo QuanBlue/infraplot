@@ -20,14 +20,27 @@ const offline = (): ErrorBody => ({
   field: null,
 });
 
+let waitingDeletes: () => Promise<void> | undefined = () => undefined;
+/** Set once by components/undoDelete.ts, which holds deletes back while they can be undone. */
+export const holdDeletes = (flush: typeof waitingDeletes) => {
+  waitingDeletes = flush;
+};
+/** Sends deletes that are still waiting. Every write below does this first; call it before a raw fetch that writes. */
+export const flushDeletes = () => waitingDeletes();
+
 async function send(method: string, path: string, body?: BodyInit, type?: string) {
+  const waiting = method === "GET" ? undefined : flushDeletes();
+  if (waiting) await waiting;
+  return request(method, path, { headers: type ? { "Content-Type": type } : undefined, body });
+}
+
+/** Sends one held-back delete. It outlives the page, so closing the tab does not drop it. */
+export const deleteNow = (path: string) => request("DELETE", path, { keepalive: true });
+
+async function request(method: string, path: string, init: RequestInit) {
   let response: Response;
   try {
-    response = await fetch(`/api/v1${path}`, {
-      method,
-      headers: type ? { "Content-Type": type } : undefined,
-      body,
-    });
+    response = await fetch(`/api/v1${path}`, { method, ...init });
   } catch {
     throw new ApiError(0, offline());
   }

@@ -73,6 +73,7 @@ impl Dataset {
                 ("bo", "BO hạ tầng"),
                 ("app_bo", "BO ứng dụng"),
                 ("deploy_dev", "Dev triển khai"),
+                ("project_dev", "Dev dự án"),
                 ("servers", "Số server"),
                 ("domains", "Số tên miền"),
                 ("maps", "Số sơ đồ"),
@@ -303,7 +304,7 @@ impl Dataset {
             }
             Self::Projects => {
                 "SELECT to_jsonb(rec) FROM (SELECT p.*, o.name AS owner, b.name AS bo, pm.name AS pm,
-                        ab.name AS app_bo, dd.name AS deploy_dev,
+                        ab.name AS app_bo, dd.name AS deploy_dev, pd.name AS project_dev,
                         (SELECT count(*) FROM servers s WHERE s.project_id = p.id AND s.status <> 'retired') AS servers,
                         (SELECT count(*) FROM domains d WHERE d.project_id = p.id AND d.kind = 'domain') AS domains,
                         (SELECT count(*) FROM maps WHERE project_id = p.id AND NOT archived) AS maps
@@ -313,6 +314,7 @@ impl Dataset {
                  LEFT JOIN contacts pm ON pm.id = p.pm_id
                  LEFT JOIN contacts ab ON ab.id = p.app_bo_id
                  LEFT JOIN contacts dd ON dd.id = p.deploy_dev_id
+                 LEFT JOIN contacts pd ON pd.id = p.project_dev_id
                  WHERE p.deleted_at IS NULL
                    AND ($1 OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = $2))
                    AND $3 IS NOT NULL) rec"
@@ -355,13 +357,14 @@ impl Dataset {
                     'owner_id',coalesce(s.owner_id,a.holder_id,v.assignee_contact_id),'bo_id',s.bo_id,
                     'owner_user_id',v.assignee_user_id,
                     'owner_inactive',CASE WHEN NOT o.active THEN o.name END,
-                    'bo_inactive',CASE WHEN NOT b.active THEN b.name END)
+                    'bo_inactive',CASE WHEN NOT b.active THEN b.name END,'cert_source',c.cert_source)
                  FROM issue_rows i
                  LEFT JOIN servers s ON i.entity='server' AND s.id=i.id
                  LEFT JOIN assets a ON i.entity='asset' AND a.id=i.id
                  LEFT JOIN contacts o ON o.id=s.owner_id
                  LEFT JOIN contacts b ON b.id=s.bo_id
                  LEFT JOIN vulnerabilities v ON i.entity='vulnerability' AND v.id=i.id
+                 LEFT JOIN domain_rows c ON i.issue='cert_expiring' AND c.id=i.id
                  WHERE CASE WHEN i.entity='asset' THEN $3
                     WHEN i.entity='vulnerability' THEN $4 OR v.assignee_user_id=$2
                       OR v.assignee_contact_id=ANY($5)
@@ -396,6 +399,7 @@ impl Dataset {
                         ("bo_id", "bo"),
                         ("app_bo_id", "app_bo"),
                         ("deploy_dev_id", "deploy_dev"),
+                        ("project_dev_id", "project_dev"),
                     ] {
                         if let Some(cid) = row
                             .get(id_key)
@@ -473,6 +477,13 @@ impl Dataset {
                     let id = map.get("id").and_then(Value::as_str).unwrap_or("").to_owned();
                     let project_id =
                         map.get("project_id").and_then(Value::as_str).map(str::to_owned);
+                    // A date read from an uploaded file stays with those who may open the file.
+                    let project = project_id.as_deref().and_then(|id| id.parse().ok());
+                    if map.remove("cert_source").is_some_and(|source| source == "file")
+                        && !user.can_access_domain_files(project)
+                    {
+                        continue;
+                    }
                     let owner_id = map.get("owner_id").and_then(Value::as_str).map(str::to_owned);
                     let bo_id = map.get("bo_id").and_then(Value::as_str).map(str::to_owned);
 

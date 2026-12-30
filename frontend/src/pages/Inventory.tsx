@@ -102,7 +102,7 @@ export function Inventory() {
         value={query}
         onChange={(event) => setQuery(event.target.value)}
       />
-      <Loaded query={items}>
+      <Loaded query={items} skeleton="table">
         {() =>
           shown.length ? (
             <div className="overflow-x-auto">

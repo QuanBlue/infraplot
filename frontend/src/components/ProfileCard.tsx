@@ -253,6 +253,7 @@ function Related({ profile: p, close }: { profile: Profile; close: () => void })
     pm: "PM",
     infra_bo: t("BO hạ tầng", "Infra BO"),
     app_bo: t("BO ứng dụng", "App BO"),
+    project_dev: t("Dev dự án", "Project dev"),
     deploy_dev: t("Dev triển khai", "Deploy dev"),
   };
   const items: [Section, string, number][] = [

@@ -119,7 +119,7 @@ fn clean(input: &mut FirewallInput) -> ApiResult<()> {
     Ok(())
 }
 
-fn can_edit(user: &User, project_id: Option<Uuid>) -> bool {
+pub(crate) fn can_edit(user: &User, project_id: Option<Uuid>) -> bool {
     match project_id {
         Some(pid) => user.can_edit_project_servers(pid) || user.can(Permission::NetworksEdit),
         None => user.can(Permission::NetworksEdit) || user.can(Permission::ServersEdit),

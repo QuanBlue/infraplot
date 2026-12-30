@@ -3,7 +3,8 @@ import { api } from "../api/client";
 import { type Saved, useRefresh } from "../api/queries";
 import { useT } from "../lib/i18n";
 import { toast } from "./toast";
-import { ActionButton, Button, Dialog, Form } from "./ui";
+import { Button, Dialog, Form } from "./ui";
+import { useUndoDelete } from "./undoDelete";
 
 /** Create, change and delete for the simple lists, which all share one API shape. */
 export function RecordDialog<T extends object>({
@@ -23,11 +24,8 @@ export function RecordDialog<T extends object>({
 }) {
   const t = useT();
   const refresh = useRefresh();
-  const done = async (text: string) => {
-    await refresh();
-    toast(text);
-    onClose();
-  };
+  const remove = useUndoDelete();
+  const { name, cidr } = (record ?? {}) as { name?: string; cidr?: string };
   return (
     <Dialog title={title} onClose={onClose}>
       <Form
@@ -37,23 +35,24 @@ export function RecordDialog<T extends object>({
           const input = toInput(values);
           if (record) await api("PATCH", `/${path}/${record.id}`, { ...input, version: record.version });
           else await api("POST", `/${path}`, input);
-          await done(t("Đã lưu", "Saved"));
+          await refresh();
+          toast(t("Đã lưu", "Saved"));
+          onClose();
         }}
       >
         {children}
       </Form>
       {record && (
         <div className="border-t border-border pt-3.5">
-          <ActionButton
+          <Button
             variant="danger"
-            ask={t("Xóa hẳn mục này?", "Permanently delete this item?")}
-            action={async () => {
-              await api("DELETE", `/${path}/${record.id}?version=${record.version}`);
-              await done(t("Đã xóa", "Deleted"));
+            onClick={() => {
+              remove({ id: record.id, path: `/${path}/${record.id}?version=${record.version}`, name: name || cidr || t("mục này", "this item") });
+              onClose();
             }}
           >
             {t("Xóa", "Delete")}
-          </ActionButton>
+          </Button>
         </div>
       )}
     </Dialog>

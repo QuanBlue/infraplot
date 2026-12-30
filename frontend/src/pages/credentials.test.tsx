@@ -9,6 +9,7 @@ import { MeContext } from "../me";
 import { DomainDetailPanel } from "./Domains";
 import { Overview } from "./Overview";
 import { ProjectDetail } from "./ProjectDetail";
+import { Projects } from "./Projects";
 import { Users } from "./Users";
 import { Reports } from "./Reports";
 import { ServerDetail } from "./ServerDetail";
@@ -353,4 +354,133 @@ test("restricted server edit omits access from PATCH payload so server-side role
   const patch = fetch.mock.calls.find(([, init]) => init.method === "PATCH");
   const payload = JSON.parse(String(patch?.[1].body)) as Record<string, unknown>;
   expect(payload).not.toHaveProperty("access");
+});
+
+test("ServerForm blocks dirty navigation and releases it after saving", async () => {
+  const { client, fetch, render, box } = setup();
+  const original = HTMLDialogElement.prototype.showModal;
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  onTestFinished(() => { HTMLDialogElement.prototype.showModal = original; });
+  const detail = {
+    server: {
+      id: "s", name: "Web", version: 1, project_id: "owned", vmid: "", role_id: "r", source_id: "source",
+      status: "active", environment: "production", access: "VPN", note: "", os: "",
+    },
+    ips: [{ address: "10.0.0.1", network_id: "n" }], ports: [], depends_on: [],
+  };
+  client.setQueryData(["servers", "s"], detail);
+  fetch.mockImplementation(async (url) => Response.json(url === "/api/v1/servers/s" ? detail : []));
+  const router = createMemoryRouter([
+    { path: "/servers/:id/edit", element: <ServerForm /> },
+    { path: "/servers/:id", element: <p>Saved</p> },
+    { path: "/projects", element: <p>Projects</p> },
+  ], { initialEntries: ["/servers/s/edit"] });
+  render(<RouterProvider router={router} />, viewer, null);
+  const name = box.querySelector<HTMLInputElement>('[name="name"]')!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "Changed");
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => { await router.navigate("/projects"); });
+  expect(router.state.location.pathname).toBe("/servers/s/edit");
+  act(() => Array.from(box.querySelectorAll<HTMLButtonElement>("dialog button")).find((el) => el.textContent === "Stay")!.click());
+  expect(name.value).toBe("Changed");
+  await act(async () => box.querySelector("form")!.requestSubmit());
+  expect(router.state.location.pathname).toBe("/servers/s");
+  expect(box.querySelector("dialog")).toBeNull();
+});
+
+function tableSetup() {
+  const setupResult = setup();
+  const { box } = setupResult;
+  const original = HTMLDialogElement.prototype.showModal;
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  onTestFinished(() => { HTMLDialogElement.prototype.showModal = original; });
+  const type = async (selector: string, text: string) => {
+    const field = box.querySelector<HTMLInputElement>(selector)!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, text);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  const click = async (name: string) => {
+    const button = Array.from(box.querySelectorAll("button")).find(b => b.getAttribute("aria-label") === name || b.textContent === name);
+    expect(button, name).toBeDefined();
+    await act(async () => button!.click());
+  };
+  return { ...setupResult, type, click };
+}
+
+test("account filters replace history, keep foreign keys and preserve a dirty editor until real navigation", async () => {
+  const { client, render, box, type, click } = tableSetup();
+  client.setQueryData(["users"], [{
+    ...viewer.user, id: "target", role: "user", active: true, last_login_at: null, project_ids: [],
+  }]);
+  const router = createMemoryRouter([{ path: "/", element: <Users /> }, { path: "/away", element: null }], {
+    initialEntries: ["/away", "/?tab=outer&id=42&users.role=bad&users.sort=name.sideways&users.page=2&users.size=-1&users.no2fa=bad"],
+  });
+  render(<RouterProvider router={router} />, viewer, null);
+  expect(box.querySelector('[aria-sort="ascending"]')).toBeNull();
+  await act(async () => box.querySelector<HTMLElement>("tbody tr")!.click());
+  await click("Edit");
+  await type("#acc-name", "Draft");
+  await type('[type="search"]', "No match");
+  expect(router.state.location.search).toBe("?tab=outer&id=42&users.q=No+match");
+  expect(box.querySelector("dialog")).toBeNull();
+  expect(box.querySelector<HTMLInputElement>("#acc-name")?.value).toBe("Draft");
+  await act(async () => { await router.navigate(-1); });
+  expect(box.querySelector("dialog")?.textContent).toContain("Unsaved changes");
+  await click("Stay");
+  expect(box.querySelector<HTMLInputElement>("#acc-name")?.value).toBe("Draft");
+  await click("Permissions");
+  await click("Discard");
+  expect(router.state.location.search).toContain("users.tab=groups");
+  await act(async () => { await router.navigate(-1); });
+  expect(box.querySelector<HTMLInputElement>('[type="search"]')?.value).toBe("No match");
+});
+
+test("grouped project columns, density and saved filters survive a remount and are private to each user", async () => {
+  const { client, render, box, type, click } = tableSetup();
+  const key = "infraplot-table-v1-projects-viewer";
+  localStorage.setItem(key, "{broken");
+  onTestFinished(() => localStorage.removeItem(key));
+  client.setQueryData(["projects"], [{ id: "a", name: "Alpha", code: "A", category: "Team", archived: false, updated_at: "2026-01-01" }]);
+  const path = "/?projects.q=Alpha&projects.sort=code.desc&tab=outer";
+  render(<Projects />, viewer, path);
+  const span = () => box.querySelector("td[colspan]")?.getAttribute("colspan");
+  expect(span()).toBe("10");
+  expect(box.querySelector('[aria-sort="descending"]')?.textContent).toBe("Code");
+  await click("Table options");
+  await act(async () => box.querySelector<HTMLInputElement>('dialog input[type="checkbox"]')!.click());
+  expect(span()).toBe("9");
+  expect(box.querySelectorAll("thead th")).toHaveLength(9);
+  expect(box.querySelector("thead")?.textContent).not.toContain("Code");
+  await click("Compact");
+  await type('[aria-label="Filter name"]', "Alpha team");
+  await click("Save filters");
+  await type('[aria-label="Filter name"]', " alpha TEAM ");
+  expect(box.querySelector('[role="alert"]')?.textContent).toContain("already exists");
+  await click("Rename Alpha team");
+  await type('[aria-label="Filter name"]', "Team A");
+  await click("Save name");
+  await click("Close");
+  render(null);
+  render(<Projects />, { ...viewer, user: { ...viewer.user, id: "other" } });
+  expect(span()).toBe("10");
+  expect(box.querySelector("table.dense-rows")).toBeNull();
+  await click("Table options");
+  expect(box.querySelector("dialog")?.textContent).not.toContain("Team A");
+  render(null);
+  render(<Projects />);
+  expect(span()).toBe("9");
+  expect(box.querySelector("table.dense-rows")).toBeTruthy();
+  await click("Table options");
+  await click("Reset to default");
+  await click("Team A");
+  expect(span()).toBe("10");
+  expect(box.querySelector<HTMLInputElement>('[type="search"]')?.value).toBe("Alpha");
+  expect(box.querySelector('[aria-sort="descending"]')?.textContent).toBe("Code");
+  await click("Table options");
+  await click("Delete Team A");
+  expect(box.querySelector("dialog")?.textContent).not.toContain("Team A");
 });

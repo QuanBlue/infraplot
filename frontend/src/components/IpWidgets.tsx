@@ -12,7 +12,8 @@ import { Icon } from "./Icon";
 import { Picker } from "./Picker";
 import { RecordDialog } from "./RecordDialog";
 import { toast } from "./toast";
-import { ActionButton, Button, CopyButton, Dialog, Dropdown, Field, Form, Pagination, Row, SelectField, SortTh, Status, usePagination, useSort } from "./ui";
+import { Button, CopyButton, Dialog, Dropdown, Field, Form, Pagination, Row, SelectField, SortTh, Status, usePagination, useSort } from "./ui";
+import { useUndoDelete } from "./undoDelete";
 
 /** Larger ranges are listed instead of drawn cell by cell. */
 const MAX_CELLS = 1022;
@@ -59,6 +60,7 @@ export function IpAddresses({
   const [scope] = useProjectScope();
   const servers = useServers();
   const refresh = useRefresh();
+  const release = useUndoDelete();
   const [selected, setSelected] = useState("");
   const [reserving, setReserving] = useState(false);
   const [assigningStaff, setAssigningStaff] = useState(false);
@@ -255,17 +257,13 @@ export function IpAddresses({
                         </Link>
                       )}
                       {(ip.used_by === "reserved" || ip.used_by === "contact") && editable && (
-                        <ActionButton
+                        <Button
                           className="w-full justify-center"
                           variant={isInactiveStaffIp(ip) ? "danger" : undefined}
-                          action={async () => {
-                            await api("DELETE", `/ips/${ip.id}`);
-                            await refresh();
-                            toast(t(`${ip.address} đã trống lại`, `${ip.address} is available again`));
-                          }}
+                          onClick={() => release({ id: ip.id, path: `/ips/${ip.id}`, name: `IP ${ip.address}`, release: true })}
                         >
                           {ip.used_by === "contact" ? t("Thu hồi IP", "Release IP") : t("Bỏ giữ chỗ", "Release reservation")}
-                        </ActionButton>
+                        </Button>
                       )}
                     </>
                   ) : (
@@ -301,7 +299,7 @@ export function IpAddresses({
         <Dialog title={t(`Giữ chỗ ${selected}`, `Reserve ${selected}`)} onClose={() => setReserving(false)}>
           <Form
             submit={t("Giữ chỗ", "Reserve")}
-            actions={<Button onClick={() => setReserving(false)}>{t("Hủy", "Cancel")}</Button>}
+            actions={<Button dialogCancel>{t("Hủy", "Cancel")}</Button>}
             onSubmit={async ({ note = "" }) => {
               await api("POST", "/ips", { network_id: prefix.network_id, address: selected, note });
               await refresh();
@@ -570,7 +568,7 @@ export function PrefixDialog({
 
 export function IpTable({ ips, editable = false }: { ips: IpRow[]; editable?: boolean }) {
   const t = useT();
-  const refresh = useRefresh();
+  const release = useUndoDelete();
   const { sorted, sort, toggle: toggleSort } = useSort(
     ips,
     (ip, key: "address" | "used" | "project" | "note") => {
@@ -623,17 +621,13 @@ export function IpTable({ ips, editable = false }: { ips: IpRow[]; editable?: bo
                 {editable && (
                   <td className="text-right">
                     {(ip.used_by === "reserved" || ip.used_by === "contact") && (
-                      <ActionButton
+                      <Button
                         small
                         variant="quiet"
-                        action={async () => {
-                          await api("DELETE", `/ips/${ip.id}`);
-                          await refresh();
-                          toast(t(`Đã thu hồi ${ip.address}`, `Released ${ip.address}`));
-                        }}
+                        onClick={() => release({ id: ip.id, path: `/ips/${ip.id}`, name: `IP ${ip.address}`, release: true })}
                       >
                         {t("Thu hồi", "Release")}
-                      </ActionButton>
+                      </Button>
                     )}
                   </td>
                 )}

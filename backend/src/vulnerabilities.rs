@@ -1402,16 +1402,10 @@ async fn commit(
 }
 
 #[cfg(test)]
-#[path = "../tests/common/mod.rs"]
-mod common;
-
-#[cfg(test)]
 mod tests {
-    use super::{
-        common::{App, id},
-        *,
-    };
+    use super::*;
     use crate::TwoFactorPolicy;
+    use crate::common::{App, id};
     use axum::http::StatusCode;
     use sqlx::PgPool;
 

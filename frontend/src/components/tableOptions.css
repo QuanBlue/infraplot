@@ -1,0 +1,16 @@
+.table.dense-rows tbody tr > :is(td, th) {
+  height: 30px;
+  padding-block: 2px !important;
+}
+/* Fewer columns need less room, so the table can be narrower before it scrolls sideways. */
+.table.fewer-columns {
+  min-width: calc((var(--shown-columns) + 1) * var(--column-room, 113px));
+}
+.table.server-table.fewer-columns {
+  min-width: 0;
+}
+/* Text columns take the space hidden ones leave. Without this, checkbox and action columns would stretch. */
+.table.fewer-columns thead th.col-flex,
+.table.fewer-columns:not(:has(thead th.col-flex)) thead th:first-child {
+  width: auto;
+}

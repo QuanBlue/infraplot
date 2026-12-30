@@ -5,7 +5,8 @@ import type { Attachment } from "../api/types";
 import { date, fileSize } from "../lib/format";
 import { useI18n } from "../lib/i18n";
 import { attachmentCategories } from "../lib/labels";
-import { ActionButton, Button, Dropdown, ErrorMessage } from "./ui";
+import { Button, Dropdown, ErrorMessage } from "./ui";
+import { useKept, useUndoDelete } from "./undoDelete";
 
 export function Attachments({ parent, editable, showCategory }: {
   parent: `server_id=${string}` | `asset_id=${string}` | `vulnerability_id=${string}`;
@@ -17,10 +18,11 @@ export function Attachments({ parent, editable, showCategory }: {
   const [category, setCategory] = useState("general");
   const input = useRef<HTMLInputElement>(null);
   const client = useQueryClient();
-  const files = useQuery({
+  const files = useKept(useQuery({
     queryKey: ["attachments", parent],
     queryFn: () => api<Attachment[]>("GET", `/attachments?${parent}`),
-  });
+  }));
+  const remove = useUndoDelete();
   const [error, setError] = useState<unknown>(null);
   const [sending, setSending] = useState("");
   const refreshFiles = () => {
@@ -89,17 +91,14 @@ export function Attachments({ parent, editable, showCategory }: {
             {fileSize(file.size)}, {date(file.created_at)}
           </span>
           {editable && (
-            <ActionButton
+            <Button
               small
               variant="quiet"
-              ask={t(`Xóa ${file.name}?`, `Delete ${file.name}?`)}
-              action={async () => {
-                await api("DELETE", `/attachments/${file.id}`);
-                await refreshFiles();
-              }}
+              aria-label={t(`Xóa ${file.name}`, `Delete ${file.name}`)}
+              onClick={() => remove({ id: file.id, path: `/attachments/${file.id}`, name: file.name })}
             >
               {t("Xóa", "Delete")}
-            </ActionButton>
+            </Button>
           )}
         </div>
       ))}

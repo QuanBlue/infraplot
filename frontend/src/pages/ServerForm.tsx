@@ -19,7 +19,8 @@ import { Picker } from "../components/Picker";
 import { serverRoleIcon, useServer } from "../components/ServerPanel";
 import { ServiceTagsInput } from "../components/ServiceTagsInput";
 import { toast } from "../components/toast";
-import { Breadcrumb, Button, Dropdown, ErrorMessage, Field, FormError, IconButton, Loaded, Panel, SelectField, Status, TextField, useField } from "../components/ui";
+import { Breadcrumb, Button, Dropdown, ErrorMessage, Field, FormError, IconButton, Loaded, Panel, SelectField, Status, TextField, useField, useUnsavedGuard } from "../components/ui";
+import { useKept } from "../components/undoDelete";
 import { MAX_BANDWIDTH_MBPS, formatBandwidthMbps, parseBandwidthToMbps } from "../lib/bandwidth";
 import { useI18n, useT } from "../lib/i18n";
 import { contains, range } from "../lib/ip";
@@ -259,6 +260,7 @@ function Editor({ id, source, initial }: { id?: string; source?: ReturnType<type
     const access = canReadSource ? initial.access : "";
     return { ...initial, access: id && !access ? undefined : access };
   });
+  const [baseline, setBaseline] = useState(draft);
   // The API decides whether the server can move. Never expose a restricted source via the destination.
   const showAccess = (!id || canReadSource) && canEditSecrets(draft.project_id);
   const sourceChanged = source?.data && source.data.server.project_id !== projectId;
@@ -269,6 +271,7 @@ function Editor({ id, source, initial }: { id?: string; source?: ReturnType<type
     if (!id) return;
     if (!canReadSource) {
       setAccessFailed(false);
+      setBaseline((now) => now.access === undefined ? now : { ...now, access: undefined });
       setDraft((now) => now.access === undefined ? now : { ...now, access: undefined });
       return;
     }
@@ -276,6 +279,7 @@ function Editor({ id, source, initial }: { id?: string; source?: ReturnType<type
     let cancelled = false;
     void refetch({ throwOnError: true }).then(({ data }) => {
       if (cancelled || data?.server.project_id !== projectId) return;
+      setBaseline((now) => ({ ...now, access: data.server.access }));
       setDraft((now) => ({ ...now, access: data.server.access }));
     }).catch(() => {
       if (!cancelled) setAccessFailed(true);
@@ -285,9 +289,13 @@ function Editor({ id, source, initial }: { id?: string; source?: ReturnType<type
   const [bandwidth, setBandwidth] = useState(() => initialBandwidth(initial));
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
-  const [dirty, setDirty] = useState(false);
+  const [savedBandwidth, setSavedBandwidth] = useState(bandwidth);
+  const dirty = JSON.stringify(draft) !== JSON.stringify(baseline) || JSON.stringify(bandwidth) !== JSON.stringify(savedBandwidth);
   const [prefix, setPrefix] = useState("");
-  const [section, setSection] = useState<"general" | "network" | "specs" | "deps">("general");
+  const [params] = useSearchParams();
+  const [section, setSection] = useState<"general" | "network" | "specs" | "deps">(
+    () => (["network", "specs", "deps"] as const).find((key) => key === params.get("section")) ?? "general",
+  );
 
   const projects = useProjects();
   const roles = useCatalog("server_role");
@@ -296,25 +304,24 @@ function Editor({ id, source, initial }: { id?: string; source?: ReturnType<type
   const networks = useNetworks();
   const prefixes = usePrefixes();
   const servers = useServers();
-  const projectVpcs = useQuery({
+  const projectVpcs = useKept(useQuery({
     queryKey: ["project-vpcs", draft.project_id],
     queryFn: () => api<ProjectVpc[]>("GET", `/projects/${draft.project_id}/vpcs`),
     enabled: !!draft.project_id,
-  });
-  const projectSgs = useQuery({
+  }));
+  const projectSgs = useKept(useQuery({
     queryKey: ["project-sgs", draft.project_id],
     queryFn: () => api<ProjectSecurityGroup[]>("GET", `/projects/${draft.project_id}/security-groups`),
     enabled: !!draft.project_id,
-  });
-  const projectServerGroups = useQuery({
+  }));
+  const projectServerGroups = useKept(useQuery({
     queryKey: ["project-server-groups", draft.project_id],
     queryFn: () => api<ProjectServerGroup[]>("GET", `/projects/${draft.project_id}/server-groups`),
     enabled: !!draft.project_id,
-  });
+  }));
 
   const change = (part: Partial<Draft>) => {
     setDraft((now) => ({ ...now, ...part }));
-    setDirty(true);
   };
   const changeBandwidth = (next: BandwidthDraft) => {
     setBandwidth(next);
@@ -341,12 +348,7 @@ function Editor({ id, source, initial }: { id?: string; source?: ReturnType<type
     onChange: (event: { target: { value: string } }) => change({ [key]: event.target.value }),
   });
 
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
+  const { modal, release } = useUnsavedGuard({ dirty });
 
   const cloud = !!sources.data?.find((item) => item.id === draft.source_id)?.cloud;
   const missingBySection = {
@@ -399,12 +401,16 @@ function Editor({ id, source, initial }: { id?: string; source?: ReturnType<type
       const saved = id
         ? await api<ServerDetail>("PATCH", `/servers/${id}`, { ...body, version })
         : await api<ServerDetail>("POST", "/servers", body);
-      setDirty(false);
+      release();
+      setBaseline(draft);
+      setSavedBandwidth(bandwidth);
       await refresh();
       toast(t(`Đã lưu ${saved.server.name}`, `Saved ${saved.server.name}`));
       if (again) {
         // The next server usually shares everything except its name and addresses.
-        setDraft({ ...draft, name: "", vmid: "", elastic_ip: "", elastic_ip_id: "", note: "", depends_on: [], ips: [blankIp(draft.ips[0]?.network_id)] });
+        const next = { ...draft, name: "", vmid: "", elastic_ip: "", elastic_ip_id: "", note: "", depends_on: [], ips: [blankIp(draft.ips[0]?.network_id)] };
+        setDraft(next);
+        setBaseline(next);
         setSection("general");
         form.current?.querySelector<HTMLInputElement>("[name=name]")?.focus();
       } else {
@@ -507,6 +513,7 @@ function Editor({ id, source, initial }: { id?: string; source?: ReturnType<type
 
   return (
     <div className="proj-shell">
+      {modal}
       <Breadcrumb
         items={[
           ...(currentProject
@@ -1306,7 +1313,7 @@ function MultiSelectDropdown({
           )}
         </span>
         {selectedItems.length > 0 && (
-          <span className="proj-count-pill !h-[18px] !min-w-[18px] !px-1.5 !text-[10.5px]">
+          <span className="proj-count-pill !h-[18px] !min-w-[18px] !px-1.5 !text-[11px]">
             {selectedItems.length}
           </span>
         )}

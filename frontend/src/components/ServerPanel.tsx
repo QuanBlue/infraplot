@@ -12,6 +12,7 @@ import { Icon, type IconName } from "./Icon";
 import { ServiceTags } from "./ServiceTagsInput";
 import { toast } from "./toast";
 import { ActionButton, CopyButton, QuickPanel, Row, Status } from "./ui";
+import { useKept } from "./undoDelete";
 
 export function serverRoleIcon(role: string): IconName {
   const r = role.toLowerCase();
@@ -46,7 +47,7 @@ export function ServerStatusLabel({ server, live }: { server: Pick<ServerRow, "s
 }
 
 export const useServer = (id: string | undefined) =>
-  useQuery({ queryKey: ["servers", id], queryFn: () => api<ServerDetail>("GET", `/servers/${id}`), enabled: !!id });
+  useKept(useQuery({ queryKey: ["servers", id], queryFn: () => api<ServerDetail>("GET", `/servers/${id}`), enabled: !!id }));
 
 export function ReviewButton({ server, small }: { server: Pick<ServerRow, "id" | "version">; small?: boolean }) {
   const t = useT();
@@ -84,7 +85,7 @@ export function ServerPanel({ server, issues, onClose }: { server: ServerRow; is
       <div className="flex flex-col gap-2 rounded-lg border border-border bg-subtle p-3">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
-            <span className="block text-[10.5px] font-semibold uppercase tracking-wide text-muted">Primary IP</span>
+            <span className="block text-[11px] font-semibold uppercase tracking-wide text-muted">Primary IP</span>
             <span className="mono text-[16px] font-semibold text-text">{server.primary_ip ?? t("Chưa có IP", "No IP")}</span>
           </div>
           {server.primary_ip && <CopyButton small value={server.primary_ip} />}
@@ -92,7 +93,7 @@ export function ServerPanel({ server, issues, onClose }: { server: ServerRow; is
         {server.vip_ip && (
           <div className="flex items-center justify-between gap-2 border-t border-border pt-2">
             <div className="min-w-0">
-              <span className="block text-[10.5px] font-semibold uppercase tracking-wide text-muted">IP VIP</span>
+              <span className="block text-[11px] font-semibold uppercase tracking-wide text-muted">IP VIP</span>
               <span className="mono text-[13px] font-medium text-text">{server.vip_ip}</span>
             </div>
             <CopyButton small value={server.vip_ip} />
@@ -101,7 +102,7 @@ export function ServerPanel({ server, issues, onClose }: { server: ServerRow; is
         {server.elastic_ip && (
           <div className="flex items-center justify-between gap-2 border-t border-border pt-2">
             <div className="min-w-0">
-              <span className="block text-[10.5px] font-semibold uppercase tracking-wide text-muted">Elastic IP</span>
+              <span className="block text-[11px] font-semibold uppercase tracking-wide text-muted">Elastic IP</span>
               <span className="mono text-[13px] font-medium text-text">{server.elastic_ip}</span>
             </div>
             <CopyButton small value={server.elastic_ip} />
@@ -124,23 +125,23 @@ export function ServerPanel({ server, issues, onClose }: { server: ServerRow; is
       {/* Hardware Bento Mini-Grid */}
       <div className="grid grid-cols-2 gap-2">
         <div className="rounded-md border border-border bg-surface px-2.5 py-2">
-          <div className="text-[10.5px] font-medium uppercase tracking-wide text-muted">CPU</div>
+          <div className="text-[11px] font-medium uppercase tracking-wide text-muted">CPU</div>
           <div className="mono mt-0.5 text-[14px] font-semibold tabular-nums">
             {server.cpu ? `${number(server.cpu)} vCPU` : "—"}
           </div>
         </div>
         <div className="rounded-md border border-border bg-surface px-2.5 py-2">
-          <div className="text-[10.5px] font-medium uppercase tracking-wide text-muted">RAM</div>
+          <div className="text-[11px] font-medium uppercase tracking-wide text-muted">RAM</div>
           <div className="mono mt-0.5 text-[14px] font-semibold tabular-nums">
             {server.ram_gb ? `${number(server.ram_gb)} GB` : "—"}
           </div>
         </div>
         <div className="rounded-md border border-border bg-surface px-2.5 py-2">
-          <div className="text-[10.5px] font-medium uppercase tracking-wide text-muted">{t("Ổ đĩa", "Disk")}</div>
+          <div className="text-[11px] font-medium uppercase tracking-wide text-muted">{t("Ổ đĩa", "Disk")}</div>
           <div className="mono mt-0.5 text-[14px] font-semibold tabular-nums">{formatStorage(server.disk_gb)}</div>
         </div>
         <div className="rounded-md border border-border bg-surface px-2.5 py-2">
-          <div className="text-[10.5px] font-medium uppercase tracking-wide text-muted">{t("Băng thông", "Bandwidth")}</div>
+          <div className="text-[11px] font-medium uppercase tracking-wide text-muted">{t("Băng thông", "Bandwidth")}</div>
           <div className="mono mt-0.5 truncate text-[13.5px] font-semibold">{serverBandwidthLabel(server) || "—"}</div>
         </div>
       </div>

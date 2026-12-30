@@ -74,7 +74,7 @@ export function RequestInbox({ tabs }: { tabs: ReactNode }) {
           {t("Làm mới", "Refresh")}
         </Button>
       </div>
-      <Loaded query={inbox}>
+      <Loaded query={inbox} skeleton="cards">
         {(rows) => {
           const visible = rows.filter((r) => (r.status !== "pending") === history);
           return (

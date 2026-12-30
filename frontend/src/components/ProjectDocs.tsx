@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useSearchParams } from "react-router";
 import { api, upload } from "../api/client";
 import type {
@@ -23,8 +24,30 @@ import { useT } from "../lib/i18n";
 import { MarkdownView, diffLines, sanitizeWikiHtml } from "../lib/markdown";
 import { useMe } from "../me";
 import { Icon } from "./Icon";
+import { Skeleton } from "./Skeleton";
 import { toast } from "./toast";
 import { Button, Dialog, Empty, ErrorMessage, Loading, Status } from "./ui";
+import { useKept, useUndoDelete } from "./undoDelete";
+
+function useDocConfirmation() {
+  const t = useT();
+  const [request, setRequest] = useState<{ message: string; resolve: (confirmed: boolean) => void } | null>(null);
+  const ask = (message: string) => new Promise<boolean>((resolve) => setRequest({ message, resolve }));
+  const finish = (confirmed: boolean) => {
+    setRequest(null);
+    request?.resolve(confirmed);
+  };
+  const confirmation = request && (
+    <Dialog dirty={false} title={t("Xác nhận", "Confirm")} onClose={() => finish(false)}>
+      <p>{request.message}</p>
+      <div className="cluster justify-end">
+        <Button data-autofocus onClick={() => finish(false)}>{t("Hủy", "Cancel")}</Button>
+        <Button variant="danger" onClick={() => finish(true)}>{t("Xác nhận", "Confirm")}</Button>
+      </div>
+    </Dialog>
+  );
+  return { ask, confirmation };
+}
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 const ACCEPTED_FILE_EXTENSIONS =
@@ -119,15 +142,16 @@ export function ProjectDocs({ project }: { project: Project }) {
   const [bindingDialogOpen, setBindingDialogOpen] = useState(false);
   const [createWikiDialogOpen, setCreateWikiDialogOpen] = useState(false);
   const [uploadingFile, setUploadingFile] = useState(false);
-  const [deletingDocId, setDeletingDocId] = useState<string | null>(null);
+  const { ask, confirmation } = useDocConfirmation();
+  const remove = useUndoDelete();
   const [actionError, setActionError] = useState<unknown>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const docsQuery = useQuery({
+  const docsQuery = useKept(useQuery({
     queryKey: ["project-docs", project.id],
     queryFn: () => api<ProjectDocRow[]>("GET", `/projects/${project.id}/docs`),
-  });
+  }));
 
   const bindingQuery = useQuery({
     queryKey: ["project-wikihub", project.id],
@@ -153,11 +177,11 @@ export function ProjectDocs({ project }: { project: Project }) {
     return docs[0]?.id ?? null;
   }, [docs, selectedWikiPageId, urlDocId]);
 
-  const detailQuery = useQuery({
+  const detailQuery = useKept(useQuery({
     queryKey: ["project-doc-detail", selectedInternalId],
     queryFn: () => api<ProjectDocDetail>("GET", `/docs/${selectedInternalId}`),
     enabled: !!selectedInternalId,
-  });
+  }));
 
   const wikiPageDetailQuery = useQuery({
     queryKey: ["project-wikihub-page", project.id, selectedWikiPageId],
@@ -250,39 +274,12 @@ export function ProjectDocs({ project }: { project: Project }) {
     }
   };
 
-  const handleDeleteFile = async (docId: string, file: ProjectDocFile) => {
-    if (!window.confirm(t(`Xóa tệp đính kèm "${file.name}"?`, `Delete attachment "${file.name}"?`))) return;
-    setActionError(null);
-    try {
-      await api("DELETE", `/doc-files/${file.id}`);
-      await client.invalidateQueries({ queryKey: ["project-doc-detail", docId] });
-      await client.invalidateQueries({ queryKey: ["project-docs", project.id] });
-      toast(t("Đã xóa tệp đính kèm", "Attachment deleted"));
-    } catch (err) {
-      setActionError(err);
-    }
-  };
+  const handleDeleteFile = (file: ProjectDocFile) => remove({ id: file.id, path: `/doc-files/${file.id}`, name: file.name });
 
+  // The address keeps pointing at the document, so Undo opens it again.
   const handleDeleteDoc = async (doc: ProjectDocDetail["doc"]) => {
-    if (!window.confirm(t(`Xóa tài liệu "${doc.title}" cùng toàn bộ lịch sử phiên bản và tệp đính kèm?`, `Delete document "${doc.title}" along with all revisions and attachments?`))) {
-      return;
-    }
-    setDeletingDocId(doc.id);
-    setActionError(null);
-    try {
-      await api("DELETE", `/docs/${doc.id}`);
-      if (params.get("doc") === doc.id) {
-        const next = new URLSearchParams(params);
-        next.delete("doc");
-        setParams(next, { replace: true });
-      }
-      await client.invalidateQueries({ queryKey: ["project-docs", project.id] });
-      client.removeQueries({ queryKey: ["project-doc-detail", doc.id] });
-      toast(t("Đã xóa tài liệu vận hành", "Operational doc deleted"));
-    } catch (err) {
-      setActionError(err);
-    } finally {
-      setDeletingDocId(null);
+    if (await ask(t(`Xóa tài liệu "${doc.title}" cùng toàn bộ lịch sử phiên bản và tệp đính kèm?`, `Delete document "${doc.title}" along with all revisions and attachments?`))) {
+      remove({ id: doc.id, path: `/docs/${doc.id}`, name: doc.title });
     }
   };
 
@@ -441,7 +438,7 @@ export function ProjectDocs({ project }: { project: Project }) {
                             </span>
                             {doc.restricted && (
                               <span
-                                className="inline-flex flex-none items-center gap-0.5 rounded bg-warn/15 px-1.5 py-0.5 text-[10px] font-semibold text-warn"
+                                className="inline-flex flex-none items-center gap-0.5 rounded bg-warn/15 px-1.5 py-0.5 text-[11px] font-semibold text-warn"
                                 title={t("Nội bộ Admin / Owner / BO", "Restricted to Admin / Owner / BO")}
                               >
                                 <Icon name="lock" size={10} />
@@ -450,9 +447,9 @@ export function ProjectDocs({ project }: { project: Project }) {
                             )}
                           </div>
                           <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted">
-                            <span className="tag !py-0 !text-[10.5px]">{docCategoryLabel(doc.category, t)}</span>
+                            <span className="tag !py-0 !text-[11px]">{docCategoryLabel(doc.category, t)}</span>
                             <Status tone={statusTone}>{statusLabel}</Status>
-                            {doc.kind === "file" && <span className="tag !py-0 !text-[10.5px]">File</span>}
+                            {doc.kind === "file" && <span className="tag !py-0 !text-[11px]">File</span>}
                             {doc.file_count > 0 && (
                               <span>
                                 · {doc.file_count} {t("tệp", "files")}
@@ -463,7 +460,7 @@ export function ProjectDocs({ project }: { project: Project }) {
                           {doc.excerpt && (
                             <p className="line-clamp-2 text-[11.5px] text-muted">{doc.excerpt}</p>
                           )}
-                          <div className="flex items-center justify-between gap-2 text-[10.5px] text-muted">
+                          <div className="flex items-center justify-between gap-2 text-[11px] text-muted">
                             <span className="truncate">{doc.updated_by}</span>
                             <span className="flex-none">{ago(doc.updated_at)}</span>
                           </div>
@@ -482,7 +479,7 @@ export function ProjectDocs({ project }: { project: Project }) {
                 <div className="flex items-center gap-2">
                   <h2>{binding?.site_name || "WikiHub"}</h2>
                   {wikiBound && (
-                    <span className="proj-code-badge !text-[10.5px]">{binding?.space_key}</span>
+                    <span className="proj-code-badge !text-[11px]">{binding?.space_key}</span>
                   )}
                 </div>
                 {wikiBound && binding?.public_url && (
@@ -514,7 +511,7 @@ export function ProjectDocs({ project }: { project: Project }) {
                   <div className="flex flex-col gap-2">
                     {pinnedWikiPages.length > 0 && (
                       <div className="rounded-lg border border-border/70 bg-subtle/40 p-2">
-                        <div className="mb-1 px-1 text-[10.5px] font-semibold uppercase tracking-wide text-muted">
+                        <div className="mb-1 px-1 text-[11px] font-semibold uppercase tracking-wide text-muted">
                           {t("Trang WikiHub đã ghim", "Pinned WikiHub pages")}
                         </div>
                         <div className="flex flex-col gap-0.5">
@@ -531,7 +528,7 @@ export function ProjectDocs({ project }: { project: Project }) {
                               >
                                 <span className="text-accent">★</span>
                                 <span className="min-w-0 flex-1 truncate">{pin.title}</span>
-                                <span className="mono flex-none text-[10px] text-muted">{pin.space_key}</span>
+                                <span className="mono flex-none text-[11px] text-muted">{pin.space_key}</span>
                               </button>
                             );
                           })}
@@ -590,7 +587,7 @@ export function ProjectDocs({ project }: { project: Project }) {
         <section className="profile-card min-w-0">
           {selectedWikiPageId ? (
             wikiPageDetailQuery.isPending ? (
-              <div className="p-6"><Loading /></div>
+              <div className="p-6"><Skeleton shape="detail" /></div>
             ) : wikiPageDetailQuery.error ? (
               <div className="p-6"><ErrorMessage error={wikiPageDetailQuery.error} /></div>
             ) : wikiPageDetailQuery.data ? (
@@ -601,7 +598,7 @@ export function ProjectDocs({ project }: { project: Project }) {
             ) : null
           ) : selectedInternalId ? (
             detailQuery.isPending ? (
-              <div className="p-6"><Loading /></div>
+              <div className="p-6"><Skeleton shape="detail" /></div>
             ) : detailQuery.error ? (
               <div className="p-6"><ErrorMessage error={detailQuery.error} /></div>
             ) : detailQuery.data ? (
@@ -609,13 +606,12 @@ export function ProjectDocs({ project }: { project: Project }) {
                 detail={detailQuery.data}
                 canEdit={canEdit}
                 uploadingFile={uploadingFile}
-                deleting={deletingDocId === detailQuery.data.doc.id}
                 fileInputRef={fileInputRef}
                 onEdit={() => setEditorMode({ mode: "edit", detail: detailQuery.data })}
                 onOpenHistory={() => setRevisionsDocId(detailQuery.data.doc.id)}
                 onDelete={() => void handleDeleteDoc(detailQuery.data.doc)}
                 onUploadFile={(file) => void handleAttachFile(detailQuery.data.doc.id, file)}
-                onDeleteFile={(file) => void handleDeleteFile(detailQuery.data.doc.id, file)}
+                onDeleteFile={handleDeleteFile}
                 onPreviewFile={(file) => setPreviewFile(file)}
               />
             ) : null
@@ -632,6 +628,7 @@ export function ProjectDocs({ project }: { project: Project }) {
         </section>
       </div>
 
+      {confirmation}
       {/* Create / Edit Internal Doc Dialog */}
       {editorMode && (
         <DocEditorDialog
@@ -640,7 +637,7 @@ export function ProjectDocs({ project }: { project: Project }) {
           categories={allCategories}
           onClose={() => setEditorMode(null)}
           onSaved={(docId) => {
-            setEditorMode(null);
+            flushSync(() => setEditorMode(null));
             void refreshDocs(docId);
           }}
         />
@@ -718,7 +715,7 @@ export function ProjectDocs({ project }: { project: Project }) {
           pages={wikiPagesQuery.data?.pages ?? []}
           onClose={() => setCreateWikiDialogOpen(false)}
           onCreated={(created) => {
-            setCreateWikiDialogOpen(false);
+            flushSync(() => setCreateWikiDialogOpen(false));
             void client.invalidateQueries({ queryKey: ["project-wikihub-pages", project.id] });
             selectWikiPage(created.id);
           }}
@@ -732,7 +729,6 @@ function InternalDocReader({
   detail,
   canEdit,
   uploadingFile,
-  deleting,
   fileInputRef,
   onEdit,
   onOpenHistory,
@@ -744,7 +740,6 @@ function InternalDocReader({
   detail: ProjectDocDetail;
   canEdit: boolean;
   uploadingFile: boolean;
-  deleting: boolean;
   fileInputRef: React.RefObject<HTMLInputElement | null>;
   onEdit: () => void;
   onOpenHistory: () => void;
@@ -804,7 +799,7 @@ function InternalDocReader({
                 <Icon name="edit" size={13} />
                 {t("Chỉnh sửa", "Edit")}
               </Button>
-              <Button small variant="danger" disabled={deleting} onClick={onDelete}>
+              <Button small variant="danger" onClick={onDelete}>
                 <Icon name="trash" size={13} />
                 {t("Xóa", "Delete")}
               </Button>
@@ -1066,6 +1061,10 @@ function DocEditorDialog({
 
   return (
     <Dialog
+      dirty={title !== (initialDoc?.title ?? "") || category !== (initialDoc?.category ?? "runbook") ||
+        tagsText !== (initialDoc?.tags.join(", ") ?? "") || status !== (initialDoc?.status ?? "published") ||
+        pinned !== (initialDoc?.pinned ?? false) || restricted !== (initialDoc?.restricted ?? false) ||
+        content !== (initialDoc?.content ?? "") || !!summary || !!initialFile}
       title={
         isEdit
           ? t("Chỉnh sửa tài liệu vận hành", "Edit operational doc")
@@ -1279,6 +1278,7 @@ function RevisionHistoryDialog({
   const t = useT();
   const [selectedVersion, setSelectedVersion] = useState<number | null>(null);
   const [showDiff, setShowDiff] = useState(true);
+  const { ask, confirmation } = useDocConfirmation();
   const [restoring, setRestoring] = useState(false);
   const [error, setError] = useState<unknown>(null);
 
@@ -1296,7 +1296,7 @@ function RevisionHistoryDialog({
   }, [active, doc.content]);
 
   const restore = async (version: number) => {
-    if (!window.confirm(t(`Khôi phục tài liệu về phiên bản v${version}? Một phiên bản mới sẽ được tạo ra.`, `Restore document to version v${version}? A new revision will be created.`))) {
+    if (!(await ask(t(`Khôi phục tài liệu về phiên bản v${version}? Một phiên bản mới sẽ được tạo ra.`, `Restore document to version v${version}? A new revision will be created.`)))) {
       return;
     }
     setRestoring(true);
@@ -1314,6 +1314,7 @@ function RevisionHistoryDialog({
 
   return (
     <Dialog title={t(`Lịch sử phiên bản — ${doc.title}`, `Revision history — ${doc.title}`)} onClose={onClose} className="!max-w-[960px]">
+      {confirmation}
       <div className="flex flex-col gap-3">
         <ErrorMessage error={query.error ?? error} />
         {query.isPending ? (
@@ -1339,7 +1340,7 @@ function RevisionHistoryDialog({
                       {rev.version === doc.version && <Status tone="ok">{t("Hiện tại", "Current")}</Status>}
                     </div>
                     <div className="truncate text-[11.5px] text-muted">{rev.summary || t("Cập nhật", "Update")}</div>
-                    <div className="text-[10.5px] text-muted">
+                    <div className="text-[11px] text-muted">
                       {rev.edited_by} · {ago(rev.created_at)}
                     </div>
                   </button>
@@ -1478,7 +1479,7 @@ function WikiHubBindingDialog({
   };
 
   return (
-    <Dialog title={t("Liên kết WikiHub Space cho dự án", "Link WikiHub Space to project")} onClose={onClose} className="!max-w-[680px]">
+    <Dialog draft={pinnedPages} title={t("Liên kết WikiHub Space cho dự án", "Link WikiHub Space to project")} onClose={onClose} className="!max-w-[680px]">
       <form className="flex flex-col gap-4" onSubmit={(e) => void save(e)}>
         <ErrorMessage error={spacesQuery.error ?? pagesQuery.error ?? error} />
 

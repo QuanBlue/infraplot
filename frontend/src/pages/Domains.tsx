@@ -1,7 +1,7 @@
 import { useTableOptions } from "../components/TableOptions";
 import { useTableQuery, useTableTab } from "../lib/tableQuery";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { api, upload } from "../api/client";
 import { useDomains, useProjects, useRefresh, useServers } from "../api/queries";
@@ -71,6 +71,11 @@ function isCloudflareDomain(item: DomainRow) {
 function proxyLabel(proxied: boolean) {
   return proxied ? "Proxied" : "DNS only";
 }
+
+const isoToday = () => {
+  const now = new Date();
+  return [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((part) => String(part).padStart(2, "0")).join("-");
+};
 
 export function daysUntil(isoDate: string | null): number | null {
   if (!isoDate) return null;
@@ -712,7 +717,7 @@ async function uploadDomainFiles(domainId: string, files: File[]) {
   const failed: string[] = [];
   for (const file of files) {
     try {
-      if (file.size > 5 * 1024 * 1024 || !file.size) {
+      if (file.size > MAX_FILE || !file.size) {
         failed.push(file.name);
         continue;
       }
@@ -767,7 +772,7 @@ export function DomainCertVault({ domainId, editable, host }: { domainId: string
               type="file"
               multiple
               className="hidden"
-              accept=".crt,.cer,.pem,.key,.pfx,.p12,.ca-bundle,.csr,.der,.jks,.lic,.license,.txt,.zip"
+              accept={FILE_TYPES}
               onChange={(e) => void handleUpload(e.target.files)}
             />
             <Button small disabled={uploading} onClick={() => fileRef.current?.click()}>
@@ -829,6 +834,77 @@ export function DomainCertVault({ domainId, editable, host }: { domainId: string
   );
 }
 
+const FILE_TYPES = ".crt,.cer,.pem,.key,.pfx,.p12,.ca-bundle,.csr,.der,.jks,.lic,.license,.txt,.zip";
+const MAX_FILE = 5 * 1024 * 1024;
+
+function FormSection({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="flex min-w-0 flex-col gap-3 border-t border-border pt-3.5">
+      <h3 className="!text-[12px] font-semibold text-muted">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+/** The input keeps the files, so the form reads them from there. This only lists them and takes drops. */
+function FilePicker({ label, hint, input }: { label: string; hint: string; input: RefObject<HTMLInputElement | null> }) {
+  const t = useT();
+  const [files, setFiles] = useState<File[]>([]);
+  const [over, setOver] = useState(false);
+  const put = (next: File[]) => {
+    const list = new DataTransfer();
+    for (const file of next) list.items.add(file);
+    input.current!.files = list.files;
+    // Tells the dialog there is something to lose, as choosing files does.
+    input.current!.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  return (
+    <div className="form-field">
+      <span className="form-label">{label}</span>
+      <label
+        className={`relative flex min-h-[76px] cursor-pointer items-center gap-3 rounded-lg border border-dashed px-3.5 py-3 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent ${over ? "border-accent bg-accent-soft" : "border-border-strong bg-subtle hover:border-accent"}`}
+        onDragOver={(event) => {
+          event.preventDefault();
+          setOver(true);
+        }}
+        onDragLeave={() => setOver(false)}
+        onDrop={(event) => {
+          event.preventDefault();
+          setOver(false);
+          put([...files, ...event.dataTransfer.files]);
+        }}
+      >
+        <Icon name="upload" size={18} className="flex-none text-muted" />
+        <span className="min-w-0 text-[13px]">
+          <span className="block font-medium">{t("Kéo tệp vào đây hoặc bấm để chọn", "Drop files here or click to choose")}</span>
+          <span className="block text-[12px] font-normal text-muted">{hint}</span>
+        </span>
+        <input
+          ref={input}
+          type="file"
+          multiple
+          accept={FILE_TYPES}
+          aria-label={label}
+          className="sr-only"
+          onChange={(event) => setFiles(Array.from(event.target.files ?? []))}
+        />
+      </label>
+      {files.map((file, index) => (
+        <div key={`${file.name}-${index}`} className="flex items-center gap-2 text-[13px]">
+          <Icon name="lock" size={13} className="flex-none text-muted" />
+          <span className="min-w-0 flex-1 truncate" title={file.name}>{file.name}</span>
+          <span className={`flex-none text-[12px] ${file.size > MAX_FILE ? "text-error" : "text-muted"}`}>
+            {file.size > MAX_FILE ? t("Quá 5 MB, sẽ không tải lên", "Over 5 MB, will not upload") : fileSize(file.size)}
+          </span>
+          <IconButton label={t(`Bỏ ${file.name}`, `Remove ${file.name}`)} onClick={() => put(files.filter((_, at) => at !== index))}>
+            <Icon name="close" size={13} />
+          </IconButton>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function DomainDialog({
   record,
   defaultKind = "domain",
@@ -858,14 +934,25 @@ export function DomainDialog({
   const [autoRenew, setAutoRenew] = useState<boolean>(record?.auto_renew ?? false);
   const [costText, setCostText] = useState(record?.cost != null ? formatDigits(String(record.cost)) : "");
   const [currency, setCurrency] = useState(record?.currency || "VND");
+  const [expires, setExpires] = useState(record?.expires_on ?? "");
+  const left = daysUntil(expires || null);
+  const addYear = () => {
+    const [y, m, d] = (expires || isoToday()).split("-");
+    // 29 February has no match in the next year.
+    setExpires(`${String(Number(y) + 1).padStart(4, "0")}-${m}-${m === "02" && d === "29" ? "28" : d}`);
+  };
 
   const projectServers = (servers.data ?? []).filter((s) => !projectId || s.project_id === projectId);
   const cloudflareDomain = kind === "domain" && isCloudflare(provider);
+  const canFiles = canAccessDomainFiles(projectId || null);
 
   return (
     <Dialog
-      title={record ? t(`Sửa ${record.name}`, `Edit ${record.name}`) : t("Thêm Domain / SSL / Bản quyền", "Add Domain / SSL / License")}
+      title={record ? t(`Sửa ${record.name}`, `Edit ${record.name}`)
+        : kind === "domain" ? t("Thêm tên miền", "Add domain")
+          : kind === "ssl" ? t("Thêm chứng chỉ SSL", "Add SSL certificate") : t("Thêm bản quyền", "Add license")}
       wide
+      draft={[kind, expires]}
       onClose={onClose}
     >
       <Form
@@ -908,56 +995,65 @@ export function DomainDialog({
           onClose();
         }}
       >
-        <div className="form-grid">
-          <div className="form-field">
-            <label>{t("Loại", "Type")}</label>
-            <Dropdown
-              value={kind}
-              options={[
-                { value: "domain", label: t("Tên miền (Domain)", "Domain") },
-                { value: "ssl", label: t("Chứng chỉ SSL", "SSL Certificate") },
-                { value: "license", label: t("Bản quyền (License)", "License") },
-              ]}
-              onChange={(next) => setKind(next as DomainKind)}
-            />
-          </div>
+        <div role="radiogroup" aria-label={t("Loại", "Type")} className="grid grid-cols-3 gap-1 rounded-[10px] bg-subtle p-1">
+          {([
+            ["domain", "globe", t("Tên miền", "Domain")],
+            ["ssl", "lock", t("Chứng chỉ SSL", "SSL certificate")],
+            ["license", "key", t("Bản quyền", "License")],
+          ] as const).map(([value, icon, label]) => (
+            <label
+              key={value}
+              className="relative flex min-h-9 cursor-pointer items-center justify-center gap-2 rounded-lg border border-transparent px-2 py-1.5 text-center text-[13px] font-medium text-muted hover:text-text has-[:checked]:border-border has-[:checked]:bg-surface has-[:checked]:text-text has-[:checked]:shadow-sm has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent"
+            >
+              <input type="radio" name="kind" data-filter value={value} checked={kind === value} onChange={() => setKind(value)} className="sr-only" />
+              <Icon name={icon} size={15} className="flex-none max-[480px]:hidden" />
+              {label}
+            </label>
+          ))}
+        </div>
+
+        <div className={kind === "domain" ? "grid grid-cols-[minmax(0,1fr)_110px_180px] gap-3 max-[640px]:grid-cols-[110px_minmax(0,1fr)] max-[640px]:[&>:first-child]:col-span-2" : "grid"}>
           <Field
-            label={t("Tên miền / Chứng chỉ / License", "Domain / Cert / License name")}
+            label={kind === "domain" ? t("Tên miền", "Domain name") : kind === "ssl" ? t("Tên chứng chỉ", "Certificate name") : t("Tên bản quyền", "License name")}
             name="name"
-            className="mono"
+            className={kind === "license" ? "" : "mono"}
             defaultValue={record?.name}
-            placeholder={kind === "license" ? "VMware vSphere Enterprise" : "api.company.vn / *.company.vn"}
+            placeholder={kind === "license" ? "VMware vSphere Enterprise" : kind === "ssl" ? "*.company.vn" : "api.company.vn"}
             required
             autoFocus
+            data-autofocus
           />
           {kind === "domain" && (
             <>
               <Field
-                label={t("Cổng (Port)", "Port")}
+                label={t("Cổng", "Port")}
                 name="port"
                 type="number"
                 min={1}
                 max={65535}
                 className="mono"
                 defaultValue={record?.port ?? ""}
-                placeholder={t("Tùy chọn, vd: 8443, 9090", "Optional, e.g. 8443, 9090")}
+                placeholder="443"
               />
               <Field
-                label="Subpath"
+                label={t("Đường dẫn con", "Subpath")}
                 name="path"
                 className="mono"
                 defaultValue={record?.path ?? ""}
-                placeholder={t("Tùy chọn, vd: /cms, /api/v1", "Optional, e.g. /cms, /api/v1")}
+                placeholder="/api/v1"
               />
             </>
           )}
+        </div>
+        <div className="form-grid">
           {!fixedProjectId && (
             <div className="form-field">
-              <label>{t("Dự án", "Project")}</label>
+              <label htmlFor="domain-project">{t("Dự án", "Project")}</label>
               <Dropdown
+                id="domain-project"
                 value={projectId}
                 options={[
-                  { value: "", label: canEditShared ? t("Dùng chung / Không gắn dự án", "Shared / No project") : t("Chọn dự án", "Select project") },
+                  { value: "", label: canEditShared ? t("Dùng chung", "Shared") : t("Chọn dự án", "Select project") },
                   ...(projects.data ?? [])
                     .filter((p) => (canEditShared || canEditServers(p.id)) && (!p.archived || p.id === record?.project_id))
                     .map((p) => ({ value: p.id, label: `${p.code} — ${p.name}` })),
@@ -970,8 +1066,9 @@ export function DomainDialog({
             </div>
           )}
           <div className="form-field">
-            <label>{t("Server gắn kèm", "Linked server")}</label>
+            <label htmlFor="domain-server">{t("Server gắn kèm", "Linked server")}</label>
             <Dropdown
+              id="domain-server"
               value={serverId}
               options={[
                 { value: "", label: t("Không chọn", "None") },
@@ -983,88 +1080,118 @@ export function DomainDialog({
               onChange={setServerId}
             />
           </div>
+        </div>
+
+        <FormSection title={kind === "domain" ? "DNS" : t("Nguồn cấp", "Issued by")}>
+          <div className={`grid gap-3 max-[640px]:grid-cols-1 ${kind === "domain" ? "grid-cols-[130px_minmax(0,1fr)_minmax(0,1fr)]" : "grid-cols-2"}`}>
+            {kind === "domain" && (
+              <div className="form-field">
+                <label htmlFor="domain-record-type">{t("Loại bản ghi", "Record type")}</label>
+                <Dropdown
+                  id="domain-record-type"
+                  value={recordType}
+                  options={[
+                    { value: "", label: t("Không chọn", "None") },
+                    ...Object.keys(RECORD_EXAMPLES).map((value) => ({ value, label: value })),
+                  ]}
+                  onChange={setRecordType}
+                />
+              </div>
+            )}
+            <Field
+              label={t("Trỏ tới / Giá trị", "Target / Value")}
+              name="target"
+              className="mono"
+              defaultValue={record?.target}
+              placeholder={kind === "domain" && recordType ? RECORD_EXAMPLES[recordType] : "10.20.20.100"}
+            />
+            <Field
+              label={kind === "domain" ? t("Nhà cung cấp DNS", "DNS provider") : t("Nhà cung cấp / CA", "Provider / CA")}
+              name="provider"
+              list="domain-providers"
+              value={provider}
+              onChange={(event) => {
+                const next = event.target.value;
+                setProvider(next);
+                if (!isCloudflare(next)) setZeroTrust(false);
+              }}
+              placeholder={kind === "domain" ? "Cloudflare, AWS Route 53…" : "DigiCert, Sectigo…"}
+            />
+            <datalist id="domain-providers">
+              {PROVIDERS.map((name) => <option key={name} value={name} />)}
+            </datalist>
+          </div>
           {kind === "domain" && (
-            <div className="form-field">
-              <label htmlFor="domain-record-type">{t("Loại bản ghi", "Record type")}</label>
-              <Dropdown
-                id="domain-record-type"
-                value={recordType}
-                options={[
-                  { value: "", label: t("Không chọn", "None") },
-                  ...Object.keys(RECORD_EXAMPLES).map((value) => ({ value, label: value })),
-                ]}
-                onChange={setRecordType}
-              />
+            <div className="flex flex-wrap gap-x-5 gap-y-2 text-[13px]">
+              <label className="flex cursor-pointer items-center gap-2">
+                <input type="checkbox" className="checkbox" checked={proxied} onChange={(e) => setProxied(e.target.checked)} />
+                <span>{t("Đi qua Proxy (Cloudflare / CDN)", "Proxied (Cloudflare / CDN)")}</span>
+              </label>
+              {cloudflareDomain && (
+                <label className="flex cursor-pointer items-center gap-2">
+                  <input type="checkbox" className="checkbox" checked={zeroTrust} onChange={(e) => setZeroTrust(e.target.checked)} />
+                  <span>{t("Đã qua Cloudflare Zero Trust", "Behind Cloudflare Zero Trust")}</span>
+                </label>
+              )}
             </div>
           )}
-          <Field
-            label={t("Trỏ tới / Giá trị", "Target / Value")}
-            name="target"
-            className="mono"
-            defaultValue={record?.target}
-            placeholder={kind === "domain" && recordType ? RECORD_EXAMPLES[recordType] : "10.20.20.100"}
-          />
-          <Field
-            label={kind === "domain" ? t("Nhà cung cấp DNS", "DNS Provider") : t("Nhà cung cấp / CA", "Provider / CA")}
-            name="provider"
-            list="domain-providers"
-            value={provider}
-            onChange={(event) => {
-              const next = event.target.value;
-              setProvider(next);
-              if (!isCloudflare(next)) setZeroTrust(false);
-            }}
-            placeholder={kind === "domain" ? "Cloudflare, AWS Route 53…" : "DigiCert, Sectigo…"}
-          />
-          <datalist id="domain-providers">
-            {PROVIDERS.map((name) => <option key={name} value={name} />)}
-          </datalist>
-          <Field label={t("Ngày hết hạn", "Expiration date")} name="expires_on" type="date" defaultValue={record?.expires_on ?? ""} />
-          <div className="form-field">
-            <label htmlFor="domain-cost">{t("Chi phí gia hạn", "Renewal cost")}</label>
-            <div className="flex items-center gap-2">
-              <input
-                id="domain-cost"
-                type="text"
-                inputMode="numeric"
-                className="input mono flex-1"
-                placeholder="1.500.000"
-                value={costText}
-                onChange={(event) => setCostText(formatDigits(event.target.value))}
-              />
-              <Dropdown className="!w-[92px] flex-none" value={currency} options={CURRENCIES} onChange={setCurrency} />
+        </FormSection>
+
+        <FormSection title={t("Hạn và gia hạn", "Expiry and renewal")}>
+          <div className="form-grid">
+            <div className="form-field">
+              <Field label={t("Ngày hết hạn", "Expiration date")} name="expires_on" type="date" value={expires} onChange={(event) => setExpires(event.target.value)} />
+              <div className="flex items-center gap-2 text-[12px]">
+                {left !== null && (
+                  <span className={left < 0 ? "text-error" : left <= 30 ? "text-warn" : "text-muted"}>
+                    {left < 0 ? t(`Đã hết hạn ${-left} ngày`, `Expired ${-left} days ago`) : left === 0 ? t("Hết hạn hôm nay", "Expires today") : t(`Còn ${left} ngày`, `${left} days left`)}
+                  </span>
+                )}
+                <button type="button" className="link" onClick={addYear}>{t("+1 năm", "+1 year")}</button>
+              </div>
+            </div>
+            <div className="form-field">
+              <label htmlFor="domain-cost">{t("Chi phí gia hạn", "Renewal cost")}</label>
+              <div className="flex items-center gap-2">
+                <input
+                  id="domain-cost"
+                  type="text"
+                  inputMode="numeric"
+                  className="input mono min-w-0 flex-1"
+                  placeholder="1.500.000"
+                  value={costText}
+                  onChange={(event) => setCostText(formatDigits(event.target.value))}
+                />
+                <Dropdown className="!w-[92px] flex-none" value={currency} options={CURRENCIES} onChange={setCurrency} />
+              </div>
+              <label className="mt-1 flex cursor-pointer items-center gap-2 text-[13px]">
+                <input type="checkbox" className="checkbox" checked={autoRenew} onChange={(e) => setAutoRenew(e.target.checked)} />
+                <span>{t("Tự động gia hạn", "Auto-renew enabled")}</span>
+              </label>
             </div>
           </div>
-        </div>
-        <div className="flex flex-wrap gap-x-5 gap-y-2 text-[13px]">
-          {kind === "domain" && (
-            <label className="flex cursor-pointer items-center gap-2">
-              <input type="checkbox" className="checkbox" checked={proxied} onChange={(e) => setProxied(e.target.checked)} />
-              <span>{t("Đi qua Proxy (Cloudflare / CDN)", "Proxied (Cloudflare / CDN)")}</span>
-            </label>
-          )}
-          {cloudflareDomain && (
-            <label className="flex cursor-pointer items-center gap-2">
-              <input type="checkbox" className="checkbox" checked={zeroTrust} onChange={(e) => setZeroTrust(e.target.checked)} />
-              <span>{t("Đã qua Cloudflare Zero Trust", "Behind Cloudflare Zero Trust")}</span>
-            </label>
-          )}
-          <label className="flex cursor-pointer items-center gap-2">
-            <input type="checkbox" className="checkbox" checked={autoRenew} onChange={(e) => setAutoRenew(e.target.checked)} />
-            <span>{t("Tự động gia hạn", "Auto-renew enabled")}</span>
-          </label>
-        </div>
-        {canAccessDomainFiles(projectId || null) && <label className="form-field">
-          {t("Tệp mã hóa (tối đa 5 MB mỗi tệp)", "Encrypted files (5 MB each)")}
-          <input ref={attachments} type="file" multiple className="input" />
-        </label>}
-        <TextField
-          label={t("Ghi chú", "Notes")}
-          name="note"
-          rows={3}
-          defaultValue={record?.note}
-          placeholder={kind === "domain" ? t("vd: Web CMS nội bộ, Cổng API mobile…", "e.g. Internal CMS web, Mobile API gateway…") : undefined}
-        />
+        </FormSection>
+
+        <FormSection title={canFiles ? t("Tệp và ghi chú", "Files and notes") : t("Ghi chú", "Notes")}>
+          <div className={canFiles ? "form-grid" : "grid"}>
+            {canFiles && (
+              <FilePicker
+                input={attachments}
+                label={kind === "license" ? t("Tệp bản quyền", "License files") : t("Tệp chứng chỉ", "Certificate files")}
+                hint={kind === "license"
+                  ? t("Được mã hóa, tối đa 5 MB mỗi tệp", "Encrypted, up to 5 MB each")
+                  : t("Được mã hóa, tối đa 5 MB mỗi tệp. Tự đọc hạn từ PEM hoặc DER.", "Encrypted, up to 5 MB each. Expiry is read from PEM or DER.")}
+              />
+            )}
+            <TextField
+              label={t("Ghi chú", "Notes")}
+              name="note"
+              rows={3}
+              defaultValue={record?.note}
+              placeholder={kind === "domain" ? t("vd: Web CMS nội bộ, Cổng API mobile…", "e.g. Internal CMS web, Mobile API gateway…") : undefined}
+            />
+          </div>
+        </FormSection>
       </Form>
     </Dialog>
   );

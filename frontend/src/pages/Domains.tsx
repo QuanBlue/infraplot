@@ -1,11 +1,11 @@
 import { useTableOptions } from "../components/TableOptions";
 import { useTableQuery, useTableTab } from "../lib/tableQuery";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { api, upload } from "../api/client";
 import { useDomains, useProjects, useRefresh, useServers } from "../api/queries";
-import type { Certificate, DomainFile, DomainInput, DomainKind, DomainRow } from "../api/types";
+import type { DomainFile, DomainInput, DomainKind, DomainRow } from "../api/types";
 import { Icon } from "../components/Icon";
 import { SearchInput } from "../components/SearchInput";
 import { toast } from "../components/toast";
@@ -31,10 +31,12 @@ import {
   usePagination,
   useSort,
 } from "../components/ui";
-import { date, dateTime, fileSize, formatDigits, formatMoney, matches } from "../lib/format";
+import { date, fileSize, formatDigits, formatMoney, matches } from "../lib/format";
 import { useT } from "../lib/i18n";
+import { daysUntil } from "../lib/worklist";
 import { useProjectScope } from "../lib/store";
 import { useMe } from "../me";
+import { coversHost, HealthCell, healthRank, MonitorPanel, startMonitor } from "./DomainMonitor";
 
 const CURRENCIES = [
   { value: "VND", label: "VNĐ" },
@@ -77,19 +79,9 @@ const isoToday = () => {
   return [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((part) => String(part).padStart(2, "0")).join("-");
 };
 
-export function daysUntil(isoDate: string | null): number | null {
-  if (!isoDate) return null;
-  const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const [y, m, d] = isoDate.split("-").map(Number);
-  if (!y || !m || !d) return null;
-  const target = new Date(y, m - 1, d).getTime();
-  return Math.round((target - today) / 86_400_000);
-}
-
 export function ExpiryBadge({ expiresOn }: { expiresOn: string | null }) {
   const t = useT();
-  const days = daysUntil(expiresOn);
+  const days = daysUntil(expiresOn ?? "");
   if (days === null) return <span className="text-muted">—</span>;
   if (days < 0) {
     return <Status tone="error">{t(`Quá hạn ${Math.abs(days)} ngày`, `Expired ${Math.abs(days)}d ago`)}</Status>;
@@ -114,20 +106,13 @@ export function CertExpiry({ until }: { until: string }) {
   return <>{date(until)}</>;
 }
 
-export function intervalLabel(seconds: number, t: (vi: string, en: string) => string) {
-  const [count, vi, en] = seconds % 86400 === 0 ? [seconds / 86400, "ngày", "day"]
-    : seconds % 3600 === 0 ? [seconds / 3600, "giờ", "hour"]
-      : [Math.round(seconds / 60), "phút", "min"];
-  return t(`${count} ${vi}`, `${count} ${en}${en !== "min" && count > 1 ? "s" : ""}`);
-}
-
 const KIND_LABELS: Record<DomainKind, [string, string]> = {
   domain: ["Tên miền", "Domain"],
   ssl: ["Chứng chỉ SSL", "SSL Cert"],
   license: ["Bản quyền", "License"],
 };
 
-const SORT_KEYS = ["name", "project", "record_type", "target", "provider", "proxied", "zero_trust", "note", "expires_on"] as const;
+const SORT_KEYS = ["name", "status", "project", "record_type", "target", "provider", "proxied", "zero_trust", "note", "expires_on"] as const;
 type SortKey = (typeof SORT_KEYS)[number];
 
 function domainAddress(item: Pick<DomainRow, "kind" | "name" | "port" | "path">) {
@@ -139,6 +124,8 @@ function sortValue(item: DomainRow, key: SortKey) {
   switch (key) {
     case "name":
       return domainAddress(item);
+    case "status":
+      return healthRank(item);
     case "target":
       return item.target || item.server;
     case "proxied":
@@ -238,6 +225,7 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
   const targetLabel = isDomainTab ? t("Trỏ tới / Giá trị", "Target / Value") : t("Server / Trỏ tới", "Target / Server");
   const options = useTableOptions(embedded ? "project-domains" : "domains", {
     expires_on: t("Hết hạn", "Expires"),
+    ...(tab === "license" ? {} : { status: t("Trạng thái", "Status") }),
     ...(embedded ? {} : { project: t("Dự án", "Project") }),
     ...(isDomainTab ? { record_type: t("Bản ghi", "Record") } : {}),
     target: targetLabel, provider: t("Nhà cung cấp", "Provider"),
@@ -313,14 +301,15 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
                 <div className="table-scroll scroll-hover max-[860px]:max-h-[65dvh] max-[860px]:flex-auto max-[860px]:overflow-auto">
                   <table
                     style={options.style}
-                    className={`table ${isDomainTab ? (embedded ? "min-w-[1024px]" : "min-w-[1124px]") : (embedded ? "min-w-[844px]" : "min-w-[954px]")}${options.className}`}
+                    className={`table ${isDomainTab ? (embedded ? "min-w-[1144px]" : "min-w-[1244px]") : (embedded ? "min-w-[964px]" : "min-w-[1074px]")}${options.className}`}
                   >
                     <thead>
                       <tr>
-                        <SortTh col="name" sort={sort} onSort={toggleSort} className={`col-flex ${isDomainTab ? (embedded ? "w-[29%]" : "w-[26%]") : "w-[28%]"}`}>
+                        <SortTh col="name" sort={sort} onSort={toggleSort} className={`col-flex ${isDomainTab ? (embedded ? "w-[29%]" : "w-[26%]") : "w-[28%]"}${selected ? " max-[1440px]:w-[190px]" : ""}`}>
                           {isDomainTab ? t("Tên miền", "Domain") : t("Tên chứng chỉ / Bản quyền", "Name")}
                         </SortTh>
                         {options.show("expires_on") && <SortTh col="expires_on" sort={sort} onSort={toggleSort} className="w-[164px]">{t("Hết hạn", "Expires")}</SortTh>}
+                        {options.show("status") && <SortTh col="status" sort={sort} onSort={toggleSort} className="w-[120px]">{t("Trạng thái", "Status")}</SortTh>}
                         {options.show("project") && (
                           <SortTh col="project" sort={sort} onSort={toggleSort} className="w-[106px]">{t("Dự án", "Project")}</SortTh>
                         )}
@@ -352,13 +341,12 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
                             {item.name}
                             {isDomainTab && item.port && <span className="font-normal text-muted">:{item.port}</span>}
                             {isDomainTab && item.path && <span className="font-normal text-accent">{item.path}</span>}
-                            {item.kind !== "license" && (item.monitoring || item.cert_until) && <small className="block truncate text-muted">
-                              TLS {item.monitoring && (item.paused ? t("Tạm dừng", "Paused") : item.healthy == null ? t("Chờ", "Pending") : item.healthy ? "↑ OK" : t("↓ Lỗi", "↓ Down"))} {item.cert_until && <CertExpiry until={item.cert_until} />}
-                            </small>}
+                            {item.kind !== "license" && item.cert_until && <small className="block truncate text-muted">TLS <CertExpiry until={item.cert_until} /></small>}
                           </th>
                           {options.show("expires_on") && <td>
                             <ExpiryBadge expiresOn={item.expires_on} />
                           </td>}
+                          {options.show("status") && <td><HealthCell item={item} /></td>}
                           {options.show("project") && (
                             <td>
                               {item.project_id ? (
@@ -580,138 +568,10 @@ export function DomainDetailPanel({
         {item.note && <Row label={t("Ghi chú", "Note")}>{item.note}</Row>}
       </div>
 
-      {item.kind !== "license" && <TlsPanel item={item} editable={editable} canFiles={canFiles} />}
+      {item.kind !== "license" && <MonitorPanel item={item} editable={editable} canFiles={canFiles} />}
       {canFiles && <DomainCertVault host={item.kind === "license" ? undefined : item.name} domainId={item.id} editable={canFiles} />}
     </QuickPanel>
   );
-}
-
-type Beat = { checked_at: string; reason: number; ok: boolean; latency: number };
-type Monitor = {
-  enabled: boolean; paused: boolean; threshold: number; interval_seconds: number;
-  port: number | null; allow_untrusted: boolean; healthy: boolean | null;
-  live: Certificate | null; uptime: [number | null, number | null]; beats: Beat[];
-  events?: { id: string; occurred_at: string; event: number; reason: number | null; since: string | null }[];
-};
-
-export function coversHost(cert: Pick<Certificate, "sans" | "cn">, host: string) {
-  const name = host.toLowerCase().replace(/\.$/, "");
-  return (cert.sans.length ? cert.sans : [cert.cn ?? ""]).some((san) => {
-    const pattern = san.toLowerCase().replace(/\.$/, "");
-    return pattern === name || (pattern.startsWith("*.") && name.includes(".") &&
-      name.slice(name.indexOf(".")) === pattern.slice(1));
-  });
-}
-
-function useReasons() {
-  const t = useT();
-  return [t("Hoạt động", "Up"), t("Hết hạn", "Expired"), t("Chưa hiệu lực", "Not yet valid"),
-    t("Sai tên miền", "Hostname mismatch"), t("CA không tin cậy", "Untrusted issuer"),
-    t("Lỗi kết nối", "Connection failed"), t("Quá thời gian", "Timeout"), t("Lỗi DNS", "DNS failure"),
-    t("Lỗi TLS", "TLS failure"), t("Địa chỉ bị chặn", "Blocked address")];
-}
-
-export function Heartbeats({ beats }: { beats: Beat[] }) {
-  const t = useT();
-  const [selected, setSelected] = useState<string | null>(null);
-  const reasons = useReasons();
-  const label = (b: Beat) => [
-    new Date(b.checked_at).toLocaleString(), b.latency + " ms",
-    b.ok && b.reason === 4 ? t("Hoạt động (đã chấp nhận CA)", "Up (issuer accepted)") : reasons[b.reason],
-  ].join(" · ");
-  if (!beats.length) return <small>{t("Chưa có dữ liệu", "Not enough data")}</small>;
-  const current = beats.find(b => b.checked_at === selected) ?? beats[0]!;
-  return <>
-    <div className="flex h-6 items-end gap-px" onPointerLeave={() => setSelected(null)}>
-      {beats.slice().reverse().map(b => <button key={b.checked_at} type="button" aria-label={label(b)} title={label(b)}
-        className="flex h-full min-w-0 max-w-2 flex-1 items-end" onClick={() => setSelected(b.checked_at)}
-        onPointerEnter={() => setSelected(b.checked_at)} onFocus={() => setSelected(b.checked_at)} onBlur={() => setSelected(null)}>
-        <span className={`w-full rounded-sm ${b.ok ? "h-full bg-ok" : "h-3 bg-error"}`} />
-      </button>)}
-    </div>
-    <small>{current === beats[0] && t("Lần cuối · ", "Last check · ")}{label(current)}</small>
-  </>;
-}
-
-export function TlsPanel({ item, editable, canFiles }: { item: DomainRow; editable: boolean; canFiles: boolean }) {
-  const t = useT();
-  const client = useQueryClient();
-  const reasons = useReasons();
-  const path = `/domains/${item.id}`;
-  const query = useQuery({
-    queryKey: ["tls", item.id],
-    queryFn: () => api<Monitor>("GET", path + "/monitor"),
-    enabled: item.monitoring != null,
-    refetchInterval: item.monitoring && !item.paused ? 10000 : false,
-  });
-  const files = useKept(useQuery({ queryKey: ["domain-files", item.id], queryFn: () => api<DomainFile[]>("GET", path + "/files"), enabled: canFiles }));
-  const m: Monitor | undefined = item.monitoring == null && !query.data ? {
-    enabled: false, paused: false, port: null, threshold: 3, interval_seconds: 300,
-    allow_untrusted: false, healthy: null, live: null, uptime: [null, null], beats: [],
-  } : query.data;
-  if (!m) return query.isError ? <small>{t("Không tải được TLS", "Could not load TLS")}</small> : null;
-  // The server decides which certificate counts. Here it only gets its details.
-  const source = item.cert_source;
-  const file = canFiles && files.data?.flatMap(f => f.certificate ?? [])
-    .sort((a, b) => Date.parse(b.not_after) - Date.parse(a.not_after))[0];
-  const cert = source === "file" ? file : source ? m.live : null;
-  const expiry = item.cert_until ?? (item.kind === "ssl" ? item.expires_on : null);
-  const sourceLabel = source === "live" ? t("Trực tiếp", "Live") : source === "file" ? t("Tệp", "File")
-    : source === "stale" ? t("Lần đọc cuối", "Last reading") : canFiles ? t("Thủ công", "Manual") : t("Bản ghi", "Record");
-  const save = async (settings?: Partial<Monitor>) => {
-    try {
-      if (settings) {
-        const { enabled, paused, port, interval_seconds, threshold, allow_untrusted } = m;
-        await api("PUT", path + "/monitor", { enabled, paused, port, interval_seconds, threshold, allow_untrusted, ...settings });
-      } else {
-        await api("POST", path + "/check");
-        toast(t("Đã xếp lịch kiểm tra", "Check queued"));
-      }
-      await Promise.all([query.refetch(), client.invalidateQueries({ queryKey: ["domains"] })]);
-    } catch (e) { toast(e instanceof Error ? e.message : t("Lỗi TLS", "TLS error")); }
-  };
-  const percent = (n: number | null) => n == null ? t("Chưa có dữ liệu", "Not enough data") : (100*n).toFixed(2) + "%";
-  return <section className="flex min-w-0 flex-col gap-2 border-t border-border pt-3 text-[13px] [overflow-wrap:anywhere]">
-    <div className="cluster justify-between"><h3>TLS · {!m.enabled ? t("Tắt", "Off") : m.paused ? t("Tạm dừng", "Paused") :
-      m.healthy == null ? t("Đang chờ", "Pending") : m.healthy ? t("Hoạt động", "Up") : t("Gián đoạn", "Down")}</h3>
-      {editable && <Button small onClick={() => save({ enabled: !m.enabled, paused: false })}>{m.enabled ? t("Tắt", "Disable") : t("Bật", "Enable")}</Button>}
-    </div>
-    {expiry && <div>TLS · {sourceLabel} · {date(expiry)} · {daysUntil(expiry)} {t("ngày", "days")}</div>}
-    {cert && <small>{t("Cấp bởi", "Issuer")} · {cert.issuer}</small>}
-    {source === "live" && m.live && file && m.live.fingerprint !== file.fingerprint && <small>{t("Chứng chỉ trực tiếp khác tệp đã lưu. CDN như Cloudflare có thể dùng chứng chỉ riêng.", "The live certificate differs from the saved file. A CDN such as Cloudflare may use its own edge certificate.")}</small>}
-    {m.enabled && <>
-      <Heartbeats beats={m.beats} />
-      <div>{t("Khả dụng", "Uptime")} · 24h {percent(m.uptime[0])} / 30d {percent(m.uptime[1])}</div>
-      {editable && <div className="cluster">
-        <Button small onClick={() => save({ paused: !m.paused })}>{m.paused ? t("Tiếp tục", "Resume") : t("Tạm dừng", "Pause")}</Button>
-        {!m.paused && <Button small onClick={() => save()}>{t("Kiểm tra ngay", "Check now")}</Button>}
-      </div>}
-    </>}
-    {!!m.events?.length && <details><summary className="cursor-pointer">{t("Lịch sử TLS", "TLS history")}</summary>
-      <ul className="mt-1 grid gap-1 text-xs">
-        {m.events.map(e => <li key={e.id}>{dateTime(e.occurred_at)} · {e.event === 1
-          ? `${t("Gián đoạn", "Down")}${e.reason ? `: ${reasons[e.reason]}` : ""}`
-          : e.event === 2 ? `${t("Hoạt động lại", "Recovered")}${e.since ? ` (${t("gián đoạn từ", "down since")} ${dateTime(e.since)})` : ""}`
-            : t("Chứng chỉ đã thay đổi", "Certificate changed")}</li>)}
-      </ul>
-    </details>}
-    {editable && <details><summary className="cursor-pointer">{t("Cấu hình TLS", "TLS settings")}</summary>
-      <form key={[m.interval_seconds,m.port,m.threshold,m.allow_untrusted].join()} className="mt-2 grid gap-2" onSubmit={e => {
-        e.preventDefault();
-        const data = new FormData(e.currentTarget);
-        void save({ interval_seconds: Number(data.get("interval")), threshold: Number(data.get("threshold")),
-          port: Number(data.get("port")) || null, allow_untrusted: data.has("allow") });
-      }}>
-        <label>{t("Chu kỳ", "Interval")}<select className="input" name="interval" defaultValue={m.interval_seconds}>
-          {Array.from(new Set([60,300,900,3600,21600,86400,m.interval_seconds])).map(n => <option key={n} value={n}>{intervalLabel(n, t)}</option>)}
-        </select></label>
-        <label>{t("Số lần lỗi liên tiếp", "Consecutive failures")}<input className="input" type="number" name="threshold" min={1} max={10} required defaultValue={m.threshold} /></label>
-        <label>{t("Cổng", "Port")}<input className="input" type="number" name="port" min={1} max={65535} placeholder={String(item.port || 443)} defaultValue={m.port ?? ""} /></label>
-        <label><input type="checkbox" name="allow" defaultChecked={m.allow_untrusted} /> {t("Chấp nhận CA không tin cậy", "Accept untrusted issuer")}</label>
-        <Button small type="submit">{t("Lưu cấu hình", "Save settings")}</Button>
-      </form>
-    </details>}
-  </section>;
 }
 
 async function uploadDomainFiles(domainId: string, files: File[]) {
@@ -936,7 +796,8 @@ export function DomainDialog({
   const [costText, setCostText] = useState(record?.cost != null ? formatDigits(String(record.cost)) : "");
   const [currency, setCurrency] = useState(record?.currency || "VND");
   const [expires, setExpires] = useState(record?.expires_on ?? "");
-  const left = daysUntil(expires || null);
+  const [watch, setWatch] = useState<"" | "tls" | "http">("");
+  const left = daysUntil(expires);
   const addYear = () => {
     const [y, m, d] = (expires || isoToday()).split("-");
     // 29 February has no match in the next year.
@@ -953,7 +814,7 @@ export function DomainDialog({
         : kind === "domain" ? t("Thêm tên miền", "Add domain")
           : kind === "ssl" ? t("Thêm chứng chỉ SSL", "Add SSL certificate") : t("Thêm bản quyền", "Add license")}
       wide
-      draft={[kind, expires]}
+      draft={[kind, expires, watch]}
       onClose={onClose}
     >
       <Form
@@ -991,8 +852,11 @@ export function DomainDialog({
             ? await api<DomainRow>("PATCH", `/domains/${record.id}`, { ...body, version: record.version })
             : await api<DomainRow>("POST", "/domains", body);
           const failed = pending.length ? await uploadDomainFiles(saved.id, pending) : [];
+          // The record is saved by now, so a failure here must not look like a failed save.
+          const unwatched = kind !== "license" && !!watch && await startMonitor(saved.id, watch, parsedPort).then(() => false, () => true);
           await refresh();
-          toast(failed.length ? t(`Đã lưu bản ghi. Không tải được ${failed.join(", ")}`, `Record saved. Upload failed for ${failed.join(", ")}`) : t(`Đã lưu ${body.name}`, `Saved ${body.name}`));
+          if (unwatched) toast(t(`Đã lưu ${body.name}. Chưa bật được giám sát, hãy bật trong chi tiết.`, `Saved ${body.name}. Monitoring could not be turned on, use the details panel.`));
+          else toast(failed.length ? t(`Đã lưu bản ghi. Không tải được ${failed.join(", ")}`, `Record saved. Upload failed for ${failed.join(", ")}`) : t(`Đã lưu ${body.name}`, `Saved ${body.name}`));
           onClose();
         }}
       >
@@ -1172,6 +1036,18 @@ export function DomainDialog({
             </div>
           </div>
         </FormSection>
+
+        {kind !== "license" && record?.monitoring == null && (
+          <div role="radiogroup" aria-label={t("Theo dõi", "Watch")} className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border pt-3.5 text-[13px]">
+            <b className="text-[12px] font-semibold text-muted">{t("Theo dõi", "Watch")}</b>
+            {([["", t("Không", "Off")], ["tls", "TLS"], ["http", t("Trang web", "Website")]] as const).map(([value, label]) => (
+              <label key={value} className="flex cursor-pointer items-center gap-1.5">
+                <input type="radio" name="watch" data-filter value={value} checked={watch === value} onChange={() => setWatch(value)} className="checkbox" />
+                {label}
+              </label>
+            ))}
+          </div>
+        )}
 
         <FormSection title={canFiles ? t("Tệp và ghi chú", "Files and notes") : t("Ghi chú", "Notes")}>
           <div className={canFiles ? "form-grid" : "grid"}>

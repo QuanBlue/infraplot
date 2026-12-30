@@ -1,9 +1,10 @@
-//! TLS probes only perform a handshake. No application bytes are sent.
+//! Health checks of domains: a TLS handshake, a web request or a sign-in. All of them share the
+//! schedule, the heartbeats and the notices.
 use crate::{
-    AppState, audit,
+    AppState,
     auth::User,
     domains::{cert_context, lock_for_edit},
-    error::{ApiError, ApiResult, Body},
+    error::{ApiError, ApiResult},
 };
 use axum::{
     Json,
@@ -26,11 +27,29 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use tokio::net::{TcpStream, lookup_host};
+use tokio::net::TcpStream;
+use tokio_rustls::client::TlsStream;
 use uuid::Uuid;
 use x509_parser::prelude::*;
 
+mod form;
 pub(crate) mod notices;
+pub(crate) mod settings;
+pub(crate) mod web;
+
+/// How often a sign-in may be rejected in a row before its check stops, so no account gets locked.
+const STOP_AFTER: i16 = 3;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, sqlx::Type, ts_rs::TS)]
+#[serde(rename_all = "lowercase")]
+#[sqlx(type_name = "text", rename_all = "lowercase")]
+#[ts(export, export_to = "types.ts")]
+pub enum CheckType {
+    /// Only the handshake. No application bytes are sent.
+    Tls,
+    Http,
+    Login,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "types.ts")]
@@ -244,12 +263,16 @@ impl ServerCertVerifier for Capture {
         self.verifier.supported_verify_schemes()
     }
 }
+fn roots() -> rustls::RootCertStore {
+    rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned())
+}
+/// The stream may be used only for reason 0, or for 4 when the untrusted issuer was accepted.
 #[allow(deprecated)] // Match the ring provider enabled by this application.
-async fn handshake(
+async fn tls(
     stream: TcpStream,
     name: ServerName<'static>,
     roots: rustls::RootCertStore,
-) -> (i16, Option<Certificate>) {
+) -> (i16, Option<Certificate>, Option<TlsStream<TcpStream>>) {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let capture = Arc::new(Capture {
         verifier: WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider.clone())
@@ -263,27 +286,23 @@ async fn handshake(
         .dangerous()
         .with_custom_certificate_verifier(capture.clone())
         .with_no_client_auth();
-    let connected =
-        tokio_rustls::TlsConnector::from(Arc::new(config)).connect(name, stream).await.is_ok();
+    let stream =
+        tokio_rustls::TlsConnector::from(Arc::new(config)).connect(name, stream).await.ok();
     match capture.result.lock().unwrap().take() {
         Some((cert, reason)) => {
-            (if matches!(reason, 0 | 4) && !connected { 8 } else { reason }, Some(cert))
+            let reason = if matches!(reason, 0 | 4) && stream.is_none() { 8 } else { reason };
+            (reason, Some(cert), stream)
         }
-        None => (8, None),
+        None => (8, None, None),
     }
 }
 async fn probe(host: &str, port: u16) -> (i16, Option<Certificate>) {
     tokio::time::timeout(Duration::from_secs(10), async {
         let Ok(name) = ServerName::try_from(host.to_owned()) else { return (7, None) };
-        let Ok(addrs) = lookup_host((host, port)).await else { return (7, None) };
-        let addresses: Vec<_> = addrs.collect();
-        if addresses.is_empty() {
-            return (7, None);
+        match web::resolve(host, port).await {
+            Ok(addresses) => connect(&addresses, name).await,
+            Err(reason) => (reason, None),
         }
-        if addresses.iter().any(|a| !crate::alerts::allowed_address(a.ip())) {
-            return (9, None);
-        }
-        connect(&addresses, name).await
     })
     .await
     .unwrap_or((6, None))
@@ -293,100 +312,49 @@ async fn connect(
     name: ServerName<'static>,
 ) -> (i16, Option<Certificate>) {
     let Ok(stream) = TcpStream::connect(addresses).await else { return (5, None) };
-    handshake(
-        stream,
-        name,
-        rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned()),
-    )
-    .await
+    let (reason, cert, _) = tls(stream, name, roots()).await;
+    (reason, cert)
 }
 
-#[derive(Deserialize, Serialize)]
-pub(crate) struct Settings {
-    enabled: bool,
-    paused: bool,
-    interval_seconds: i32,
-    threshold: i32,
+impl web::Outcome {
+    fn ok(&self, allow_untrusted: bool) -> bool {
+        self.reason == 0 || (self.reason == 4 && allow_untrusted)
+    }
+}
+/// One check of any type. It ends well before the lease of a minute does.
+async fn run_check(
+    host: &str,
     port: Option<i32>,
+    path: &str,
     allow_untrusted: bool,
+    web: Option<&web::WebCheck>,
+    account: Option<(&str, &str)>,
+) -> web::Outcome {
+    let port = port.map(|p| p as u16);
+    match web {
+        Some(web) => {
+            web::check(&web::Target { host, port, path, allow_untrusted, web, account }).await
+        }
+        None => {
+            let (reason, cert) = probe(host, port.unwrap_or(443)).await;
+            web::Outcome { reason, cert, status: None }
+        }
+    }
 }
-pub(crate) async fn configure(
-    user: User,
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-    Body(s): Body<Settings>,
-) -> ApiResult<Json<Value>> {
-    let mut tx = state.db.begin().await?;
-    lock_for_edit(&mut tx, &user, id).await?;
-    if !(60..=86400).contains(&s.interval_seconds)
-        || !(1..=10).contains(&s.threshold)
-        || s.port.is_some_and(|p| !(1..=65535).contains(&p))
-    {
-        return Err(ApiError::BadRequest(axum::http::StatusCode::BAD_REQUEST));
-    }
-    let before: Option<Value> = sqlx::query_scalar(
-        "SELECT jsonb_build_object('enabled',enabled,'paused',paused,'interval_seconds',interval_seconds,
-            'threshold',threshold,'port',port,'allow_untrusted',allow_untrusted)
-         FROM tls_monitors WHERE id=$1",
-    )
-    .bind(id)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let mut before = before.unwrap_or_else(|| {
-        json!({"enabled":false,"paused":false,"interval_seconds":300,"threshold":3,
-            "port":null,"allow_untrusted":false})
-    });
-    sqlx::query(
-        "DELETE FROM tls_heartbeats WHERE domain_id=$1 AND EXISTS
-        (SELECT 1 FROM tls_monitors WHERE id=$1 AND port IS DISTINCT FROM $2)",
-    )
-    .bind(id)
-    .bind(s.port)
-    .execute(&mut *tx)
-    .await?;
-    let n = sqlx::query(
-        "INSERT INTO tls_monitors(id,enabled,paused,interval_seconds,threshold,port,allow_untrusted,next_check)
-         SELECT id,$2,$3,$4,$5,$6,$7,now()+random()*interval '15 seconds'
-         FROM domain_rows WHERE id=$1 AND kind<>'license'
-         ON CONFLICT(id) DO UPDATE SET enabled=$2,paused=$3,interval_seconds=$4,
-           threshold=$5,port=$6,allow_untrusted=$7,next_check=excluded.next_check,
-           live=CASE WHEN tls_monitors.port IS NOT DISTINCT FROM $6 THEN tls_monitors.live END,
-           live_until=CASE WHEN tls_monitors.port IS NOT DISTINCT FROM $6 THEN tls_monitors.live_until END,
-           read_at=CASE WHEN tls_monitors.port IS NOT DISTINCT FROM $6 THEN tls_monitors.read_at END,
-           healthy=CASE WHEN $2 AND tls_monitors.port IS NOT DISTINCT FROM $6 THEN tls_monitors.healthy END,
-           failing_since=CASE WHEN $2 AND tls_monitors.port IS NOT DISTINCT FROM $6 THEN tls_monitors.failing_since END,
-           failures=0,lease=NULL",
-    )
-    .bind(id).bind(s.enabled).bind(s.paused).bind(s.interval_seconds)
-    .bind(s.threshold).bind(s.port).bind(s.allow_untrusted)
-    .execute(&mut *tx).await?;
-    if n.rows_affected() == 0 {
-        return Err(ApiError::NotFound);
-    }
-    sync(&mut tx, id).await?;
-    let mut after = json!(s);
-    if before != after {
-        let name: String = sqlx::query_scalar("SELECT name FROM domains WHERE id=$1")
-            .bind(id)
-            .fetch_one(&mut *tx)
-            .await?;
-        let name = state.cipher.decrypt_text(&format!("domains.name:{id}"), &name)?;
-        before["name"] = json!(name);
-        after["name"] = json!(name);
-        audit::record(
-            &state.cipher,
-            &mut tx,
-            Some(&user),
-            "update_monitor",
-            "domain",
-            id,
-            json!({ "before": before, "after": after }),
-        )
-        .await?;
-    }
-    tx.commit().await?;
-    Ok(Json(json!(s)))
+fn certificate_json(cert: &Certificate) -> Value {
+    json!({ "issuer": cert.issuer, "not_after": cert.not_after })
 }
+/// Drops the history of an endpoint that is no longer checked.
+pub(crate) async fn forget(db: &mut PgConnection, id: Uuid) -> ApiResult<()> {
+    for table in [
+        "DELETE FROM tls_heartbeats WHERE domain_id=$1",
+        "DELETE FROM tls_hours WHERE domain_id=$1",
+    ] {
+        sqlx::query(table).bind(id).execute(&mut *db).await?;
+    }
+    Ok(())
+}
+
 pub(crate) async fn check_now(
     user: User,
     State(state): State<AppState>,
@@ -394,16 +362,27 @@ pub(crate) async fn check_now(
 ) -> ApiResult<Json<Value>> {
     let mut tx = state.db.begin().await?;
     lock_for_edit(&mut tx, &user, id).await?;
-    let running: Option<bool> =
-        sqlx::query_scalar("SELECT enabled AND NOT paused FROM tls_monitors WHERE id=$1")
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await?;
-    if running != Some(true) {
-        return Err(ApiError::invalid(
-            "monitor",
-            "Giám sát đang tắt hoặc tạm dừng. Hãy bật lại rồi kiểm tra.",
-        ));
+    let running: Option<(bool, bool, bool)> = sqlx::query_as(
+        "SELECT enabled AND NOT paused,check_type='login' AND rejections>=$2,
+                check_type='login' AND coalesce(last_login>now()-interval '5 minutes',false)
+         FROM tls_monitors WHERE id=$1",
+    )
+    .bind(id)
+    .bind(STOP_AFTER)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let refused = match running {
+        Some((true, false, false)) => None,
+        Some((true, true, _)) => Some(
+            "Kiểm tra đăng nhập đã dừng sau 3 lần bị từ chối. Hãy nhập mật khẩu mới hoặc cho chạy lại.",
+        ),
+        Some((true, _, true)) => {
+            Some("Kiểm tra đăng nhập cách nhau ít nhất 5 phút để tránh khóa tài khoản.")
+        }
+        _ => Some("Giám sát đang tắt hoặc tạm dừng. Hãy bật lại rồi kiểm tra."),
+    };
+    if let Some(message) = refused {
+        return Err(ApiError::invalid("monitor", message));
     }
     let n = sqlx::query(
         "UPDATE tls_monitors SET requested=now(),next_check=now()
@@ -432,40 +411,82 @@ pub(crate) async fn details(
             'port',m.port,'threshold',coalesce(m.threshold,3),
             'interval_seconds',coalesce(m.interval_seconds,300),
             'allow_untrusted',coalesce(m.allow_untrusted,false),
+            'check_type',coalesce(m.check_type,'tls'),'config',m.config,
+            'username',m.username,'login_set',m.password IS NOT NULL,
+            'stopped',coalesce(m.check_type='login' AND m.rejections>=$4,false),
+            'project_id',r.project_id,
             'live',m.live,'healthy',m.healthy,'failures',m.failures,
             'beats',ARRAY(SELECT to_jsonb(h) FROM (
-                SELECT checked_at,ok,latency,reason FROM tls_heartbeats
+                SELECT checked_at,ok,latency,reason,status FROM tls_heartbeats
                 WHERE domain_id=r.id ORDER BY checked_at DESC LIMIT 48) h),
             'events',ARRAY(SELECT to_jsonb(e) FROM (
-                SELECT id,occurred_at,event,reason,since FROM tls_events
+                SELECT id,occurred_at,event,reason,status,since FROM tls_events
                 WHERE domain_id=r.id ORDER BY occurred_at DESC LIMIT 10) e),
-            'uptime',(SELECT jsonb_build_array(
-                avg(ok::int) FILTER(WHERE checked_at>now()-interval '24 hours'),avg(ok::int))
-                FROM tls_heartbeats WHERE domain_id=r.id AND checked_at>now()-interval '30 days'))
+            -- Ten-minute steps: the average of the good checks and how many failed.
+            'chart',ARRAY(SELECT to_jsonb(c) FROM (
+                SELECT date_bin('10 minutes',checked_at,'2000-01-01Z') AS at,
+                       round(avg(latency) FILTER(WHERE ok))::int AS latency,
+                       (count(*) FILTER(WHERE NOT ok))::int AS failed
+                FROM tls_heartbeats WHERE domain_id=r.id AND checked_at>now()-interval '24 hours'
+                GROUP BY 1 ORDER BY 1) c),
+            'average',h.average,'uptime',jsonb_build_array(h.day,h.month))
          FROM domain_rows r LEFT JOIN tls_monitors m ON m.id=r.id
+         CROSS JOIN LATERAL (SELECT
+            sum(up) FILTER(WHERE recent)::float8/sum(checks) FILTER(WHERE recent) AS day,
+            sum(up)::float8/sum(checks) AS month,
+            round(sum(latency) FILTER(WHERE recent)/nullif(sum(up) FILTER(WHERE recent),0)) AS average
+            FROM (SELECT *,hour>now()-interval '24 hours' AS recent FROM tls_hours
+                  WHERE domain_id=r.id AND hour>now()-interval '30 days') s) h
          WHERE r.id=$1 AND r.kind<>'license' AND ($2 OR r.project_id IS NULL OR
            r.project_id IN (SELECT project_id FROM project_members WHERE user_id=$3))",
     )
     .bind(id)
     .bind(user.sees_all_projects())
     .bind(user.id)
+    .bind(STOP_AFTER)
     .fetch_one(&state.db)
     .await?;
+    let project: Option<Uuid> =
+        serde_json::from_value(row["project_id"].take()).map_err(ApiError::internal)?;
+    let trusted = user.can_access_domain_files(project);
+    let fields = row.as_object_mut().unwrap();
+    fields.remove("project_id");
+    if !trusted {
+        fields.remove("username");
+    }
     row = state.cipher.open_record("tls_monitors", row)?;
+    let mut web = row["config"].take();
+    row.as_object_mut().unwrap().remove("config");
+    if !trusted && !web.is_null() {
+        web["login"] = Value::Null;
+    }
+    row["web"] = web;
     Ok(Json(row))
 }
 
 #[derive(sqlx::FromRow)]
 struct Job {
     id: Uuid,
-    name: String,
-    port: i32,
     allow_untrusted: bool,
     threshold: i32,
     healthy: Option<bool>,
     failures: i32,
     live: Option<Value>,
     failing_since: Option<DateTime<Utc>>,
+    check_type: CheckType,
+    rejections: i16,
+}
+/// What a check needs beyond its bookkeeping.
+#[derive(sqlx::FromRow)]
+struct Errand {
+    #[sqlx(flatten)]
+    job: Job,
+    name: String,
+    port: Option<i32>,
+    path: String,
+    config: Option<Value>,
+    username: Option<String>,
+    password: Option<String>,
 }
 fn health(previous: Option<bool>, failures: i32, threshold: i32, ok: bool) -> (Option<bool>, i32) {
     if ok {
@@ -478,30 +499,39 @@ fn health(previous: Option<bool>, failures: i32, threshold: i32, ok: bool) -> (O
 async fn work(state: &AppState) -> ApiResult<bool> {
     let token = Uuid::now_v7();
     // Atomically claim one job. The token fences late results after expiry or reconfiguration.
-    let Some(job) = sqlx::query_as::<_, Job>(
+    // A sign-in also waits for its own minimum pause, however often the monitor is edited.
+    let Some(Errand { job, name, port, path, config, username, password }) = sqlx::query_as(
         "WITH due AS (
-           SELECT m.id,r.name,coalesce(m.port,r.port,443) AS endpoint
+           SELECT m.id,r.name,coalesce(m.port,r.port) AS endpoint,r.path
            FROM tls_monitors m JOIN domain_rows r ON r.id=m.id
            WHERE r.kind<>'license' AND m.enabled AND NOT m.paused AND m.next_check<=now()
              AND (m.lease_until IS NULL OR m.lease_until<now())
+             AND (m.check_type<>'login' OR (m.rejections<$2 AND m.password IS NOT NULL
+               AND (m.last_login IS NULL OR m.last_login<=now()-interval '5 minutes')))
            ORDER BY m.next_check LIMIT 1 FOR UPDATE OF m SKIP LOCKED
          )
-         UPDATE tls_monitors m SET lease=$1,lease_until=now()+interval '30 seconds'
-         FROM due WHERE m.id=due.id RETURNING m.id,due.name,due.endpoint AS port,
-              m.allow_untrusted,m.threshold,m.healthy,m.failures,m.live,m.failing_since",
+         UPDATE tls_monitors m SET lease=$1,lease_until=now()+interval '60 seconds',
+            last_login=CASE WHEN m.check_type='login' THEN now() END
+         FROM due WHERE m.id=due.id RETURNING m.id,due.name,due.endpoint AS port,due.path,
+              m.allow_untrusted,m.threshold,m.healthy,m.failures,m.live,m.failing_since,
+              m.check_type,m.rejections,m.config,m.username,m.password",
     )
     .bind(token)
+    .bind(STOP_AFTER)
     .fetch_optional(&state.db)
     .await?
     else {
         return Ok(false);
     };
     let id = job.id;
-    let host = state.cipher.decrypt_text(&format!("domains.name:{id}"), &job.name)?;
+    let host = state.cipher.decrypt_text(&format!("domains.name:{id}"), &name)?;
+    let web = settings::open_config(state, id, config)?;
+    let account = settings::open_account(state, id, username, password)?;
+    let account = account.as_ref().map(|a| (a.username.as_str(), a.password.as_str()));
     let started = Instant::now();
-    let (reason, cert) = probe(&host, job.port as u16).await;
+    let outcome = run_check(&host, port, &path, job.allow_untrusted, web.as_ref(), account).await;
     let latency = started.elapsed().as_millis() as i32;
-    persist(state, job, token, reason, cert, latency).await?;
+    persist(state, job, token, outcome, latency).await?;
     Ok(true)
 }
 
@@ -509,13 +539,24 @@ async fn persist(
     state: &AppState,
     job: Job,
     token: Uuid,
-    reason: i16,
-    cert: Option<Certificate>,
+    outcome: web::Outcome,
     latency: i32,
 ) -> ApiResult<()> {
     let id = job.id;
-    let ok = reason == 0 || (reason == 4 && job.allow_untrusted);
-    let (healthy, failures) = health(job.healthy, job.failures, job.threshold, ok);
+    let ok = outcome.ok(job.allow_untrusted);
+    let web::Outcome { mut reason, status, cert } = outcome;
+    let (mut healthy, mut failures) = health(job.healthy, job.failures, job.threshold, ok);
+    // Other failures in between neither count nor reset: only a good sign-in proves the password.
+    let rejections = match reason {
+        web::REJECTED if job.check_type == CheckType::Login => job.rejections + 1,
+        _ if ok => 0,
+        _ => job.rejections,
+    };
+    let stopped = !ok && rejections >= STOP_AFTER;
+    if stopped {
+        reason = web::STOPPED;
+        (healthy, failures) = (Some(false), job.threshold);
+    }
     let mut tx = state.db.begin().await?;
     if sqlx::query_scalar::<_, Uuid>(
         "SELECT d.id FROM domains d JOIN domain_rows r ON r.id=d.id WHERE d.id=$1 FOR UPDATE OF d",
@@ -535,7 +576,7 @@ async fn persist(
         "UPDATE tls_monitors SET lease=NULL,lease_until=NULL,
             next_check=now()+interval_seconds*interval '1 second',healthy=$3,failures=$4,
             live=coalesce($5,live),live_until=coalesce($6,live_until),
-            read_at=CASE WHEN $5 IS NULL THEN read_at ELSE now() END,failing_since=$7
+            read_at=CASE WHEN $5 IS NULL THEN read_at ELSE now() END,failing_since=$7,rejections=$8
          WHERE id=$1 AND lease=$2",
     )
     .bind(id)
@@ -545,21 +586,36 @@ async fn persist(
     .bind(live)
     .bind(cert.as_ref().map(|c| c.not_after.date_naive()))
     .bind((!ok).then_some(since))
+    .bind(rejections)
     .execute(&mut *tx)
     .await?;
     if n.rows_affected() == 0 {
         return Ok(());
     }
-    sqlx::query("INSERT INTO tls_heartbeats(domain_id,ok,latency,reason) VALUES($1,$2,$3,$4)")
-        .bind(id)
-        .bind(ok)
-        .bind(latency)
-        .bind(reason)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "INSERT INTO tls_heartbeats(domain_id,ok,latency,reason,status) VALUES($1,$2,$3,$4,$5)",
+    )
+    .bind(id)
+    .bind(ok)
+    .bind(latency)
+    .bind(reason)
+    .bind(status)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO tls_hours AS h VALUES($1,date_trunc('hour',now(),'UTC'),1,$2::int,$3)
+         ON CONFLICT(domain_id,hour) DO UPDATE SET checks=h.checks+1,up=h.up+excluded.up,
+            latency=h.latency+excluded.latency",
+    )
+    .bind(id)
+    .bind(ok)
+    .bind(if ok { i64::from(latency) } else { 0 })
+    .execute(&mut *tx)
+    .await?;
     let mut events = vec![];
     // Down counts from an unknown state too: someone just enabled a monitor for a broken site.
-    if healthy == Some(false) && job.healthy != healthy {
+    // A check that stops itself is told even during an outage, because it needs a person.
+    if healthy == Some(false) && (job.healthy != healthy || stopped) {
         events.push(notices::DOWN);
     } else if job.healthy == Some(false) && healthy == Some(true) {
         events.push(notices::RECOVERED);
@@ -571,15 +627,17 @@ async fn persist(
     }
     for event in events {
         sqlx::query(
-            "INSERT INTO tls_events(id,domain_id,event,reason,since,down_id)
+            "INSERT INTO tls_events(id,domain_id,event,reason,since,down_id,status)
              VALUES($1,$2,$3,CASE WHEN $3=1 THEN $4 END,CASE WHEN $3<3 THEN $5 END,CASE WHEN $3=2 THEN
-               (SELECT id FROM tls_events WHERE domain_id=$2 AND event=1 ORDER BY occurred_at DESC LIMIT 1) END)",
+               (SELECT id FROM tls_events WHERE domain_id=$2 AND event=1 ORDER BY occurred_at DESC LIMIT 1) END,
+               CASE WHEN $3=1 THEN $6 END)",
         )
         .bind(Uuid::now_v7())
         .bind(id)
         .bind(event)
         .bind(reason)
         .bind(since)
+        .bind(status)
         .execute(&mut *tx)
         .await?;
     }
@@ -588,22 +646,26 @@ async fn persist(
     Ok(())
 }
 async fn prune(db: &sqlx::PgPool) -> ApiResult<()> {
-    sqlx::query("DELETE FROM tls_heartbeats WHERE checked_at<now()-interval '30 days'")
-        .execute(db)
-        .await?;
+    for old in [
+        "DELETE FROM tls_heartbeats WHERE checked_at<now()-interval '30 days'",
+        "DELETE FROM tls_hours WHERE hour<now()-interval '31 days'",
+    ] {
+        sqlx::query(old).execute(db).await?;
+    }
     notices::prune(db).await
 }
 pub async fn run(state: AppState) {
-    for i in 0..4 {
+    // A web check may wait 30 seconds, so a few dead sites must not hold up the others.
+    for i in 0..8 {
         let state = state.clone();
         tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(i * 500)).await;
+            tokio::time::sleep(Duration::from_millis(i * 400)).await;
             loop {
                 let delay = match work(&state).await {
                     Ok(true) => 250,
                     Ok(false) => 3000,
                     Err(_) => {
-                        tracing::warn!("TLS monitor check failed to persist");
+                        tracing::warn!("domain check failed to persist");
                         5000
                     }
                 };
@@ -641,6 +703,9 @@ pub async fn run(state: AppState) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests_web;
 
 #[cfg(test)]
 mod tests {
@@ -711,7 +776,7 @@ mod tests {
                 let (stream, _) = listener.accept().await.unwrap();
                 let _ = tokio_rustls::TlsAcceptor::from(Arc::new(server)).accept(stream).await;
             });
-            let (actual, read) = handshake(
+            let (actual, read, _) = tls(
                 TcpStream::connect(address).await.unwrap(),
                 ServerName::try_from(host).unwrap(),
                 roots,
@@ -776,9 +841,12 @@ mod tests {
             .unwrap();
         for year in [2050, 2060] {
             let token = Uuid::now_v7();
-            let job=sqlx::query_as::<_,Job>("UPDATE tls_monitors SET lease=$1 RETURNING id,'sample'::text AS name,443 AS port,allow_untrusted,threshold,healthy,failures,live,failing_since")
-                .bind(token).fetch_one(&db).await.unwrap();
-            persist(&state, job, token, 0, parse(make(year).0.der()), 15).await.unwrap();
+            let job = sqlx::query_as::<_, Job>("UPDATE tls_monitors SET lease=$1 RETURNING *")
+                .bind(token)
+                .fetch_one(&db)
+                .await
+                .unwrap();
+            persist(&state, job, token, outcome(0, parse(make(year).0.der())), 15).await.unwrap();
             assert_eq!(expiry().await, format!("{year}-01-01"));
         }
         let events = sqlx::query_scalar::<_, i16>("SELECT event FROM tls_events ORDER BY event")
@@ -788,6 +856,9 @@ mod tests {
         assert_eq!(events, [2, 3]);
     }
 
+    fn outcome(reason: i16, cert: Option<Certificate>) -> web::Outcome {
+        web::Outcome { reason, cert, status: None }
+    }
     fn state(db: &sqlx::PgPool) -> AppState {
         AppState {
             db: db.clone(),
@@ -899,9 +970,12 @@ mod tests {
             .unwrap();
         for reason in [5, 6, 6, 0, 0] {
             let token = Uuid::now_v7();
-            let job = sqlx::query_as::<_,Job>("UPDATE tls_monitors SET lease=$1 RETURNING id,'sample'::text AS name,443 AS port,allow_untrusted,threshold,healthy,failures,live,failing_since")
-                .bind(token).fetch_one(&db).await.unwrap();
-            persist(&state, job, token, reason, None, 15).await.unwrap();
+            let job = sqlx::query_as::<_, Job>("UPDATE tls_monitors SET lease=$1 RETURNING *")
+                .bind(token)
+                .fetch_one(&db)
+                .await
+                .unwrap();
+            persist(&state, job, token, outcome(reason, None), 15).await.unwrap();
         }
         // A site that is already broken when monitoring starts counts as an outage too.
         type Row = (i16, Option<i16>, bool, bool);

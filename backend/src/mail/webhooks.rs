@@ -35,7 +35,7 @@ async fn link(state: &AppState, path: &str) -> Option<String> {
     site_link(&row.config(&state.cipher).ok()?, path)
 }
 
-async fn notice_payload(state: &AppState, id: Uuid) -> ApiResult<Option<Value>> {
+pub(crate) async fn notice_payload(state: &AppState, id: Uuid) -> ApiResult<Option<Value>> {
     let Some(notice) = notices::load(state, id).await? else { return Ok(None) };
     // A recovery makes no sense to someone who never heard of the outage.
     if notice.kind == RECOVERED
@@ -63,10 +63,13 @@ async fn notice_payload(state: &AppState, id: Uuid) -> ApiResult<Option<Value>> 
             let mut record = json!({"type":item.kind,"id":item.domain,"name":item.name,
                 "project_id":item.project,"occurred_at":item.occurred_at});
             if notice.kind != 3 {
-                let (code, _, words) = notices::reason(item.reason);
+                let (code, _, words) = notices::reason(item.reason, item.status);
                 record["since"] = json!(item.since);
                 record["reason"] = json!(code);
                 record["message"] = json!(words);
+                if let Some(status) = item.status {
+                    record["http_status"] = json!(status);
+                }
             }
             if notice.kind == RECOVERED {
                 record["down_seconds"] = json!(item.seconds());
@@ -91,7 +94,11 @@ async fn notice_payload(state: &AppState, id: Uuid) -> ApiResult<Option<Value>> 
     } else {
         let detail = match notice.kind {
             DOWN => {
-                format!("{} · since {}", notices::reason(first.reason).2, time(first.since))
+                format!(
+                    "{} · since {}",
+                    notices::reason(first.reason, first.status).2,
+                    time(first.since)
+                )
             }
             RECOVERED => format!(
                 "was down for {} minutes, since {}",

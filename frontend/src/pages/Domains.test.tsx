@@ -10,7 +10,8 @@ import { setLang } from "../lib/i18n";
 import type { Issue } from "../api/queries";
 import { issueLink } from "../lib/worklist";
 import { MeContext } from "../me";
-import { CertExpiry, coversHost, DomainDialog, Domains, Heartbeats, intervalLabel, TlsPanel } from "./Domains";
+import { coversHost, Heartbeats, intervalLabel, MonitorPanel } from "./DomainMonitor";
+import { CertExpiry, DomainDialog, Domains } from "./Domains";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -115,14 +116,14 @@ const cert = (issuer: string, until: string): Certificate => ({
 function panel(item: Partial<DomainRow>, role?: string) {
   const monitor = {
     enabled: item.monitoring, paused: false, threshold: 3, interval_seconds: 86400, port: null, allow_untrusted: false,
-    healthy: true, live: cert("Live CA", "2041-01-01"), uptime: [1, 1], beats: [],
+    check_type: "tls", web: null, login_set: false, stopped: false, average: null, chart: [], healthy: true, live: cert("Live CA", "2041-01-01"), uptime: [1, 1], beats: [],
     events: [{ id: "e", occurred_at: "2026-01-01T00:09:00Z", event: 1, reason: 5, since: "2026-01-01T00:00:00Z" }],
   };
   const file = (id: string, certificate: Certificate) => ({ id, name: id, certificate }) as DomainFile;
   // Listed newest upload first: the old certificate was uploaded last.
   const files = [file("old", cert("Old file CA", "2030-01-01")), file("new", cert("New file CA", "2042-01-01"))];
   const row = { id: "d1", kind: "ssl", name: "example.org", project_id: null, expires_on: "2029-01-01", ...item } as DomainRow;
-  return render(<TlsPanel item={row} editable canFiles={role === undefined} />, role, { tls: monitor, "domain-files": files });
+  return render(<MonitorPanel item={row} editable canFiles={role === undefined} />, role, { tls: monitor, "domain-files": files });
 }
 
 test("the panel follows the certificate chosen by the server", () => {
@@ -137,7 +138,7 @@ test("the panel follows the certificate chosen by the server", () => {
   expect(live.textContent).toContain("Live CA");
   expect(live.textContent).toContain("differs");
   expect(live.textContent).toContain("Down: Connection failed");
-  expect(live.querySelector('select[name="interval"]')!.textContent).toContain("1 day");
+  expect(live.textContent).toContain("Checks every 1 day");
 
   const hidden = panel({ monitoring: false, cert_source: null, cert_until: null }, "user");
   expect(hidden.textContent).toContain("TLS · Record · 01/01/2029");
@@ -161,8 +162,9 @@ function page(cached: DomainRow[] = [...many, ...other], served = cached) {
   const showModal = HTMLDialogElement.prototype.showModal;
   HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   const files = [{ id: "file1", name: "site.pem", kind: "cert", size: 10, created_at: "2026-01-01T00:00:00Z" }];
+  const monitor = { enabled: false, check_type: "tls", uptime: [null, null], beats: [], chart: [], events: [] };
   const fetch = vi.fn(async (url: string, init?: RequestInit) => init?.method === "DELETE" ? new Response(null, { status: 204 })
-    : Response.json(url === "/api/v1/domains" ? served : url === "/api/v1/domains/kept/files" ? files : []));
+    : Response.json(url === "/api/v1/domains" ? served : url === "/api/v1/domains/kept/files" ? files : url.endsWith("/monitor") ? monitor : []));
   vi.stubGlobal("fetch", fetch);
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
   client.setQueryData(["domains"], cached);
@@ -253,10 +255,10 @@ test("inside a project the page keeps its own parameters, columns and saved filt
   await column("Proxy");
   await type('[aria-label="Filter name"]', "Mine");
   await click("Save filters");
-  expect(widths()).toEqual([7]);
+  expect(widths()).toEqual([8]);
   // The full page starts clean, and a record of another project does not open in this one.
   await open(["/domains"]);
-  expect(widths()).toEqual([9]);
+  expect(widths()).toEqual([10]);
   await click("Table options");
   expect(box.querySelector('[aria-label="Delete Mine"]')).toBeNull();
   await open(["/projects/p?tab=domains&domains.open=cert2"], "p");
@@ -267,22 +269,22 @@ test("inside a project the page keeps its own parameters, columns and saved filt
 test("hidden columns leave no gaps, stay hidden per tab, and the name always shows", async () => {
   const { box, click, column, head, open, widths } = page();
   await open(["/domains"]);
-  expect(head()).toEqual(["Domain", "Expires", "Project", "Record", "Target / Value", "Provider", "Proxy", "Zero Trust", "Note"]);
+  expect(head()).toEqual(["Domain", "Expires", "Status", "Project", "Record", "Target / Value", "Provider", "Proxy", "Zero Trust", "Note"]);
   await click("Table options");
   expect(Array.from(box.querySelectorAll("dialog label"), (l) => l.textContent?.trim())).not.toContain("Domain");
   for (const name of ["Record", "Provider", "Proxy", "Note"]) await column(name);
-  expect(head()).toEqual(["Domain", "Expires", "Project", "Target / Value", "Zero Trust"]);
-  expect(widths()).toEqual([5]);
+  expect(head()).toEqual(["Domain", "Expires", "Status", "Project", "Target / Value", "Zero Trust"]);
+  expect(widths()).toEqual([6]);
   const table = box.querySelector("table")!;
   expect(table.classList).toContain("fewer-columns");
-  expect(table.style.getPropertyValue("--shown-columns")).toBe("4");
+  expect(table.style.getPropertyValue("--shown-columns")).toBe("5");
   expect(table.querySelector("thead th")!.classList).toContain("col-flex");
   await click("Compact");
   expect(table.classList).toContain("dense-rows");
   await open(["/domains?domains.tab=ssl"]);
-  expect(head()).toEqual(["Name", "Expires", "Project", "Target / Server"]);
+  expect(head()).toEqual(["Name", "Expires", "Status", "Project", "Target / Server"]);
   await click("Table options");
-  for (const name of ["Project", "Target / Server", "Expires"]) await column(name);
+  for (const name of ["Project", "Target / Server", "Expires", "Status"]) await column(name);
   expect(head()).toEqual(["Name"]);
 });
 
@@ -368,18 +370,21 @@ test("a failed request does not claim that the record is missing", async () => {
   expect(message()).toBeUndefined();
 });
 
-test("monitored domains show the TLS line and refresh every 30 seconds with a record open", async () => {
+test("monitored domains show their status and refresh every 30 seconds with a record open", async () => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   cleanups.push(() => vi.useRealTimers());
-  const watched = row("watched", { monitoring: true, healthy: true, paused: false, cert_until: "2041-01-02", cert_source: "live" });
+  const watched = row("watched", { monitoring: true, healthy: true, paused: false, cert_until: "2041-01-02", cert_source: "live", uptime: 0.99996 });
   const { box, fetch, open, panel } = page([watched], [{ ...watched, healthy: false }]);
   await open(["/domains?open=watched"]);
-  expect(box.querySelector("tbody th small")!.textContent).toBe("TLS ↑ OK 02/01/2041");
+  expect(box.querySelector("tbody th small")!.textContent).toBe("TLS 02/01/2041");
+  const status = () => box.querySelector("tbody .status:not(.text-muted)")!.parentElement!.textContent;
+  // Rounded down: a single failure never reads as 100%.
+  expect(status()).toBe("Up24h 99,99%");
   const calls = () => fetch.mock.calls.filter(([url]) => url === "/api/v1/domains").length;
   expect(calls()).toBe(0);
   await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
   expect(calls()).toBe(1);
-  await act(() => vi.waitFor(() => expect(box.querySelector("tbody th small")!.textContent).toContain("↓ Down")));
+  await act(() => vi.waitFor(() => expect(status()).toContain("Down")));
   expect(panel()).toBe("watched.example.org");
 });
 

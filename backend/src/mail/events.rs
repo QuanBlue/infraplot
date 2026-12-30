@@ -156,13 +156,14 @@ async fn outage(state: &AppState, id: Uuid, reader: Option<Uuid>) -> ApiResult<N
     let mut rows = vec![];
     if items.len() == 1 {
         n.subject = format!("{} · {}", n.title, first.name);
+        let what = if first.tls { "SSL" } else { "trang web" };
         paragraphs.push(if down {
-            "InfraPlot kiểm tra SSL nhiều lần liên tiếp đều không đạt.".to_owned()
+            format!("InfraPlot kiểm tra {what} liên tiếp đều không đạt.")
         } else {
-            "Lần kiểm tra SSL mới nhất đã đạt.".to_owned()
+            format!("Lần kiểm tra {what} mới nhất đã đạt.")
         });
         rows.push(Row::new("Tên miền", &first.name));
-        rows.push(Row::new("Lý do", notices::reason(first.reason).1));
+        rows.push(Row::new("Lý do", notices::reason(first.reason, first.status).1));
         rows.push(Row::new("Gặp sự cố từ", time(first.since)));
         if !down {
             rows.push(Row::new("Hoạt động lại lúc", time(first.occurred_at)));
@@ -172,7 +173,7 @@ async fn outage(state: &AppState, id: Uuid, reader: Option<Uuid>) -> ApiResult<N
         n.subject = format!("{} · {} tên miền", n.title, items.len());
         for item in items.iter().take(50) {
             let detail = if down {
-                format!("{}, từ {}", notices::reason(item.reason).1, time(item.since))
+                format!("{}, từ {}", notices::reason(item.reason, item.status).1, time(item.since))
             } else {
                 format!("Gián đoạn {}, từ {}", duration(item.seconds()), time(item.since))
             };
@@ -193,7 +194,7 @@ async fn outage(state: &AppState, id: Uuid, reader: Option<Uuid>) -> ApiResult<N
         title: n.title.into(),
         paragraphs,
         rows,
-        footer: "Email tự động từ phần giám sát SSL của InfraPlot.".into(),
+        footer: "Email tự động từ phần giám sát tên miền của InfraPlot.".into(),
         ..Default::default()
     };
     let path = match items[..] {

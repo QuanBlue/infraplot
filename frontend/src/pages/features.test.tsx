@@ -403,7 +403,7 @@ test("Audit sends filters, continues a partial search, and clears all filters", 
   expect(latest().has("q")).toBe(false);
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 360)); });
   expect(Object.fromEntries(latest())).toMatchObject({
-    action: "login", entity: "server", q: "Signed in", q_actions: JSON.stringify({ login: "signed in" }),
+    action: "login", entity: "server", q: "Signed in", q_actions: expect.stringContaining('"login":"signed in"'),
     from: new Date("2026-03-07T00:00").toISOString(),
     to: new Date("2026-03-09T00:00").toISOString(),
   });

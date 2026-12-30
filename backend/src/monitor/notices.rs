@@ -15,9 +15,10 @@ const HOLD: Duration = Duration::minutes(15);
 pub(crate) const DOWN: i16 = 1;
 pub(crate) const RECOVERED: i16 = 2;
 
-/// Machine-readable code, Vietnamese and English wording of a heartbeat reason.
-pub(crate) fn reason(code: i16) -> (&'static str, &'static str, &'static str) {
-    match code {
+/// Machine-readable code, Vietnamese and English wording of a heartbeat reason. The HTTP status is
+/// part of the wording where it says more than the reason alone.
+pub(crate) fn reason(code: i16, status: Option<i16>) -> (&'static str, String, String) {
+    let (key, vi, en) = match code {
         1 => ("expired", "Chứng chỉ đã hết hạn", "certificate has expired"),
         2 => ("not_yet_valid", "Chứng chỉ chưa có hiệu lực", "certificate is not valid yet"),
         3 => (
@@ -31,7 +32,7 @@ pub(crate) fn reason(code: i16) -> (&'static str, &'static str, &'static str) {
             "certificate issuer is not trusted",
         ),
         5 => ("connection_failed", "Không kết nối được tới máy chủ", "could not connect"),
-        6 => ("timeout", "Máy chủ không phản hồi trong 10 giây", "no answer within 10 seconds"),
+        6 => ("timeout", "Máy chủ không phản hồi kịp thời gian chờ", "no answer in time"),
         7 => (
             "dns_failure",
             "Không tìm được địa chỉ của tên miền (lỗi DNS)",
@@ -42,7 +43,44 @@ pub(crate) fn reason(code: i16) -> (&'static str, &'static str, &'static str) {
             "Tên miền trỏ tới địa chỉ InfraPlot không được phép kiểm tra",
             "the domain points to an address InfraPlot may not check",
         ),
+        10 => (
+            "unexpected_status",
+            "Trang web trả về mã ngoài khoảng chấp nhận",
+            "the website answered with an unexpected status",
+        ),
+        11 => (
+            "keyword_missing",
+            "Trang web không có nội dung cần tìm",
+            "the expected text is not on the page",
+        ),
+        12 => {
+            ("login_rejected", "Trang web từ chối đăng nhập thử", "the test sign-in was rejected")
+        }
+        13 => (
+            "too_many_redirects",
+            "Trang web chuyển hướng quá nhiều lần",
+            "the website redirected too many times",
+        ),
+        14 => (
+            "http_failure",
+            "Trang web trả lời sai giao thức HTTP hoặc ngắt giữa chừng",
+            "the HTTP answer was invalid or cut short",
+        ),
+        15 => (
+            "login_stopped",
+            "Đã dừng kiểm tra đăng nhập sau 3 lần bị từ chối. Hãy nhập mật khẩu mới hoặc cho chạy lại",
+            "sign-in check stopped after 3 rejections, enter a new password or resume it",
+        ),
+        16 => (
+            "login_moved",
+            "Trang đăng nhập chuyển sang địa chỉ khác nên InfraPlot không gửi mật khẩu",
+            "the sign-in moved to another address, so the password was not sent",
+        ),
         _ => ("tls_failure", "Lỗi khi bắt tay TLS", "TLS handshake failed"),
+    };
+    match status {
+        Some(n) => (key, format!("{vi} (HTTP {n})"), format!("{en} (HTTP {n})")),
+        None => (key, vi.into(), en.into()),
     }
 }
 
@@ -194,6 +232,9 @@ pub(crate) struct Item {
     pub since: DateTime<Utc>,
     pub occurred_at: DateTime<Utc>,
     pub reason: i16,
+    pub status: Option<i16>,
+    /// Only the handshake was checked, so the wording may speak of SSL.
+    pub tls: bool,
 }
 impl Item {
     pub fn seconds(&self) -> i64 {
@@ -220,10 +261,12 @@ pub(crate) async fn load(state: &AppState, id: Uuid) -> ApiResult<Option<Notice>
     else {
         return Ok(None);
     };
-    type Raw = (Uuid, Option<Uuid>, String, String, DateTime<Utc>, DateTime<Utc>, i16);
+    type Raw =
+        (Uuid, Option<Uuid>, String, String, DateTime<Utc>, DateTime<Utc>, i16, Option<i16>, bool);
     let rows: Vec<Raw> = sqlx::query_as(
         "SELECT r.id,r.project_id,r.kind,r.name,coalesce(e.since,d.since,e.occurred_at),
-                e.occurred_at,coalesce(d.reason,e.reason,0::smallint)
+                e.occurred_at,coalesce(d.reason,e.reason,0::smallint),coalesce(d.status,e.status),
+                m.check_type='tls'
          FROM tls_events e JOIN domain_rows r ON r.id=e.domain_id
          JOIN tls_monitors m ON m.id=r.id LEFT JOIN tls_events d ON d.id=e.down_id
          WHERE e.notice_id=$1 AND m.enabled AND NOT m.paused",
@@ -233,9 +276,9 @@ pub(crate) async fn load(state: &AppState, id: Uuid) -> ApiResult<Option<Notice>
     .await?;
     let mut items = rows
         .into_iter()
-        .map(|(domain, project, kind, name, since, occurred_at, reason)| {
+        .map(|(domain, project, kind, name, since, occurred_at, reason, status, tls)| {
             let name = state.cipher.decrypt_text(&format!("domains.name:{domain}"), &name)?;
-            Ok(Item { domain, project, kind, name, since, occurred_at, reason })
+            Ok(Item { domain, project, kind, name, since, occurred_at, reason, status, tls })
         })
         .collect::<ApiResult<Vec<_>>>()?;
     items.sort_by(|a, b| a.name.cmp(&b.name));

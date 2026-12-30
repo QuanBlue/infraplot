@@ -59,6 +59,40 @@ cổng rộng mở cho mọi địa chỉ, luật trùng, Security Group chưa g
 Người sửa được luật có thể **Chấp nhận** một phát hiện kèm lý do và ngày hết hạn. Phát hiện hiện lại khi đến
 ngày đó hoặc khi nội dung luật thay đổi.
 
+## Kiểm tra tên miền còn hoạt động
+
+Mở một tên miền hoặc bản ghi SSL, vào phần **Giám sát → Cấu hình**. Có ba kiểu kiểm tra:
+
+| Kiểu | InfraPlot kiểm tra gì |
+|---|---|
+| **TLS** | Kết nối được và chứng chỉ còn hợp lệ. Đây là kiểu của các bản ghi đã bật giám sát từ trước. |
+| **Trang web** | Mở một đường dẫn và xem mã trả lời, có thể thêm từ khóa phải có trên trang. |
+| **Đăng nhập** | Đăng nhập thật bằng một tài khoản và xem có vào được không. |
+
+Hai kiểu sau, nếu dùng HTTPS, vẫn theo dõi chứng chỉ và ngày hết hạn. Khi thêm bản ghi mới, chọn ở mục **Theo dõi** để bật luôn với cài đặt mặc định.
+
+Phần Giám sát cho biết trang đang **Hoạt động** hay **Gián đoạn**, tốc độ phản hồi, tỉ lệ hoạt động trong 24 giờ và 30 ngày, và biểu đồ 24 giờ. Bảng tên miền có cột **Trạng thái**; bấm tiêu đề cột để đưa các trang đang lỗi lên đầu. Nút **Thử ngay** chạy ngay với cài đặt đang nhập mà không lưu gì.
+
+InfraPlot chỉ kiểm tra được địa chỉ mà máy chủ InfraPlot kết nối tới được. Các địa chỉ đặc biệt như `127.0.0.1` luôn bị chặn.
+
+### Kiểm tra đăng nhập
+
+**Hãy tạo một tài khoản riêng, ít quyền nhất có thể, chỉ để kiểm tra.** Không dùng tài khoản quản trị hay tài khoản của một người.
+
+1. Chọn cách đăng nhập. **HTTP Basic** là hộp hỏi tài khoản của trình duyệt. **Biểu mẫu hoặc API** là trang đăng nhập thông thường.
+2. Với Biểu mẫu, nhập **Đường dẫn nhận đăng nhập** và tên hai trường tài khoản, mật khẩu. Nhập thêm **Trang mở trước** nếu trang có mã chống giả mạo (CSRF): InfraPlot mở trang đó trước rồi gửi lại cookie và các ô ẩn.
+3. Cho biết thế nào là đăng nhập được: chữ chỉ có sau khi vào (ví dụ "Đăng xuất"), chữ chỉ có khi sai mật khẩu, hoặc một trang chỉ xem được sau khi đăng nhập. Cần ít nhất một điều, vì nhiều trang vẫn trả lời bình thường khi sai mật khẩu.
+4. Bấm **Thử ngay**, rồi lưu. Mỗi lần thử là một lần đăng nhập thật.
+
+InfraPlot không mở trình duyệt thật, nên **không dùng được** với trang có captcha, mã OTP hoặc xác thực hai lớp, đăng nhập một lần (SSO), hoặc trang đăng nhập chỉ chạy bằng JavaScript. Với loại cuối, nếu trang gửi đăng nhập dạng JSON thì chọn kiểu gửi **JSON (API)** và nhập địa chỉ nhận.
+
+Mật khẩu được bảo vệ như sau:
+
+- Mật khẩu được mã hóa khi lưu và không bao giờ hiện lại. Chỉ người được xem mật khẩu của dự án mới xem được tên tài khoản và đổi phần đăng nhập.
+- InfraPlot chỉ gửi mật khẩu tới đúng tên miền của bản ghi, không gửi theo khi trang chuyển sang tên miền khác. Với HTTP không mã hóa, bạn phải tự cho phép.
+- Đổi **tên miền hoặc loại bản ghi** sẽ gỡ tài khoản và tắt giám sát. Đổi **cổng, đường dẫn hoặc dự án** cũng vậy, nếu người đổi không được xem mật khẩu của dự án. Khi đó hãy nhập lại tài khoản.
+- Đăng nhập thử cách nhau ít nhất 5 phút. Nếu bị từ chối 3 lần liên tiếp, InfraPlot dừng để tránh làm khóa tài khoản. Nhập mật khẩu mới hoặc bấm **Thử lại một lần** để chạy tiếp.
+
 ## Sao lưu và sự cố
 
 Trạng thái sao lưu ở **Hệ thống > Sao lưu**. Khôi phục và chuyển máy: xem [backup.md](backup.md).
@@ -89,7 +123,7 @@ Ví dụ nội dung POST (`Content-Type: application/json`):
 
 Máy nhận cần trả HTTP 2xx trong 10 giây. InfraPlot không theo chuyển hướng và thử tối đa 8 lần trong khoảng 24 giờ nếu cảnh báo còn hiệu lực. Để tránh xử lý trùng nếu phản hồi bị mất, dùng `event_id` làm khóa khi trường này khác `null`; nếu là `null` thì dùng bộ ba `kind`, `record.id`, `deadline`.
 
-### Sự kiện giám sát SSL
+### Sự kiện giám sát tên miền
 
 Khi một tên miền hoặc bản ghi SSL có bật giám sát, Webhook còn nhận `tls_down` (gặp sự cố), `tls_recovered` (hoạt động lại) và `cert_changed` (chứng chỉ đang chạy đã đổi). Giám sát mặc định tắt cho từng bản ghi.
 
@@ -112,7 +146,19 @@ Khi một tên miền hoặc bản ghi SSL có bật giám sát, Webhook còn nh
 }
 ```
 
-`reason` là `expired`, `not_yet_valid`, `hostname_mismatch`, `untrusted_issuer`, `connection_failed`, `timeout`, `dns_failure`, `tls_failure` hoặc `blocked_address`. `cert_changed` không có `since`, `reason`, `message`; `down_seconds` chỉ có ở `tls_recovered`.
+`reason` là `expired`, `not_yet_valid`, `hostname_mismatch`, `untrusted_issuer`, `connection_failed`, `timeout`, `dns_failure`, `tls_failure`, `blocked_address`, hoặc một trong các lý do của kiểm tra trang web và đăng nhập:
+
+| `reason` | Ý nghĩa |
+|---|---|
+| `unexpected_status` | Mã trả lời ngoài khoảng cho phép |
+| `keyword_missing` | Không thấy từ khóa trên trang |
+| `login_rejected` | Trang web từ chối tài khoản |
+| `login_stopped` | Đã dừng đăng nhập thử sau 3 lần bị từ chối |
+| `login_moved` | Trang đăng nhập chuyển sang nơi khác nên không gửi mật khẩu |
+| `too_many_redirects` | Chuyển hướng quá 5 lần |
+| `http_failure` | Kết nối được nhưng không đọc được câu trả lời |
+
+`http_status` là mã HTTP nhận được, chỉ có khi trang web đã trả lời. Tên sự kiện vẫn bắt đầu bằng `tls_` cho mọi kiểu kiểm tra. `cert_changed` không có `since`, `reason`, `message`; `down_seconds` chỉ có ở `tls_recovered`.
 
 Thông báo sự cố được gửi sau khoảng 2 phút. Nếu từ 5 tên miền trở lên bắt đầu lỗi cùng lúc, InfraPlot chờ tối đa 15 phút rồi gửi **một** thông báo chung, vì nguyên nhân thường là mạng của chính InfraPlot hoặc hạ tầng dùng chung. Khi đó `record` và `project_id` là `null`, `records` liệt kê từng tên miền. Khi các tên miền đó hoạt động lại cũng gộp như vậy.
 

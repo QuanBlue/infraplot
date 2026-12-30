@@ -162,7 +162,13 @@ pub(crate) const TABLES: &[Layout] = &[
         json: &[],
         indexes: &[],
     },
-    Layout { table: "tls_monitors", keys: &["id"], text: &[], json: &["live"], indexes: &[] },
+    Layout {
+        table: "tls_monitors",
+        keys: &["id"],
+        text: &["username", "password"],
+        json: &["live", "config"],
+        indexes: &[],
+    },
     Layout {
         table: "domain_files",
         keys: &["id"],

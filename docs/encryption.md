@@ -44,6 +44,7 @@ Existing credential, certificate and TOTP ciphertext retains its original contex
 | `project_services` | `name`, `external_id`, `region`, `endpoint`, `public_ip`, `note` | `details` | — | `name_bidx` |
 | `firewall_rules` | `source`, `destination`, `port`, `nat_public`, `nat_private`, `ticket`, `requester`, `note` | — | — | — |
 | `domains` | `name`, `target`, `provider`, `note` | — | — | — |
+| `tls_monitors` | `username`, `password` | `live`, `config` | — | — |
 | `domain_files` | `name`, `uploaded_by` | — | `data` | — |
 | `vulnerabilities` | `title`, `cvss_vector`, `cve`, `cwe`, `owasp`, `rule_id`, `assessment`, `affected_target`, `description`, `poc`, `impact`, `remediation` | — | — | `fingerprint_bidx` |
 | `vulnerability_activities` | `actor_name`, `body` | `meta` | — | — |

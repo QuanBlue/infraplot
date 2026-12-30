@@ -33,7 +33,9 @@ pub fn routes() -> Router<AppState> {
         .route("/domains", get(list).post(create))
         .route("/domains/export", get(export_xlsx))
         .route("/domains/{id}", patch_delete())
-        .route("/domains/{id}/monitor", get(monitor::details).put(monitor::configure))
+        .route("/domains/{id}/monitor", get(monitor::details).put(monitor::settings::configure))
+        .route("/domains/{id}/monitor/test", axum::routing::post(monitor::settings::test))
+        .route("/domains/{id}/monitor/resume", axum::routing::post(monitor::settings::resume))
         .route("/domains/{id}/check", axum::routing::post(monitor::check_now))
         .route("/domains/{id}/files", get(list_files))
 }
@@ -95,6 +97,11 @@ pub struct DomainRow {
     pub paused: Option<bool>,
     #[ts(optional = nullable)]
     pub healthy: Option<bool>,
+    #[ts(optional = nullable)]
+    pub check_type: Option<monitor::CheckType>,
+    /// Share of good checks in the last 24 hours, only in the list.
+    #[ts(optional = nullable)]
+    pub uptime: Option<f64>,
     #[ts(optional = nullable)]
     pub live_until: Option<NaiveDate>,
     #[ts(optional = nullable)]
@@ -335,8 +342,14 @@ async fn check_server(db: &mut PgConnection, user: &User, input: &DomainInput) -
 }
 
 async fn list(user: User, State(state): State<AppState>) -> ApiResult<Json<Vec<DomainRow>>> {
-    let rows = sqlx::query_scalar("SELECT to_jsonb(rec) FROM domain_rows rec
-         WHERE $1 OR project_id IS NULL OR project_id IN (SELECT project_id FROM project_members WHERE user_id = $2)",
+    // Hourly totals: 24 rows per monitor instead of up to 1440 heartbeats.
+    let rows = sqlx::query_scalar(
+        "SELECT to_jsonb(rec) || jsonb_build_object('check_type', m.check_type, 'uptime', u.uptime)
+         FROM domain_rows rec LEFT JOIN tls_monitors m ON m.id = rec.id AND m.enabled
+         LEFT JOIN (SELECT domain_id, sum(up)::float8 / sum(checks) AS uptime FROM tls_hours
+                    WHERE hour > now() - interval '24 hours' GROUP BY domain_id) u ON u.domain_id = m.id
+         WHERE $1 OR rec.project_id IS NULL
+            OR rec.project_id IN (SELECT project_id FROM project_members WHERE user_id = $2)",
     )
     .bind(user.sees_all_projects())
     .bind(user.id)
@@ -395,19 +408,23 @@ async fn update(
     check_server(&mut tx, &user, &input.data).await?;
     let before = crud::lock(&state.cipher, &mut tx, &TABLE, id, input.version).await?;
     let after = crud::update(&state.cipher, &mut tx, &TABLE, id, &input.data).await?;
-    if before["name"] != after["name"]
-        || before["port"] != after["port"]
-        || before["kind"] != after["kind"]
+    let changed = |fields: &[&str]| fields.iter().any(|f| before[*f] != after[*f]);
+    // A stored sign-in was given for one host. For other parts of the address and for a move, the
+    // person must be allowed to use it; otherwise it could be sent to a place of their choice.
+    if changed(&["name", "kind"])
+        || (changed(&["port", "path", "project_id"])
+            && !(user.can_access_domain_files(current)
+                && user.can_access_domain_files(input.data.project_id)))
     {
+        monitor::settings::drop_account(&state, &mut tx, &user, id).await?;
+    }
+    if changed(&["name", "port", "kind"]) {
         if input.data.kind == DomainKind::License {
             sqlx::query("DELETE FROM tls_monitors WHERE id=$1").bind(id).execute(&mut *tx).await?;
         } else {
             sqlx::query("UPDATE tls_monitors SET live=NULL,live_until=NULL,read_at=NULL,failing_since=NULL,healthy=NULL,failures=0,lease=NULL,next_check=now() WHERE id=$1").bind(id).execute(&mut *tx).await?;
         }
-        sqlx::query("DELETE FROM tls_heartbeats WHERE domain_id=$1")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+        monitor::forget(&mut tx, id).await?;
     }
     // The form sends back the certificate's date. Only a date someone typed is a manual one.
     sqlx::query(

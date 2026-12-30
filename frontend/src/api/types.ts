@@ -90,6 +90,8 @@ export type Certificate = { subject: string, cn: string | null, sans: Array<stri
 
 export type CheckResult = "pending" | "found" | "missing" | "mismatch";
 
+export type CheckType = "tls" | "http" | "login";
+
 export type Column = { field: string, title: string, };
 
 export type CompletenessField = "owner" | "bo" | "map" | "docs" | "contacts" | "ip" | "cloud_network" | "os" | "cpu" | "ram" | "disk" | "ports" | "review" | "expiry";
@@ -166,7 +168,11 @@ export type DomainInput = { kind: DomainKind, name: string, project_id: string |
 
 export type DomainKind = "domain" | "ssl" | "license";
 
-export type DomainRow = { id: string, kind: DomainKind, name: string, project_id: string | null, project: string | null, project_name: string | null, server_id: string | null, server: string | null, record_type: string, proxied: boolean, zero_trust: boolean, port: number | null, path: string, target: string, provider: string, expires_on: string | null, auto_renew: boolean, cost: number | null, currency: string, note: string, file_count: number, monitoring?: boolean | null, paused?: boolean | null, healthy?: boolean | null, live_until?: string | null, file_until?: string | null, 
+export type DomainRow = { id: string, kind: DomainKind, name: string, project_id: string | null, project: string | null, project_name: string | null, server_id: string | null, server: string | null, record_type: string, proxied: boolean, zero_trust: boolean, port: number | null, path: string, target: string, provider: string, expires_on: string | null, auto_renew: boolean, cost: number | null, currency: string, note: string, file_count: number, monitoring?: boolean | null, paused?: boolean | null, healthy?: boolean | null, check_type?: CheckType | null, 
+/**
+ * Share of good checks in the last 24 hours, only in the list.
+ */
+uptime?: number | null, live_until?: string | null, file_until?: string | null, 
 /**
  * Which certificate counts (`live`, `file`, or `stale` for an old live reading) and its last day.
  */
@@ -445,6 +451,8 @@ export type RuleFinding = { key: string, kind: string, severity: string, detail:
 
 export type SavedAsset = { id: string, };
 
+export type Scheme = "https" | "http";
+
 export type SearchHit = { 
 /**
  * `server`, `project`, `domain`, `vulnerability`, `vpc`, `security_group`, `firewall`, `asset` or `doc`.
@@ -521,6 +529,27 @@ export type ServiceInput = { kind: string, name: string, external_id: string, re
 export type Session = { id: string, ip: string, user_agent: string, created_at: string, last_seen_at: string, current: boolean, };
 
 export type SgRule = { direction: string, protocol: string, port: string, cidr_or_sg: string, note: string, rule_id: string, };
+
+/**
+ * How to sign in. The account itself is stored apart from this.
+ */
+export type SignIn = { mode: SignInMode, 
+/**
+ * Someone accepted that the password travels unencrypted.
+ */
+allow_plain: boolean, 
+/**
+ * Opened first for its cookies and hidden inputs. Empty: not needed.
+ */
+page: string, submit: string, format: SignInFormat, user_field: string, password_field: string, present: string, absent: string, 
+/**
+ * Opened with the session afterwards.
+ */
+then_path: string, then_keyword: string, };
+
+export type SignInFormat = "urlencoded" | "json";
+
+export type SignInMode = "basic" | "form";
 
 export type SubnetInput = { vpc_id: string, name: string, external_id: string, cidr: string, note: string, };
 
@@ -615,6 +644,18 @@ export type VulnerabilityVersion = { version?: number, };
 export type VulnerabilityWatcher = { id: string, name: string, user_id?: string | null, contact_id?: string | null, };
 
 export type VulnerabilityWatcherInput = { user_id?: string | null, contact_id?: string | null, };
+
+export type WebCheck = { scheme: Scheme, 
+/**
+ * Missing means the path of the record.
+ */
+path: string | null, method: WebMethod, status_min: number, status_max: number, keyword: string, 
+/**
+ * Seconds for the whole check, redirects and sign-in included.
+ */
+timeout: number, login: SignIn | null, };
+
+export type WebMethod = "GET" | "HEAD";
 
 export type WikiHubPageDetail = { id: string, space_key: string, space_name: string, parent_id: string | null, slug: string, title: string, status: string, content_html: string, content_text: string, updated_at: string, updated_by_name: string | null, url_path: string, external_url: string, };
 

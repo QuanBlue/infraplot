@@ -155,3 +155,13 @@ test("the tree says what is missing, sorts by the most missing, and lists every 
   click(button("Expand all"));
   expect(box.querySelector("tbody td.mono")!.textContent).toBe("10.0.0.110.0.0.2VIP10.0.0.3");
 });
+
+test("issue types show counts and filter within a stage", () => {
+  const issues = [issue("no_ports", "server", "web"), issue("inactive_contact", "server", "other")];
+  const { box } = mount({ projects, issues });
+  const select = box.querySelector<HTMLSelectElement>('select[aria-label="Issue type"]')!;
+  expect(select.textContent).toContain("No ports declared (1)");
+  act(() => { select.value = "no_ports"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  expect(box.querySelectorAll(".work-list li")).toHaveLength(1);
+  expect(box.querySelector(".work-list li")!.textContent).toContain("web");
+});

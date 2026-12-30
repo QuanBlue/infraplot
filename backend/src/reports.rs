@@ -745,6 +745,9 @@ fn show(field: &str, value: Option<&Value>) -> String {
             ("used_by", "contact") => "Nhân sự",
             ("used_by", "reserved") => "Giữ chỗ",
             ("entity", "vulnerability") => "Lỗ hổng",
+            ("entity", "domain") => "Tên miền / SSL",
+            ("issue", "domain_expiring") => "Tên miền / SSL sắp hết hạn",
+            ("issue", "cert_expiring") => "Chứng chỉ TLS sắp hết hạn",
             ("issue", "vuln_overdue") => "Lỗ hổng quá hạn",
             ("issue", "vuln_due_soon") => "Lỗ hổng sắp đến hạn",
             ("issue", "vuln_pending_retest") => "Lỗ hổng chờ kiểm tra lại",
@@ -952,6 +955,15 @@ async fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reports_distinguish_tls_from_registration_expiry() {
+        assert_eq!(show("issue", Some(&Value::from("cert_expiring"))), "Chứng chỉ TLS sắp hết hạn");
+        assert_eq!(
+            show("issue", Some(&Value::from("domain_expiring"))),
+            "Tên miền / SSL sắp hết hạn"
+        );
+    }
 
     #[test]
     fn formulas_become_text() {

@@ -24,7 +24,15 @@ export function WorkList({ groups }: { groups: WorkGroup[] }) {
   ];
   const tabs = names.filter(([key]) => stages[key].length);
   const stage = picked && stages[picked].length ? picked : tabs[0]?.[0];
-  const rows = stage ? stages[stage] : [];
+  const [kind, setKind] = useState("");
+  const stageRows = stage ? stages[stage] : [];
+  const types = new Map<string, { label: string; count: number }>();
+  for (const row of stageRows) {
+    const key = row.issue.issue;
+    types.set(key, { label: row.what, count: (types.get(key)?.count ?? 0) + 1 });
+  }
+  const filter = types.has(kind) ? kind : "";
+  const rows = filter ? stageRows.filter((row) => row.issue.issue === filter) : stageRows;
   return (
     <section className="panel flex flex-none flex-col gap-2 px-5 py-4 max-sm:px-3" aria-labelledby="work-list">
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
@@ -33,9 +41,22 @@ export function WorkList({ groups }: { groups: WorkGroup[] }) {
           <Tabs
             label={t("Nhóm việc cần làm", "To-do stage")}
             value={stage}
-            onChange={(key) => { setPicked(key); setAll(false); }}
+            onChange={(key) => { setPicked(key); setKind(""); setAll(false); }}
             items={tabs.map(([key, name]) => [key, name, stages[key].length])}
           />
+        )}
+        {types.size > 0 && (
+          <select
+            aria-label={t("Loại việc", "Issue type")}
+            className="input ml-auto !w-auto max-w-full"
+            value={filter}
+            onChange={(event) => { setKind(event.target.value); setAll(false); }}
+          >
+            <option value="">{t("Tất cả loại", "All types")} ({number(stageRows.length)})</option>
+            {[...types].map(([key, type]) => (
+              <option key={key} value={key}>{type.label} ({number(type.count)})</option>
+            ))}
+          </select>
         )}
       </div>
       {!stage ? (

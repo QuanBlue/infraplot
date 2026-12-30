@@ -58,6 +58,7 @@ pub(crate) async fn migrate(
         ("users", "totp_secret"),
         ("users", "totp_pending"),
         ("attachments", "data"),
+        ("project_doc_files", "data"),
         ("users", "avatar_original"),
         ("users", "avatar_cropped"),
         ("contacts", "avatar_original"),
@@ -209,6 +210,7 @@ async fn binary(
         (false, "attachments", _) => {
             "AND (size IS NULL OR substring(data FROM 1 FOR 1) <> decode('01','hex'))"
         }
+        (false, "project_doc_files", _) => "AND substring(data FROM 1 FOR 1) <> decode('01','hex')",
         (false, "users", "avatar_original") | (false, "contacts", "avatar_original") => {
             "AND substring(avatar_original FROM 1 FOR 1) <> decode('01','hex')"
         }

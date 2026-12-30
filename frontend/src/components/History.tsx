@@ -1,10 +1,12 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
+import { useServers } from "../api/queries";
 import type { AuditEntry } from "../api/types";
 import { auditFieldLabel, describe } from "../lib/changes";
 import { dateTimeFull, matches } from "../lib/format";
 import { type Lang, useI18n } from "../lib/i18n";
 import { actionLabels, entityLabels } from "../lib/labels";
+import { useMe } from "../me";
 import { Icon } from "./Icon";
 import { Button, Dropdown, Empty } from "./ui";
 
@@ -17,8 +19,8 @@ export type ActionTone = "create" | "update" | "delete" | "auth" | "neutral";
 
 export function actionTone(action: string): ActionTone {
   const a = action.toLowerCase();
-  if (a === "create" || a === "attach" || a === "import" || a === "enable_two_factor" || a === "handover") return "create";
-  if (a === "delete" || a === "detach" || a === "revoke" || a === "lock" || a === "disable_two_factor") return "delete";
+  if (a === "create" || a === "attach" || a === "import" || a === "enable_two_factor" || a === "handover" || a === "restore" || a === "approve") return "create";
+  if (a === "delete" || a === "purge" || a === "detach" || a === "revoke" || a === "lock" || a === "disable_two_factor" || a === "reject") return "delete";
   if (a === "login" || a === "logout" || a === "change_password" || a === "reset_password" || a === "reset_two_factor" || a === "rotate_key") {
     return "auth";
   }
@@ -220,8 +222,26 @@ function formatDayHeading(iso: string, lang: Lang): string {
   return formatted;
 }
 
-export function History({ entries }: { entries: AuditEntry[] }) {
+export function History({ entries: history }: { entries: AuditEntry[] }) {
   const { lang, t } = useI18n();
+  const { canViewSecrets } = useMe();
+  const servers = useServers().data;
+  const projects = useMemo(() => new Map(servers?.map((server) => [server.id, server.project_id])), [servers]);
+  // After a move, access requires the current project role and the snapshot's project role.
+  const entries = history.map((entry) => {
+    if (entry.entity !== "server") return entry;
+    const projectId = projects.get(entry.entity_id);
+    const { before, after } = entry.detail;
+    const visible = (snapshot: unknown) => {
+      if (!isValues(snapshot) || !("access" in snapshot)) return snapshot;
+      const snapshotId = typeof snapshot.project_id === "string" ? snapshot.project_id : projectId;
+      if (canViewSecrets(projectId) && canViewSecrets(snapshotId)) return snapshot;
+      const copy = { ...snapshot };
+      delete copy.access;
+      return copy;
+    };
+    return { ...entry, detail: { ...entry.detail, before: visible(before), after: visible(after) } };
+  });
   const [query, setQuery] = useState("");
   const [actionFilter, setActionFilter] = useState("");
   const [entityFilter, setEntityFilter] = useState("");

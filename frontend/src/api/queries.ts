@@ -22,6 +22,7 @@ import type {
   ReportTemplate,
   ServerRow,
   ServerServiceRow,
+  TrashedProjectRow,
   VulnerabilityDetail,
   VulnerabilityQuery,
   VulnerabilityRow,
@@ -48,6 +49,7 @@ const useList = <T>(path: string, enabled = true) =>
 export const useServers = () => useList<ServerRow>("servers");
 export const useServerServices = (enabled = true) => useList<ServerServiceRow>("server-services", enabled);
 export const useProjects = () => useList<ProjectRow>("projects");
+export const useTrashedProjects = (enabled = true) => useList<TrashedProjectRow>("projects/trash", enabled);
 export const useIssues = () => useList<Issue>("issues");
 export const useContacts = () => useList<Saved<Contact>>("contacts");
 export function useDirectory(projectId?: string) {

@@ -45,16 +45,14 @@ export function ServerDetail() {
   const issueText = issueLabels(lang);
   const { id } = useParams();
   const navigate = useNavigate();
-  const { can, canEditServers, canViewSecrets } = useMe();
+  const { canEditServers, canViewSecrets } = useMe();
   const query = useServer(id);
   const servers = useServers();
   const project = useProjects().data?.find((item) => item.id === query.data?.server.project_id);
   const issues = (useIssues().data ?? []).filter((issue) => issue.id === id);
   const refresh = useRefresh();
   const [params, setParams] = useSearchParams();
-  const tab = (params.get("tab") as Tab | null) ?? "overview";
   const siblings = (servers.data ?? []).filter((server) => server.project_id === query.data?.server.project_id && server.status !== "retired");
-  const secrets = canViewSecrets(query.data?.server.project_id);
 
   if (!query.data) {
     return (
@@ -64,8 +62,17 @@ export function ServerDetail() {
     );
   }
   const { server, ips } = query.data;
-  const releasable = ips.length + (server.elastic_ip ? server.elastic_ip.split(", ").length : 0);
   const editable = canEditServers(server.project_id);
+  const tabs: [Tab, string, number?][] = [
+    ["overview", t("Tổng quan", "Overview")],
+    ["services", t("Dịch vụ", "Services"), query.data.running_services.length || undefined],
+    ["network", t("Mạng & port", "Network & ports")],
+    ["links", t("Phụ thuộc", "Dependencies")],
+  ];
+  if (canViewSecrets(server.project_id)) tabs.push(["secrets", t("Đăng nhập", "Credentials")]);
+  if (editable) tabs.push(["history", t("Lịch sử", "History")]);
+  const tab = tabs.find(([key]) => key === params.get("tab"))?.[0] ?? "overview";
+  const releasable = ips.length + (server.elastic_ip ? server.elastic_ip.split(", ").length : 0);
   const roleIcon = serverRoleIcon(server.role);
 
   return (
@@ -218,14 +225,7 @@ export function ServerDetail() {
             label={t("Thông tin server", "Server details")}
             value={tab}
             onChange={(value) => setParams({ tab: value }, { replace: true })}
-            items={[
-              ["overview", t("Tổng quan", "Overview")],
-              ["services", t("Dịch vụ", "Services"), query.data.running_services.length || undefined],
-              ["network", t("Mạng & port", "Network & ports")],
-              ["links", t("Phụ thuộc", "Dependencies")],
-              ...(secrets ? ([["secrets", t("Đăng nhập", "Credentials")]] as [Tab, string][]) : []),
-              ...(can("servers.edit") ? ([["history", t("Lịch sử", "History")]] as [Tab, string][]) : []),
-            ]}
+            items={tabs}
           />
         </div>
       </header>
@@ -235,8 +235,8 @@ export function ServerDetail() {
         {tab === "services" && <ServicesTab detail={query.data} editable={editable} />}
         {tab === "network" && <NetworkTab detail={query.data} />}
         {tab === "links" && <LinksTab detail={query.data} />}
-        {tab === "secrets" && secrets && <SecretsTab key={server.id} server={server.id} serverIp={server.primary_ip} projectId={server.project_id} />}
-        {tab === "history" && can("servers.edit") && <HistoryTab server={server.id} />}
+        {tab === "secrets" && <SecretsTab key={server.id} server={server.id} serverIp={server.primary_ip} projectId={server.project_id} />}
+        {tab === "history" && editable && <HistoryTab server={server.id} />}
       </div>
     </div>
   );
@@ -277,6 +277,8 @@ function ServiceStatusBadge({ status }: { status: ServerServiceStatus }) {
 
 function OverviewTab({ detail: { server, disks, running_services }, editable, onOpenServices }: { detail: Detail; editable: boolean; onOpenServices: () => void }) {
   const t = useT();
+  const { canViewSecrets } = useMe();
+  const showAccess = canViewSecrets(server.project_id) && !!server.access;
   const unit = (value: number | null, name: string) => (value ? `${number(value)} ${name}` : "");
   const bandwidth = serverBandwidthLabel(server);
   const totalDiskGb = disks.reduce((sum, d) => sum + (d.size_gb ?? 0), 0) || server.disk_gb || 0;
@@ -498,9 +500,9 @@ function OverviewTab({ detail: { server, disks, running_services }, editable, on
       </section>
 
       {/* Access & Notes Bento */}
-      {(server.access || server.note) && (
-        <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-          {server.access && (
+      {(showAccess || server.note) && (
+        <div className={`grid grid-cols-1 gap-3 ${showAccess && server.note ? "lg:grid-cols-2" : ""}`}>
+          {showAccess && (
             <section className="profile-card">
               <div className="profile-card__head">
                 <h2>{t("Cách truy cập", "Access")}</h2>
@@ -824,15 +826,20 @@ function ServiceDialog({
   );
 }
 
-/** The Security Groups attached to a server, and their inbound rules. */
-function useInboundRules(server: Detail["server"]) {
+/** The Security Groups attached to a server, and all their inbound & outbound rules. */
+function useSecurityGroupRules(server: Detail["server"]) {
   const projectSgs = useQuery({
     queryKey: ["project-sgs", server.project_id],
     queryFn: () => api<ProjectSecurityGroup[]>("GET", `/projects/${server.project_id}/security-groups`),
     enabled: (server.security_group_ids?.length ?? 0) > 0,
   });
   const groups = (projectSgs.data ?? []).filter((sg) => (server.security_group_ids ?? []).includes(sg.id));
-  const rules = groups.flatMap((sg) => sg.rules.filter((r) => r.direction === "inbound").map((r) => ({ ...r, group: sg.name })));
+  const rules = groups
+    .flatMap((sg) => sg.rules.map((r) => ({ ...r, group: sg.name })))
+    .sort((a, b) => {
+      if (a.direction !== b.direction) return a.direction === "inbound" ? -1 : 1;
+      return a.group.localeCompare(b.group);
+    });
   return { groups, rules };
 }
 
@@ -842,7 +849,7 @@ function NetworkTab({ detail: { server, ips, ports } }: { detail: Detail }) {
   const networks = useNetworks();
   const prefixes = usePrefixes();
   const bandwidth = serverBandwidthLabel(server);
-  const { groups: linkedSgs } = useInboundRules(server);
+  const { groups: linkedSgs } = useSecurityGroupRules(server);
   const mapped = canViewIpam();
   const subnets = useQuery({
     queryKey: ["project-subnets", server.project_id],
@@ -1014,49 +1021,98 @@ function NetworkTab({ detail: { server, ips, ports } }: { detail: Detail }) {
 
 function OpenPorts({ server, legacy }: { server: Detail["server"]; legacy: Detail["ports"] }) {
   const t = useT();
-  const { groups, rules } = useInboundRules(server);
+  const { groups, rules } = useSecurityGroupRules(server);
+  const [direction, setDirection] = useState<"all" | "inbound" | "outbound">("all");
+  const inboundCount = rules.filter((r) => r.direction === "inbound").length;
+  const outboundCount = rules.filter((r) => r.direction === "outbound").length;
+  const visible = direction === "all" ? rules : rules.filter((r) => r.direction === direction);
   return (
     <section className="profile-card">
-      <div className="profile-card__head">
+      <div className="profile-card__head flex-wrap gap-2">
         <div className="flex items-center gap-2">
           <h2>{t("Port đang mở (theo Security Group)", "Open ports (from Security Groups)")}</h2>
           <span className="proj-count-pill">{rules.length}</span>
         </div>
+        {rules.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1" role="group" aria-label={t("Lọc chiều lưu lượng", "Filter traffic direction")}>
+            {(
+              [
+                ["all", t(`Tất cả (${rules.length})`, `All (${rules.length})`)],
+                ["inbound", `Inbound (${inboundCount})`],
+                ["outbound", `Outbound (${outboundCount})`],
+              ] as const
+            ).map(([key, label]) => (
+              <Button key={key} small active={direction === key} onClick={() => setDirection(key)}>
+                {label}
+              </Button>
+            ))}
+          </div>
+        )}
       </div>
       <div className="profile-card__body !p-0">
-        {rules.length > 0 ? (
+        {visible.length > 0 ? (
           <div className="overflow-x-auto px-4 pb-2">
-            <table className="table min-w-[640px]">
+            <table className="table min-w-[760px]">
               <thead>
                 <tr>
-                  <th className="w-[14%]">Port</th>
+                  <th className="w-[110px]">{t("Chiều", "Direction")}</th>
+                  <th className="w-[12%]">Port</th>
                   <th className="w-[10%]">{t("Giao thức", "Protocol")}</th>
-                  <th className="w-[24%]">{t("Cho phép từ", "Allowed from")}</th>
+                  <th className="w-[24%]">
+                    {direction === "inbound"
+                      ? t("Cho phép từ", "Allowed from")
+                      : direction === "outbound"
+                        ? t("Cho phép tới", "Allowed to")
+                        : t("Nguồn / Đích", "Source / Destination")}
+                  </th>
                   <th className="w-[22%]">Security Group</th>
                   <th>{t("Ghi chú", "Note")}</th>
                 </tr>
               </thead>
               <tbody>
-                {rules.map((r, i) => (
-                  <tr key={i}>
-                    <th className="mono">{r.port || "All"}</th>
-                    <td>
-                      <span className="tag mono">{r.protocol.toUpperCase()}</span>
-                    </td>
-                    <td className="mono !whitespace-normal [overflow-wrap:anywhere]">{r.cidr_or_sg}</td>
-                    <td className="!whitespace-normal [overflow-wrap:anywhere]">{r.group}</td>
-                    <td className="!whitespace-normal [overflow-wrap:anywhere]">{r.note}</td>
-                  </tr>
-                ))}
+                {visible.map((r, i) => {
+                  const isInbound = r.direction === "inbound";
+                  return (
+                    <tr key={`${r.group}-${r.direction}-${r.protocol}-${r.port}-${r.cidr_or_sg}-${i}`}>
+                      <td>
+                        <span
+                          className={`tag font-semibold ${
+                            isInbound
+                              ? "!border-accent/35 !bg-accent-soft !text-accent"
+                              : "!border-warn/35 !bg-warn/10 !text-warn"
+                          }`}
+                        >
+                          {isInbound ? "Inbound" : "Outbound"}
+                        </span>
+                      </td>
+                      <th className="mono">{r.port || "All"}</th>
+                      <td>
+                        <span className="tag mono">{r.protocol.toUpperCase()}</span>
+                      </td>
+                      <td className="mono !whitespace-normal [overflow-wrap:anywhere]">{r.cidr_or_sg}</td>
+                      <td className="!whitespace-normal [overflow-wrap:anywhere]">{r.group}</td>
+                      <td className="!whitespace-normal [overflow-wrap:anywhere]">{r.note}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         ) : (
           <div className="px-5 py-4 text-[13px] text-muted">
             <p>
-              {groups.length
-                ? t("Security Group của server chưa có inbound rule.", "The server's Security Groups have no inbound rules.")
-                : t("Server chưa gắn Security Group.", "No Security Group is attached to this server.")}
+              {rules.length > 0
+                ? t(
+                    direction === "inbound"
+                      ? "Không có rule Inbound nào trong các Security Group của server."
+                      : "Không có rule Outbound nào trong các Security Group của server.",
+                    direction === "inbound"
+                      ? "No inbound rules found in this server's Security Groups."
+                      : "No outbound rules found in this server's Security Groups.",
+                  )
+                : groups.length
+                  ? t("Security Group của server chưa có rule Inbound/Outbound nào.", "The server's Security Groups have no inbound or outbound rules.")
+                  : t("Server chưa gắn Security Group.", "No Security Group is attached to this server.")}
             </p>
             {legacy.length > 0 && (
               <p className="mt-1.5">

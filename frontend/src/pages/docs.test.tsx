@@ -1,0 +1,334 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+import { MemoryRouter, Route, Routes } from "react-router";
+import { expect, onTestFinished, test, vi } from "vitest";
+import type { Me, Project, ProjectDocDetail, ProjectDocRow, ProjectWikiHubBinding, WikiHubPageDetail, WikiHubPageList } from "../api/types";
+import { ProjectDocs } from "../components/ProjectDocs";
+import { WikiHubSettingsTab } from "../components/WikiHubSettings";
+import { MarkdownView, diffLines, sanitizeWikiHtml } from "../lib/markdown";
+import { MeContext } from "../me";
+
+const sampleProject: Project = {
+  id: "proj-1",
+  code: "DMS",
+  name: "DMS Platform",
+  description: "Main platform",
+  summary: "",
+  category: "Core",
+  icon_name: null,
+  icon_color: null,
+  icon_data: null,
+  links: [],
+  owner_id: null,
+  pm_id: null,
+  bo_id: null,
+  app_bo_id: null,
+  deploy_dev_id: null,
+  archived: false,
+  version: 1,
+  updated_at: "2026-12-30T00:00:00Z",
+};
+
+const memberMe: Me = {
+  user: {
+    id: "u-member",
+    username: "member",
+    name: "Regular Member",
+    email: "member@example.com",
+    role: "user",
+    must_change_password: false,
+    two_factor: false,
+    receive_emails: false,
+    avatar_version: 0,
+  },
+  next_step: null,
+  permissions: ["projects.view", "projects.edit", "servers.edit"],
+  owner_projects: [],
+  bo_projects: [],
+};
+
+const ownerMe: Me = {
+  ...memberMe,
+  user: { ...memberMe.user, id: "u-owner", username: "owner", name: "Project Owner", email: "owner@example.com" },
+  owner_projects: ["proj-1"],
+};
+
+const superAdminMe: Me = {
+  ...memberMe,
+  user: { ...memberMe.user, id: "u-sa", username: "admin", name: "Super Admin", email: "admin@example.com", role: "superadmin" },
+};
+
+function setup(responder?: (url: string, init?: RequestInit) => Response | Promise<Response>) {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    if (responder) return responder(url, init);
+    return Response.json([]);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  const box = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(box);
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+
+  function render(content: ReactNode, me: Me, path = "/projects/proj-1?tab=docs") {
+    act(() =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <MeContext value={me}>
+            <MemoryRouter initialEntries={[path]}>{content}</MemoryRouter>
+          </MeContext>
+        </QueryClientProvider>,
+      ),
+    );
+  }
+
+  onTestFinished(() => {
+    act(() => root.unmount());
+    box.remove();
+    client.clear();
+    vi.unstubAllGlobals();
+  });
+
+  return { client, fetchMock, box, render };
+}
+
+test("sanitizeWikiHtml strips scripts, event handlers, and javascript URLs while resolving relative links", () => {
+  const dirty = `
+    <h1>Runbook</h1>
+    <script>alert('xss')</script>
+    <p onclick="evil()">Check <a href="/spaces/OPS/pages/db">DB Guide</a> and <a href="javascript:alert(1)">bad</a></p>
+    <img src="/uploads/arch.png" onerror="alert(2)" alt="Arch" />
+  `;
+  const clean = sanitizeWikiHtml(dirty, "https://wiki.company.local");
+  expect(clean).not.toContain("<script");
+  expect(clean).not.toContain("onclick");
+  expect(clean).not.toContain("onerror");
+  expect(clean).not.toContain("javascript:");
+  expect(clean).toContain('href="https://wiki.company.local/spaces/OPS/pages/db"');
+  expect(clean).toContain('target="_blank"');
+  expect(clean).toContain('rel="noopener noreferrer"');
+  expect(clean).toContain('src="https://wiki.company.local/uploads/arch.png"');
+});
+
+test("diffLines computes added, deleted, and unchanged lines", () => {
+  const res = diffLines("alpha\nbeta\ngamma", "alpha\nbeta2\ngamma\ndelta");
+  expect(res).toEqual([
+    { kind: "same", text: "alpha" },
+    { kind: "del", text: "beta" },
+    { kind: "add", text: "beta2" },
+    { kind: "same", text: "gamma" },
+    { kind: "add", text: "delta" },
+  ]);
+});
+
+test("MarkdownView renders headings, checklists, tables, and fenced code blocks", () => {
+  const { box, render } = setup();
+  const md = [
+    "# Failover Runbook",
+    "",
+    "- [x] Verify backup",
+    "- [ ] Promote standby",
+    "",
+    "```bash",
+    "pg_ctl promote",
+    "```",
+  ].join("\n");
+  render(<MarkdownView content={md} />, memberMe);
+  expect(box.textContent).toContain("Failover Runbook");
+  expect(box.textContent).toContain("Verify backup");
+  expect(box.textContent).toContain("Promote standby");
+  expect(box.textContent).toContain("pg_ctl promote");
+});
+
+test("ProjectDocs enforces read-only UI for members and allows edits & WikiHub preview", async () => {
+  const docRow: ProjectDocRow = {
+    id: "doc-1",
+    project_id: "proj-1",
+    title: "PostgreSQL Failover",
+    category: "backup_dr",
+    tags: ["postgres", "dr"],
+    kind: "markdown",
+    status: "published",
+    pinned: true,
+    restricted: false,
+    version: 2,
+    created_by: "owner@example.com",
+    updated_by: "owner@example.com",
+    created_at: "2026-12-20T00:00:00Z",
+    updated_at: "2026-12-30T00:00:00Z",
+    file_count: 1,
+    revision_count: 2,
+    excerpt: "Steps to promote standby",
+  };
+
+  const docDetail: ProjectDocDetail = {
+    doc: {
+      ...docRow,
+      content: "## Recovery\nRun `pg_ctl promote` safely.",
+    },
+    files: [
+      {
+        id: "file-1",
+        doc_id: "doc-1",
+        name: "topology.pdf",
+        mime: "application/pdf",
+        size: 10240,
+        uploaded_by: "owner@example.com",
+        created_at: "2026-12-30T00:00:00Z",
+      },
+    ],
+    revision_count: 2,
+  };
+
+  const binding: ProjectWikiHubBinding = {
+    project_id: "proj-1",
+    configured: true,
+    public_url: "https://wiki.company.local",
+    can_write: true,
+    site_name: "Company WikiHub",
+    space_key: "OPS",
+    space_name: "Operations",
+    root_page_id: "",
+    root_page_title: "",
+    pinned_pages: [],
+    updated_by: "owner@example.com",
+    updated_at: "2026-12-30T00:00:00Z",
+  };
+
+  const wikiPages: WikiHubPageList = {
+    space_key: "OPS",
+    space_name: "Operations",
+    public_url: "https://wiki.company.local",
+    pages: [
+      {
+        id: "wp-1",
+        space_key: "OPS",
+        parent_id: null,
+        slug: "incident-guide",
+        title: "Incident Escalation Guide",
+        status: "published",
+        updated_at: "2026-12-30T00:00:00Z",
+        updated_by_name: "Admin",
+        position: 0,
+        excerpt: "Who to page",
+      },
+    ],
+  };
+
+  const wikiDetail: WikiHubPageDetail = {
+    id: "wp-1",
+    space_key: "OPS",
+    space_name: "Operations",
+    parent_id: null,
+    slug: "incident-guide",
+    title: "Incident Escalation Guide",
+    status: "published",
+    content_html: "<p>Call on-call engineer immediately.</p>",
+    content_text: "Call on-call engineer immediately.",
+    updated_at: "2026-12-30T00:00:00Z",
+    updated_by_name: "Admin",
+    url_path: "/spaces/OPS/pages/incident-guide",
+    external_url: "https://wiki.company.local/spaces/OPS/pages/incident-guide",
+  };
+
+  const { box, render } = setup((url) => {
+    if (url === "/api/v1/projects/proj-1/docs") return Response.json([docRow]);
+    if (url === "/api/v1/docs/doc-1") return Response.json(docDetail);
+    if (url === "/api/v1/projects/proj-1/wikihub") return Response.json(binding);
+    if (url === "/api/v1/projects/proj-1/wikihub/pages") return Response.json(wikiPages);
+    if (url === "/api/v1/projects/proj-1/wikihub/page?page_id=wp-1") return Response.json(wikiDetail);
+    return Response.json([]);
+  });
+
+  // Member (even with projects.edit permission group!) gets read-only UI.
+  render(
+    <Routes>
+      <Route path="/projects/:id" element={<ProjectDocs project={sampleProject} />} />
+    </Routes>,
+    memberMe,
+  );
+  await vi.waitFor(() => {
+    expect(box.textContent).toContain("PostgreSQL Failover");
+    expect(box.textContent).toContain("pg_ctl promote");
+    expect(box.textContent).toContain("topology.pdf");
+    expect(box.textContent).toContain("Incident Escalation Guide");
+  });
+  expect(box.textContent).not.toContain("Write doc");
+  expect(box.textContent).not.toContain("Viết tài liệu");
+  expect(box.textContent).not.toContain("New WikiHub page");
+  expect(box.textContent).not.toContain("Tạo trang WikiHub");
+
+  // Click WikiHub page to open read-only preview + external edit button.
+  const wikiBtn = Array.from(box.querySelectorAll("button")).find((b) =>
+    b.textContent?.includes("Incident Escalation Guide"),
+  );
+  expect(wikiBtn).toBeTruthy();
+  act(() => {
+    wikiBtn?.click();
+  });
+  await vi.waitFor(() => {
+    expect(box.textContent).toContain("Call on-call engineer immediately.");
+  });
+  const extLink = box.querySelector('a[href="https://wiki.company.local/spaces/OPS/pages/incident-guide"]');
+  expect(extLink).toBeTruthy();
+
+  // Owner sees write & WikiHub management actions.
+  render(
+    <Routes>
+      <Route path="/projects/:id" element={<ProjectDocs project={sampleProject} />} />
+    </Routes>,
+    ownerMe,
+  );
+  await vi.waitFor(() => {
+    expect(box.textContent).toMatch(/Viết tài liệu|Write doc/);
+    expect(box.textContent).toMatch(/Tạo trang WikiHub|New WikiHub page/);
+  });
+});
+
+test("WikiHubSettingsTab loads settings and displays connection test result", async () => {
+  const { box, fetchMock, render } = setup((url, init) => {
+    if (url === "/api/v1/settings/wikihub" && (!init?.method || init.method === "GET")) {
+      return Response.json({
+        enabled: true,
+        public_url: "https://wiki.company.local",
+        api_url: "http://wikihub:8000",
+        has_token: true,
+        can_write: true,
+        site_name: "Company WikiHub",
+        updated_at: "2026-12-30T00:00:00Z",
+      });
+    }
+    if (url === "/api/v1/settings/wikihub/test" && init?.method === "POST") {
+      return Response.json({
+        ok: true,
+        site_name: "Company WikiHub",
+        scope: "write",
+        can_write: true,
+        spaces: [{ id: "sp-1", key: "OPS", name: "Operations", description: "", icon: null }],
+        message: "Connected to Company WikiHub (1 spaces)",
+      });
+    }
+    return Response.json({});
+  });
+
+  render(<WikiHubSettingsTab />, superAdminMe, "/system");
+  await vi.waitFor(() => {
+    expect(box.textContent).toContain("WikiHub");
+  });
+  const testBtn = Array.from(box.querySelectorAll("button")).find((b) =>
+    /Kiểm tra kết nối|Test connection/.test(b.textContent ?? ""),
+  );
+  expect(testBtn).toBeTruthy();
+  act(() => {
+    testBtn?.click();
+  });
+  await vi.waitFor(() => {
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/settings/wikihub/test",
+      expect.objectContaining({ method: "POST" }),
+    );
+    expect(box.textContent).toContain("OPS");
+    expect(box.textContent).toContain("Operations");
+  });
+});

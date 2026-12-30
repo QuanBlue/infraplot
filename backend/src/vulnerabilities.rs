@@ -625,7 +625,7 @@ fn require_manager(user: &User, project: Uuid) -> ApiResult<()> {
 
 async fn lock_project(db: &mut PgConnection, user: &User, project: Uuid) -> ApiResult<()> {
     require_manager(user, project)?;
-    sqlx::query("SELECT id FROM projects WHERE id=$1 FOR UPDATE")
+    sqlx::query("SELECT id FROM projects WHERE id=$1 AND deleted_at IS NULL FOR UPDATE")
         .bind(project)
         .fetch_one(db)
         .await?;
@@ -1207,10 +1207,11 @@ async fn preview(
     bytes: Bytes,
 ) -> ApiResult<Json<VulnImportPreview>> {
     require_manager(&user, q.project_id)?;
-    let project: String = sqlx::query_scalar("SELECT code FROM projects WHERE id=$1")
-        .bind(q.project_id)
-        .fetch_one(&state.db)
-        .await?;
+    let project: String =
+        sqlx::query_scalar("SELECT code FROM projects WHERE id=$1 AND deleted_at IS NULL")
+            .bind(q.project_id)
+            .fetch_one(&state.db)
+            .await?;
     let code = state.cipher.decrypt_text(&format!("projects.code:{}", q.project_id), &project)?;
     let format = q.format.unwrap_or(ImportFormat::Auto);
     let filename = q.filename.unwrap_or_default();

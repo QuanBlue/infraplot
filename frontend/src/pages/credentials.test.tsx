@@ -1,0 +1,356 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes } from "react-router";
+import { expect, onTestFinished, test, vi } from "vitest";
+import type { DomainRow, Me } from "../api/types";
+import { History } from "../components/History";
+import { MeContext } from "../me";
+import { DomainDetailPanel } from "./Domains";
+import { Overview } from "./Overview";
+import { ProjectDetail } from "./ProjectDetail";
+import { Users } from "./Users";
+import { Reports } from "./Reports";
+import { ServerDetail } from "./ServerDetail";
+import { ServerForm } from "./ServerForm";
+
+const viewer: Me = {
+  user: {
+    id: "viewer", username: "viewer", name: "Viewer", email: "viewer@example.com", role: "office_admin",
+    must_change_password: false, two_factor: false, receive_emails: false, avatar_version: 0,
+  },
+  next_step: null,
+  permissions: ["secrets.view", "secrets.edit", "servers.edit", "projects.edit"],
+  owner_projects: ["owned"],
+  bo_projects: [],
+};
+
+function setup() {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  const fetch = vi.fn(async (_url: string, _options: RequestInit) => Response.json([]));
+  const scroll = HTMLElement.prototype.scrollIntoView;
+  HTMLElement.prototype.scrollIntoView = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  const box = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(box);
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+  function render(content: ReactNode, me = viewer, path: string | null = "/") {
+    act(() => root.render(
+      <QueryClientProvider client={client}>
+        <MeContext value={me}>
+          {path === null ? content : <MemoryRouter initialEntries={[path]}>{content}</MemoryRouter>}
+        </MeContext>
+      </QueryClientProvider>,
+    ));
+  }
+  onTestFinished(() => {
+    act(() => root.unmount());
+    box.remove();
+    client.clear();
+    HTMLElement.prototype.scrollIntoView = scroll;
+    vi.unstubAllGlobals();
+  });
+  return { client, fetch, box, render };
+}
+
+test.each(["secrets", "history"])("restricted ?tab=%s lands on overview and keeps notes visible", (tab) => {
+  const { client, box, render } = setup();
+  const time = "2026-01-01T00:00:00Z";
+  client.setQueryData(["servers", "s"], {
+    server: {
+      id: "s", name: "Server", role: "Web", project_id: "other", project_name: "Other", status: "active",
+      created_at: time, reviewed_at: time, review_due: time, updated_at: time, environment: "production",
+      access: "private instructions", note: "public notes",
+    },
+    ips: [], disks: [], running_services: [],
+  });
+  const me = tab === "history" ? { ...viewer, permissions: [] } : viewer;
+  render(<Routes><Route path="/servers/:id" element={<ServerDetail />} /></Routes>, me, `/servers/s?tab=${tab}`);
+  expect(box.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("Overview");
+  expect(box.textContent).toContain("public notes");
+  expect(box.textContent).not.toContain("private instructions");
+  expect(box.textContent).not.toContain("Credentials");
+  expect(client.getQueryState(["secrets", "s"])).toBeUndefined();
+  expect(client.getQueryState(["changes", "s"])).toBeUndefined();
+});
+
+test("domain files are only requested when the viewer has the project role", () => {
+  const { box, fetch, render } = setup();
+  const panel = (project_id: string | null) => {
+    const item = { id: "d", kind: "ssl", name: "sample.test", project_id, cost: null, file_count: 2 } as DomainRow;
+    return <DomainDetailPanel item={item} onClose={vi.fn()} onEdit={vi.fn()} />;
+  };
+  render(panel(null));
+  expect(box.textContent).not.toContain("Encrypted Cert Vault");
+  render(panel("other"));
+  expect(box.textContent).not.toContain("Encrypted Cert Vault");
+  expect(fetch).not.toHaveBeenCalled();
+  render(panel("owned"));
+  expect(box.textContent).toContain("Encrypted Cert Vault");
+  expect(fetch).toHaveBeenCalledWith("/api/v1/domains/d/files", expect.anything());
+});
+
+test("history requires access to the current project and the snapshot project", () => {
+  const { box, client, render } = setup();
+  client.setQueryData(["servers"], [{ id: "s", project_id: "owned" }, { id: "moved", project_id: "other" }]);
+  const entries = ["s", "moved"].map((id, index) => ({
+    id: index, actor_id: null, actor_email: "admin@example.com", entity: "server", entity_id: id,
+    action: "update", at: "2026-01-01T00:00:00Z",
+    detail: {
+      before: { name: id, project_id: "other", access: "previous instructions" },
+      after: { name: id, project_id: "owned", access: `instructions for ${id}` },
+    },
+  }));
+  render(<History entries={entries} />);
+  expect(box.textContent).toContain("instructions for s");
+  expect(box.textContent).not.toContain("previous instructions");
+  expect(box.textContent).not.toContain("instructions for moved");
+});
+
+test("report previews respect each project and drop restricted templates when access is lost", () => {
+  const { box, client, render } = setup();
+  const columns = [{ field: "access", title: "Access instructions" }];
+  const definition = { dataset: "servers", columns, filters: [], split_by: null };
+  client.setQueryData(["report-fields", true], { servers: columns });
+  client.setQueryData(["report-fields", false], { servers: columns });
+  client.setQueryData(["report-templates"], [{ id: "t", name: "Saved access report", definition }]);
+  client.setQueryData(["servers"], [
+    { project_id: "owned", access: "visible instructions" },
+    { project_id: "other", access: "hidden instructions" },
+  ]);
+  render(<Reports />);
+  const saved = Array.from(box.querySelectorAll("button")).find((button) => button.textContent?.includes("Saved access report"));
+  act(() => saved!.click());
+  expect(box.textContent).toContain("visible instructions");
+  expect(box.textContent).not.toContain("hidden instructions");
+  render(<Reports />, { ...viewer, owner_projects: [] });
+  expect(box.textContent).not.toContain("Saved access report");
+  expect(box.textContent).not.toContain("visible instructions");
+  expect(box.textContent).not.toContain("Access instructions");
+});
+
+test.each(["new", "edit"])("the %s server form checks the selected project for access instructions", (mode) => {
+  const { client, box, render } = setup();
+  client.setQueryData(["networks"], []);
+  client.setQueryData(["projects"], [{ id: "owned", name: "Owned" }, { id: "other", name: "Other" }]);
+  client.setQueryData(["servers", "s"], {
+    server: {
+      id: "s", name: "Web", vmid: "", project_id: "owned", status: "active", environment: "production",
+      access: "original instructions", note: "", os: "",
+    },
+    ips: [], ports: [], depends_on: [],
+  });
+  const path = mode === "new" ? "/servers/new?project=owned" : "/servers/s/edit";
+  render(
+    <Routes>
+      <Route path="/servers/new" element={<ServerForm />} />
+      <Route path="/servers/:id/edit" element={<ServerForm />} />
+    </Routes>,
+    viewer, path,
+  );
+  const open = (label: string) => {
+    const buttons = Array.from(box.querySelectorAll<HTMLButtonElement>("nav button"));
+    act(() => buttons.find((el) => el.textContent?.includes(label))!.click());
+  };
+  open("Specs & Storage");
+  expect(box.querySelector<HTMLTextAreaElement>('[name="access"]')?.value).toBe(mode === "new" ? "" : "original instructions");
+  const switchProject = () => {
+    open("General");
+    const picker = box.querySelector<HTMLInputElement>('[name="project_id"]')!;
+    act(() => { picker.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })); });
+    act(() => document.querySelector<HTMLElement>('[role="option"][aria-selected="false"]')!.click());
+    open("Specs & Storage");
+    return picker.value;
+  };
+  expect(switchProject()).toBe("Other");
+  expect(box.querySelector('[name="access"]')).toBeNull();
+  expect(switchProject()).toBe("Owned");
+  expect(box.querySelector<HTMLTextAreaElement>('[name="access"]')?.value).toBe(mode === "new" ? "" : "original instructions");
+});
+
+const members = ["owner", "infra_bo", "app_bo", "member"].map((role) => ({
+  id: role, name: role, role, email: role + "@example.org",
+}));
+
+function membershipEditor(me: Me) {
+  const { client, render, box, fetch } = setup();
+  const showModal = HTMLDialogElement.prototype.showModal;
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  onTestFinished(() => { HTMLDialogElement.prototype.showModal = showModal; });
+  client.setQueryData(["projects"], [{ id: "owned", code: "P", name: "Project", links: [] }]);
+  client.setQueryData(["members", "owned"], members);
+  client.setQueryData(["directory"], [...members, { id: "new", name: "New", email: "new@example.org" }]);
+  render(<Routes><Route path="/projects/:id" element={<ProjectDetail />} /></Routes>, me, "/projects/owned");
+  const manage = Array.from(box.querySelectorAll("button")).find((button) => button.textContent === "Manage");
+  act(() => manage!.click());
+  const dialog = box.querySelector("dialog")!;
+  const checks = Array.from(dialog.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));
+  const openRoles = () => {
+    act(() => dialog.querySelector<HTMLButtonElement>('[aria-label="Role for member"]')!.click());
+    return Array.from(dialog.querySelectorAll<HTMLElement>('[role="option"]'));
+  };
+  return { dialog, checks, openRoles, fetch };
+}
+
+test("projects.edit preserves locked Owners and BOs when adding and removing members", async () => {
+  const { dialog, checks, openRoles, fetch } = membershipEditor({ ...viewer, permissions: ["projects.edit"], owner_projects: [] });
+  expect(checks.map((check) => check.disabled)).toEqual([true, true, true, false, false]);
+  expect(dialog.querySelectorAll('[role="combobox"]')).toHaveLength(1);
+  const options = openRoles();
+  expect(options.map((option) => option.textContent)).toEqual(["Member"]);
+  act(() => options[0]!.click());
+  act(() => checks[3]!.click());
+  act(() => checks[4]!.click());
+  await act(async () => dialog.querySelector("form")!.requestSubmit());
+  const put = fetch.mock.calls.find(([, init]) => init.method === "PUT");
+  expect(put?.[0]).toBe("/api/v1/projects/owned/members");
+  expect(JSON.parse(String(put?.[1].body))).toEqual({ members: [
+    { user_id: "owner", role: "owner" },
+    { user_id: "infra_bo", role: "infra_bo" },
+    { user_id: "app_bo", role: "app_bo" },
+    { user_id: "new", role: "member" },
+  ] });
+});
+
+test.each(["owner", "project_admin"])("%s can manage both BO roles", (role) => {
+  const admin = role === "project_admin";
+  const { checks, openRoles, dialog } = membershipEditor(admin
+    ? { ...viewer, user: { ...viewer.user, role: "project_admin" }, owner_projects: [] }
+    : { ...viewer, permissions: [] });
+  expect(checks.map((check) => check.disabled)).toEqual([!admin, false, false, false, false]);
+  const options = openRoles();
+  expect(options.map((option) => option.textContent)).toEqual([...(admin ? ["Owner"] : []), "Infra BO", "App BO", "Member"]);
+  act(() => options.find((option) => option.textContent === "App BO")!.click());
+  expect(dialog.querySelector('[aria-label="Role for member"]')?.textContent).toBe("App BO");
+});
+
+test("account editor uses profile membership roles to protect Owner and BO assignments", async () => {
+  const { client, fetch, render, box } = setup();
+  const projects = [...members.map(({ id, role }) => ({ id, name: id, member_role: role })),
+    { id: "owned", name: "Owned", member_role: "infra_bo" }];
+  client.setQueryData(["projects"], projects);
+  client.setQueryData(["users"], [{
+    ...viewer.user, id: "target", role: "user", active: true, last_login_at: null, project_ids: projects.map(({ id }) => id),
+  }]);
+  fetch.mockImplementation(async (url) => Response.json(url.includes("/profiles/") ? { projects } : []));
+  const router = createMemoryRouter([{ path: "/", element: <Users /> }]);
+  render(<RouterProvider router={router} />, viewer, null);
+  act(() => box.querySelector<HTMLElement>("tbody tr")!.click());
+  await act(async () => {
+    Array.from(box.querySelectorAll<HTMLButtonElement>("aside button")).find((button) => button.textContent === "Edit")!.click();
+  });
+  await act(async () => {
+    await vi.waitFor(() => expect(client.getQueryData(["profile", "viewer", "user/target", undefined, true])).toEqual({ projects }));
+  });
+  const checks = box.querySelectorAll<HTMLInputElement>("aside fieldset input");
+  expect(Array.from(checks, (check) => check.disabled)).toEqual([true, true, true, false, false]);
+});
+
+test.each(["owner", "bo"])("a project-only %s can deep-link to server history and open Overview history", async (role) => {
+  const { client, box, render, fetch } = setup();
+  const me = { ...viewer, permissions: [], owner_projects: role === "owner" ? ["owned"] : [], bo_projects: role === "bo" ? ["owned"] : [] };
+  const server = { id: "s", name: "Web", role: "Web", project_id: "owned", status: "active", environment: "production" };
+  client.setQueryData(["servers", "s"], { server, ips: [], running_services: [] });
+  render(<Routes><Route path="/servers/:id" element={<ServerDetail />} /></Routes>, me, "/servers/s?tab=history");
+  expect(box.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("History");
+  expect(box.textContent).toContain("Change history");
+  expect(fetch).toHaveBeenCalledWith("/api/v1/changes?server_id=s", expect.anything());
+  const entry = {
+    id: 1, entity: "server", entity_id: "s", actor_email: "editor@example.org", action: "update",
+    at: "2026-01-01T00:00:00Z", detail: { before: { name: "Old" }, after: { name: "Web" } },
+  };
+  fetch.mockImplementation(async (url) => Response.json(url.endsWith("/changes") ? [entry] : []));
+  render(<Overview />, me);
+  expect(fetch).toHaveBeenCalledWith("/api/v1/changes", expect.anything());
+  const changeTab = () => Array.from(box.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find((el) => el.textContent?.includes("Change history"));
+  await act(async () => { await vi.waitFor(() => expect(client.getQueryData(["changes"])).toEqual([entry])); });
+  act(() => changeTab()!.click());
+  expect(box.textContent).toContain("editor");
+  render(<Overview />, { ...me, owner_projects: [], bo_projects: [] });
+  expect(changeTab()).toBeUndefined();
+  expect(box.textContent).not.toContain("editor");
+});
+
+test.each(["success", "retry", "empty"])("a mid-edit credential grant refreshes access before saving and preserves other edits (%s)", async (outcome) => {
+  const { client, box, render, fetch } = setup();
+  const detail = {
+    server: {
+      id: "s", name: "Web", version: 1, project_id: "owned", vmid: "", role_id: "r", source_id: "source",
+      status: "active", environment: "production", access: "", note: "", os: "",
+    },
+    ips: [{ address: "10.0.0.1", network_id: "n" }], ports: [], depends_on: [],
+  };
+  client.setQueryData(["servers", "s"], detail);
+  const form = <Routes>
+    <Route path="/servers/:id/edit" element={<ServerForm />} />
+    <Route path="/servers/:id" element={<div>Saved</div>} />
+  </Routes>;
+  render(form, { ...viewer, owner_projects: [] }, "/servers/s/edit");
+  const name = box.querySelector<HTMLInputElement>('[name="name"]')!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "Edited");
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  act(() => Array.from(box.querySelectorAll<HTMLButtonElement>("nav button")).find((el) => el.textContent?.includes("Specs & Storage"))!.click());
+  const access = () => box.querySelector<HTMLTextAreaElement>('[name="access"]');
+  const save = () => box.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+  expect(access()).toBeNull();
+  let resolve!: (result: Response) => void;
+  const pending = new Promise<Response>((done) => { resolve = done; });
+  const instructions = outcome === "empty" ? "" : "Use VPN";
+  const authorized = { ...detail, server: { ...detail.server, access: instructions } };
+  fetch.mockImplementation(async (url, init) => {
+    if (url !== "/api/v1/servers/s") return Response.json([]);
+    return init.method === "GET" ? pending : Response.json(authorized);
+  });
+  render(form, viewer);
+  expect(fetch).toHaveBeenCalledWith("/api/v1/servers/s", expect.objectContaining({ method: "GET" }));
+  expect(access()?.disabled).toBe(true);
+  expect(save().disabled).toBe(true);
+  act(() => box.querySelector("form")!.requestSubmit());
+  expect(fetch.mock.calls.some(([, init]) => init.method === "PATCH")).toBe(false);
+  if (outcome === "retry") {
+    await act(async () => resolve(Response.json({ message: "Unavailable" }, { status: 503 })));
+    expect(save().disabled).toBe(true);
+    expect(access()?.disabled).toBe(true);
+    fetch.mockImplementation(async (url) => Response.json(url === "/api/v1/servers/s" ? authorized : []));
+    const retry = Array.from(box.querySelectorAll("button")).find((button) => button.textContent === "Retry loading access instructions");
+    await act(async () => retry!.click());
+  } else {
+    await act(async () => resolve(Response.json(authorized)));
+  }
+  expect(access()?.value).toBe(instructions);
+  expect(save().disabled).toBe(false);
+  await act(async () => save().click());
+  const patch = fetch.mock.calls.find(([, init]) => init.method === "PATCH");
+  expect(JSON.parse(String(patch?.[1].body))).toMatchObject({ name: "Edited", access: instructions, version: 1 });
+});
+
+test("restricted server edit omits access from PATCH payload so server-side role upgrades cannot wipe it", async () => {
+  const { client, box, render, fetch } = setup();
+  const detail = {
+    server: {
+      id: "s", name: "Web", version: 1, project_id: "owned", vmid: "", role_id: "r", source_id: "source",
+      status: "active", environment: "production", access: "", note: "", os: "",
+    },
+    ips: [{ address: "10.0.0.1", network_id: "n" }], ports: [], depends_on: [],
+  };
+  client.setQueryData(["servers", "s"], detail);
+  fetch.mockImplementation(async (url) => {
+    if (url === "/api/v1/servers/s") return Response.json(detail);
+    return Response.json([]);
+  });
+  render(
+    <Routes>
+      <Route path="/servers/:id/edit" element={<ServerForm />} />
+      <Route path="/servers/:id" element={<div>Saved</div>} />
+    </Routes>,
+    { ...viewer, owner_projects: [] },
+    "/servers/s/edit",
+  );
+  await act(async () => box.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+  const patch = fetch.mock.calls.find(([, init]) => init.method === "PATCH");
+  const payload = JSON.parse(String(patch?.[1].body)) as Record<string, unknown>;
+  expect(payload).not.toHaveProperty("access");
+});

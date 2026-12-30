@@ -63,6 +63,23 @@ test("login request is sent to review, email challenge is opt-in and keeps app c
     expect(find(/Resend|Gửi lại/).disabled).toBe(true);
     act(() => find(/Use authenticator app code|Dùng mã ứng dụng xác thực/).click());
     expect(find(/Use a recovery code|Dùng mã khôi phục/)).toBeTruthy();
+
+    // Typing all 6 digits automatically triggers /auth/2fa/verify without clicking Verify.
+    const otpInputs = Array.from(box.querySelectorAll<HTMLInputElement>("input.auth-otp-box"));
+    expect(otpInputs).toHaveLength(6);
+    const setDigit = (el: HTMLInputElement, val: string) => {
+      const proto = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      proto.call(el, val);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    await act(async () => {
+      "207449".split("").forEach((digit, idx) => setDigit(otpInputs[idx]!, digit));
+      await Promise.resolve();
+    });
+    const verifyCalls = fetcher.mock.calls.filter(([url]) => url === "/api/v1/auth/2fa/verify");
+    expect(verifyCalls).toHaveLength(1);
+    expect(JSON.parse(String(verifyCalls[0]?.[1].body))).toEqual({ code: "207449", email: false });
+
     const result = {
       account: { name: "Example", email: "example@example.org", username: "example" },
       email_sent: true,

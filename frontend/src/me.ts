@@ -15,6 +15,9 @@ export function useMe() {
   const isProjectEditor = (id?: string) => isProjectOwner(id) || isProjectBo(id);
   const hasProjectOwner = ownerProjects.length > 0;
   const hasProjectEditor = hasProjectOwner || boProjects.length > 0;
+  // Credential access is role-based, even if a legacy group grants secrets permissions.
+  const isProjectCredentialAdmin = me.user.role === "superadmin" || me.user.role === "project_admin";
+  const canAccessSecrets = (projectId: string | undefined) => isProjectCredentialAdmin || isProjectEditor(projectId);
   const canEditCatalogKind = (kind: CatalogKind) => {
     const infrastructure = can("projects.edit") || can("servers.edit");
     switch (kind) {
@@ -36,16 +39,22 @@ export function useMe() {
     isProjectOwner,
     isProjectBo,
     hasProjectOwner,
-    canAssignProjectOwner: me.user.role === "superadmin" || me.user.role === "project_admin",
+    canAssignProjectOwner: isProjectCredentialAdmin,
+    canAssignProjectBo: (projectId?: string) => isProjectCredentialAdmin || isProjectOwner(projectId),
     canEditCatalogKind,
     isProjectEditor,
     hasProjectEditor,
     can,
     canManageProject: (projectId: string | undefined) => can("projects.edit") || isProjectOwner(projectId),
+    canDeleteProject: (projectId?: string) => isProjectCredentialAdmin || isProjectOwner(projectId),
+    canPurgeProject: isProjectCredentialAdmin,
     canEditServers: (projectId?: string) => (projectId ? can("servers.edit") || isProjectEditor(projectId) : can("servers.edit") || hasProjectEditor),
     canEditMaps: (projectId?: string) => (projectId ? can("maps.edit") || isProjectEditor(projectId) : can("maps.edit") || hasProjectEditor),
-    canViewSecrets: (projectId: string | undefined) => can("secrets.view") || can("secrets.edit") || isProjectEditor(projectId),
-    canEditSecrets: (projectId: string | undefined) => can("secrets.edit") || isProjectEditor(projectId),
+    canViewSecrets: canAccessSecrets,
+    canEditSecrets: canAccessSecrets,
+    canManageProjectDocs: canAccessSecrets,
+    canAccessDomainFiles: (projectId?: string | null) => projectId ? canAccessSecrets(projectId) : isProjectCredentialAdmin,
+    canViewAnySecrets: () => isProjectCredentialAdmin || hasProjectEditor,
     canViewIpam: () => can("networks.view") || can("servers.edit") || hasProjectEditor,
     canViewVulnerabilities: () => can("vulnerabilities.view") || can("projects.view"),
     canManageVulnerabilities: (projectId?: string) =>

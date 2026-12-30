@@ -100,7 +100,7 @@ const KIND_LABELS: Record<DomainKind, [string, string]> = {
   license: ["Bản quyền", "License"],
 };
 
-type SortKey = "name" | "project" | "record_type" | "target" | "provider" | "proxied" | "zero_trust" | "note" | "expires_on" | "file_count";
+type SortKey = "name" | "project" | "record_type" | "target" | "provider" | "proxied" | "zero_trust" | "note" | "expires_on";
 
 function domainAddress(item: Pick<DomainRow, "kind" | "name" | "port" | "path">) {
   if (item.kind !== "domain") return item.name;
@@ -266,7 +266,6 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
                           {t("Ghi chú", "Note")}
                         </SortTh>
                         <SortTh col="expires_on" sort={sort} onSort={toggleSort} className="w-[104px]">{t("Hết hạn", "Expires")}</SortTh>
-                        <SortTh col="file_count" sort={sort} onSort={toggleSort} className="w-[74px]">Cert</SortTh>
                       </tr>
                     </thead>
                     <tbody>
@@ -331,16 +330,6 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
                           </td>
                           <td>
                             <ExpiryBadge expiresOn={item.expires_on} />
-                          </td>
-                          <td className="mono tabular-nums">
-                            {item.file_count > 0 ? (
-                              <span className="inline-flex items-center gap-1 text-accent">
-                                <Icon name="lock" size={12} />
-                                {item.file_count}
-                              </span>
-                            ) : (
-                              <span className="text-muted">0</span>
-                            )}
                           </td>
                         </tr>
                       ))}
@@ -430,7 +419,8 @@ export function DomainDetailPanel({
   onEdit: () => void;
 }) {
   const t = useT();
-  const { can, canEditServers } = useMe();
+  const { can, canEditServers, canAccessDomainFiles } = useMe();
+  const canFiles = canAccessDomainFiles(item.project_id);
   const refresh = useRefresh();
   const editable = item.project_id
     ? canEditServers(item.project_id) || can("projects.edit")
@@ -520,7 +510,7 @@ export function DomainDetailPanel({
         {item.note && <Row label={t("Ghi chú", "Note")}>{item.note}</Row>}
       </div>
 
-      <DomainCertVault domainId={item.id} editable={editable} />
+      {canFiles && <DomainCertVault domainId={item.id} editable={canFiles} />}
     </QuickPanel>
   );
 }

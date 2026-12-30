@@ -386,7 +386,7 @@ pub async fn load(cipher: &Cipher, db: &PgPool) -> ApiResult<()> {
             vpc_id: None,
             security_group_ids: Vec::new(),
             server_group_id: None,
-            access: "SSH qua VPN".into(),
+            access: Some("SSH qua VPN".into()),
             note: String::new(),
             ips: vec![AssignedIp {
                 network_id: network,

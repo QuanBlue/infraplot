@@ -194,7 +194,7 @@ async fn profile(
     {
         let shared: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT FROM project_members v JOIN projects p ON p.id=v.project_id
-             WHERE v.user_id=$1 AND (
+             WHERE p.deleted_at IS NULL AND v.user_id=$1 AND (
                EXISTS(SELECT FROM project_members m WHERE m.project_id=p.id AND m.user_id=$2)
                OR ARRAY[p.owner_id,p.pm_id,p.bo_id,p.app_bo_id,p.deploy_dev_id] && $3::uuid[]
                OR EXISTS(SELECT FROM servers s WHERE s.project_id=p.id AND (s.owner_id=ANY($3) OR s.bo_id=ANY($3)))))",
@@ -291,7 +291,8 @@ impl Profile {
                 CASE WHEN p.app_bo_id=ANY($1) THEN 'app_bo' END,
                 CASE WHEN p.deploy_dev_id=ANY($1) THEN 'deploy_dev' END],NULL) AS contact_roles
              FROM projects p LEFT JOIN project_members m ON m.project_id=p.id AND m.user_id=$2
-             WHERE ($3 OR EXISTS(SELECT FROM project_members WHERE project_id=p.id AND user_id=$4))
+             WHERE p.deleted_at IS NULL
+             AND ($3 OR EXISTS(SELECT FROM project_members WHERE project_id=p.id AND user_id=$4))
              AND (m.user_id IS NOT NULL OR ARRAY[p.owner_id,p.pm_id,p.bo_id,p.app_bo_id,p.deploy_dev_id] && $1::uuid[])) r",
         )
         .bind(ids)

@@ -374,7 +374,7 @@ async fn server(user: &User, mut row: Row<'_>) -> ApiResult<()> {
         vpc_id: None,
         security_group_ids: Vec::new(),
         server_group_id: None,
-        access: row.get("access").into(),
+        access: Some(row.get("access").into()),
         note: row.get("note").into(),
         review_months: row.number("review_months")?.unwrap_or_else(servers::default_review_months),
         ips,
@@ -493,7 +493,7 @@ importer!(
 );
 importer!(assets, |u: &User| u.can(Permission::AssetsEdit), ASSET_COLUMNS, asset);
 
-async fn template_xlsx(_user: User, Path(kind): Path<String>) -> ApiResult<impl IntoResponse> {
+async fn template_xlsx(user: User, Path(kind): Path<String>) -> ApiResult<impl IntoResponse> {
     let (filename, rows): (&str, &[(&str, &str, &str)]) = match kind.as_str() {
         "assets" => (
             "template-assets.xlsx",
@@ -552,6 +552,8 @@ async fn template_xlsx(_user: User, Path(kind): Path<String>) -> ApiResult<impl 
         ),
     };
 
+    let show_access = user.is_project_credential_admin() || user.has_any_project_editor();
+    let rows = rows.iter().filter(|(name, _, _)| *name != "access" || show_access);
     let mut book = Workbook::new();
     let head = Format::new()
         .set_bold()
@@ -560,7 +562,7 @@ async fn template_xlsx(_user: User, Path(kind): Path<String>) -> ApiResult<impl 
 
     let data_sheet = book.add_worksheet();
     data_sheet.set_name("Data")?;
-    for (col, (name, _, sample)) in rows.iter().enumerate() {
+    for (col, (name, _, sample)) in rows.clone().enumerate() {
         data_sheet.write_string_with_format(0, col as u16, *name, &head)?;
         data_sheet.write_string(1, col as u16, *sample)?;
     }
@@ -571,7 +573,7 @@ async fn template_xlsx(_user: User, Path(kind): Path<String>) -> ApiResult<impl 
     for (col, title) in ["Column", "Description", "Example"].iter().enumerate() {
         guide_sheet.write_string_with_format(0, col as u16, *title, &head)?;
     }
-    for (i, (name, desc, sample)) in rows.iter().enumerate() {
+    for (i, (name, desc, sample)) in rows.enumerate() {
         let r = (i + 1) as u32;
         guide_sheet.write_string(r, 0, *name)?;
         guide_sheet.write_string(r, 1, *desc)?;

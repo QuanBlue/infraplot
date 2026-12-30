@@ -60,10 +60,12 @@ pub async fn authenticate(
                 ARRAY(SELECT DISTINCT unnest(g.permissions) FROM permission_groups g
                       JOIN permission_group_members m ON m.group_id = g.id
                       WHERE m.user_id = u.id) AS granted,
-                ARRAY(SELECT project_id FROM project_members
-                      WHERE user_id = u.id AND role = 'owner') AS owner_projects,
-                ARRAY(SELECT project_id FROM project_members
-                      WHERE user_id = u.id AND role IN ('infra_bo', 'app_bo')) AS bo_projects
+                ARRAY(SELECT pm.project_id FROM project_members pm
+                      JOIN projects p ON p.id = pm.project_id
+                      WHERE pm.user_id = u.id AND pm.role = 'owner' AND p.deleted_at IS NULL) AS owner_projects,
+                ARRAY(SELECT pm.project_id FROM project_members pm
+                      JOIN projects p ON p.id = pm.project_id
+                      WHERE pm.user_id = u.id AND pm.role IN ('infra_bo', 'app_bo') AND p.deleted_at IS NULL) AS bo_projects
          FROM api_tokens t JOIN users u ON u.id = t.user_id
          WHERE t.token_hash = $1 AND t.expires_at > now() AND u.active",
     )

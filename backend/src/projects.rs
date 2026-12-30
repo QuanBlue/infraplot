@@ -2,28 +2,35 @@ use axum::{
     Json, Router,
     extract::{Path, State},
     http::StatusCode,
-    routing::{get, patch, post},
+    routing::{delete, get, patch, post},
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use sqlx::PgConnection;
-use std::collections::HashMap;
+use sqlx::{PgConnection, PgPool};
+use std::{collections::HashMap, time::Duration};
 use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::{
     AppState, audit,
     auth::{Permission, ProjectRole, Role, User},
+    crypto::Cipher,
     error::{ApiError, ApiResult, Body, on_duplicate, text},
     users::{self, AccountWithPassword, NewAccount},
 };
 
+/// Number of days a deleted project stays in Trash before automatic permanent removal.
+pub const TRASH_RETENTION_DAYS: i64 = 30;
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/projects", get(list).post(create))
+        .route("/projects/trash", get(list_trash))
         .route("/projects/categories/rename", patch(rename_category))
-        .route("/projects/{id}", get(read).patch(update))
+        .route("/projects/{id}", get(read).patch(update).delete(soft_delete))
+        .route("/projects/{id}/restore", post(restore))
+        .route("/projects/{id}/permanent", delete(permanent_delete))
         .route("/projects/{id}/category", patch(set_category))
         .route("/projects/{id}/members", get(members).put(set_members))
         .route("/projects/{id}/members/create-user", post(create_member_user))
@@ -81,6 +88,30 @@ pub struct ProjectRow {
     maps: i64,
 }
 
+#[derive(Serialize, Deserialize, sqlx::FromRow, TS)]
+#[ts(export, export_to = "types.ts")]
+pub struct TrashedProjectRow {
+    #[serde(flatten)]
+    #[sqlx(flatten)]
+    project: Project,
+    owner: Option<String>,
+    bo: Option<String>,
+    pm: Option<String>,
+    app_bo: Option<String>,
+    deploy_dev: Option<String>,
+    #[ts(type = "number")]
+    servers: i64,
+    #[ts(type = "number")]
+    domains: i64,
+    #[ts(type = "number")]
+    maps: i64,
+    deleted_at: DateTime<Utc>,
+    purge_at: DateTime<Utc>,
+    deleted_by: Option<Uuid>,
+    deleted_by_name: Option<String>,
+    deleted_by_email: Option<String>,
+}
+
 async fn list(user: User, State(state): State<AppState>) -> ApiResult<Json<Vec<ProjectRow>>> {
     let projects = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT p.*, o.name AS owner, b.name AS bo, pm.name AS pm, ab.name AS app_bo, dd.name AS deploy_dev,
                 (SELECT count(*) FROM servers s
@@ -93,8 +124,9 @@ async fn list(user: User, State(state): State<AppState>) -> ApiResult<Json<Vec<P
          LEFT JOIN contacts pm ON pm.id = p.pm_id
          LEFT JOIN contacts ab ON ab.id = p.app_bo_id
          LEFT JOIN contacts dd ON dd.id = p.deploy_dev_id
-         WHERE $1 OR EXISTS (SELECT 1 FROM project_members m
-                             WHERE m.project_id = p.id AND m.user_id = $2)) rec",
+         WHERE p.deleted_at IS NULL
+           AND ($1 OR EXISTS (SELECT 1 FROM project_members m
+                             WHERE m.project_id = p.id AND m.user_id = $2))) rec",
     )
     .bind(user.sees_all_projects())
     .bind(user.id)
@@ -141,7 +173,7 @@ pub(crate) async fn require_visible(
     project_id: Uuid,
 ) -> ApiResult<()> {
     let ok: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM projects WHERE id = $1
+        "SELECT EXISTS(SELECT 1 FROM projects WHERE id = $1 AND deleted_at IS NULL
             AND ($2 OR id IN (SELECT project_id FROM project_members WHERE user_id = $3)))",
     )
     .bind(project_id)
@@ -161,8 +193,9 @@ pub async fn visible(state: &AppState, user: &User, id: Uuid) -> ApiResult<Proje
         "projects",
         sqlx::query_scalar(
             "SELECT to_jsonb(p) FROM projects p
-         WHERE p.id = $3 AND ($1 OR EXISTS (SELECT 1 FROM project_members m
-                                            WHERE m.project_id = p.id AND m.user_id = $2))",
+         WHERE p.id = $3 AND p.deleted_at IS NULL
+           AND ($1 OR EXISTS (SELECT 1 FROM project_members m
+                              WHERE m.project_id = p.id AND m.user_id = $2))",
         )
         .bind(user.sees_all_projects())
         .bind(user.id)
@@ -426,11 +459,12 @@ async fn update(
     }
     .clean()?;
     let mut tx = state.db.begin().await?;
-    let before =
-        sqlx::query_scalar("SELECT to_jsonb(rec) FROM projects rec WHERE id = $1 FOR UPDATE")
-            .bind(id)
-            .fetch_one(&mut *tx)
-            .await?;
+    let before = sqlx::query_scalar(
+        "SELECT to_jsonb(rec) FROM projects rec WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
     let before: Project = state.cipher.decode("projects", before)?;
     if before.version != version {
         return Err(ApiError::Stale);
@@ -497,7 +531,9 @@ async fn rename_category(
     }
     let mut tx = state.db.begin().await?;
     let rows: Vec<(Uuid, String)> =
-        sqlx::query_as("SELECT id, category FROM projects FOR UPDATE").fetch_all(&mut *tx).await?;
+        sqlx::query_as("SELECT id, category FROM projects WHERE deleted_at IS NULL FOR UPDATE")
+            .fetch_all(&mut *tx)
+            .await?;
     let mut updated = 0usize;
     for (id, enc_cat) in rows {
         let current = state.cipher.decrypt_text(&format!("projects.category:{id}"), &enc_cat)?;
@@ -538,11 +574,12 @@ async fn set_category(
     }
     let category = text("category", &input.category, 0, 80)?;
     let mut tx = state.db.begin().await?;
-    let before =
-        sqlx::query_scalar("SELECT to_jsonb(rec) FROM projects rec WHERE id = $1 FOR UPDATE")
-            .bind(id)
-            .fetch_one(&mut *tx)
-            .await?;
+    let before = sqlx::query_scalar(
+        "SELECT to_jsonb(rec) FROM projects rec WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
     let before: Project = state.cipher.decode("projects", before)?;
     let after = sqlx::query_scalar("UPDATE projects SET category = $2, version = version + 1, updated_at = now() WHERE id = $1 RETURNING to_jsonb(projects)",
     )
@@ -614,35 +651,37 @@ async fn set_members(
         return Err(ApiError::Forbidden);
     }
     let mut tx = state.db.begin().await?;
-    sqlx::query("SELECT 1 FROM projects WHERE id = $1 FOR UPDATE")
+    sqlx::query("SELECT 1 FROM projects WHERE id = $1 AND deleted_at IS NULL FOR UPDATE")
         .bind(id)
         .fetch_one(&mut *tx)
         .await?;
 
     let existing: Vec<(Uuid, ProjectRole)> = sqlx::query_as(
-        "SELECT user_id, role FROM project_members WHERE project_id = $1 FOR UPDATE",
+        "SELECT user_id, role FROM project_members WHERE project_id = $1 ORDER BY user_id FOR UPDATE",
     )
     .bind(id)
     .fetch_all(&mut *tx)
     .await?;
     let existing_map: HashMap<Uuid, ProjectRole> = existing.into_iter().collect();
+    // The caller may have lost ownership while waiting for the project lock.
+    let is_owner = existing_map.get(&user.id) == Some(&ProjectRole::Owner);
+    if !user.can(Permission::ProjectsEdit) && !is_owner {
+        return Err(ApiError::Forbidden);
+    }
 
     let mut desired: HashMap<Uuid, ProjectRole> = HashMap::new();
     for entry in input.members {
         desired.insert(entry.user_id, entry.role);
     }
 
-    if !user.can_assign_project_owner() {
-        for (&uid, &old_role) in &existing_map {
-            if old_role == ProjectRole::Owner && desired.get(&uid) != Some(&ProjectRole::Owner) {
-                return Err(ApiError::Forbidden);
-            }
+    for (&uid, &role) in &existing_map {
+        if desired.get(&uid) != Some(&role) && !user.can_change_project_role(role, is_owner) {
+            return Err(ApiError::Forbidden);
         }
-        for (&uid, &new_role) in &desired {
-            if new_role == ProjectRole::Owner && existing_map.get(&uid) != Some(&ProjectRole::Owner)
-            {
-                return Err(ApiError::Forbidden);
-            }
+    }
+    for (&uid, &role) in &desired {
+        if existing_map.get(&uid) != Some(&role) && !user.can_change_project_role(role, is_owner) {
+            return Err(ApiError::Forbidden);
         }
     }
 
@@ -717,7 +756,7 @@ async fn create_member_user(
         return Err(ApiError::Forbidden);
     }
     let mut tx = state.db.begin().await?;
-    sqlx::query("SELECT 1 FROM projects WHERE id = $1 FOR UPDATE")
+    sqlx::query("SELECT 1 FROM projects WHERE id = $1 AND deleted_at IS NULL FOR UPDATE")
         .bind(id)
         .fetch_one(&mut *tx)
         .await?;
@@ -757,4 +796,296 @@ async fn create_member_user(
         .await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(crate::mail::credentials(&state, &user, created, false).await)))
+}
+
+async fn is_project_owner_tx(
+    db: &mut PgConnection,
+    project_id: Uuid,
+    user_id: Uuid,
+) -> ApiResult<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM project_members
+         WHERE project_id = $1 AND user_id = $2 AND role = 'owner')",
+    )
+    .bind(project_id)
+    .bind(user_id)
+    .fetch_one(db)
+    .await?)
+}
+
+/// Moves a project into the 30-day Trash instead of permanently deleting it.
+async fn soft_delete(
+    user: User,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<StatusCode> {
+    let mut tx = state.db.begin().await?;
+    let row = sqlx::query_scalar(
+        "SELECT to_jsonb(rec) FROM projects rec WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    if !user.is_project_credential_admin() && !is_project_owner_tx(&mut tx, id, user.id).await? {
+        return Err(ApiError::Forbidden);
+    }
+    let before: Project = state.cipher.decode("projects", row)?;
+    sqlx::query(
+        "UPDATE projects
+         SET deleted_at = now(), deleted_by = $2, version = version + 1, updated_at = now()
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(user.id)
+    .execute(&mut *tx)
+    .await?;
+    let detail = json!({
+        "code": before.code,
+        "name": before.name,
+        "retention_days": TRASH_RETENTION_DAYS,
+    });
+    audit::record(&state.cipher, &mut tx, Some(&user), "delete", "project", id, detail).await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn list_trash(
+    user: User,
+    State(state): State<AppState>,
+) -> ApiResult<Json<Vec<TrashedProjectRow>>> {
+    let rows = sqlx::query_scalar(
+        "SELECT to_jsonb(rec) FROM (
+            SELECT p.*, o.name AS owner, b.name AS bo, pm.name AS pm, ab.name AS app_bo,
+                   dd.name AS deploy_dev,
+                   (SELECT count(*) FROM servers s
+                    WHERE s.project_id = p.id AND s.status <> 'retired') AS servers,
+                   (SELECT count(*) FROM domains d
+                    WHERE d.project_id = p.id AND d.kind = 'domain') AS domains,
+                   (SELECT count(*) FROM maps WHERE project_id = p.id AND NOT archived) AS maps,
+                   p.deleted_at,
+                   p.deleted_at + make_interval(days => $3) AS purge_at,
+                   p.deleted_by,
+                   u.name AS deleted_by_name,
+                   u.email AS deleted_by_email
+            FROM projects p
+            LEFT JOIN contacts o ON o.id = p.owner_id
+            LEFT JOIN contacts b ON b.id = p.bo_id
+            LEFT JOIN contacts pm ON pm.id = p.pm_id
+            LEFT JOIN contacts ab ON ab.id = p.app_bo_id
+            LEFT JOIN contacts dd ON dd.id = p.deploy_dev_id
+            LEFT JOIN users u ON u.id = p.deleted_by
+            WHERE p.deleted_at IS NOT NULL
+              AND p.deleted_at > now() - make_interval(days => $3)
+              AND ($1 OR EXISTS (
+                  SELECT 1 FROM project_members m
+                  WHERE m.project_id = p.id AND m.user_id = $2 AND m.role = 'owner'
+              ))
+         ) rec",
+    )
+    .bind(user.is_project_credential_admin())
+    .bind(user.id)
+    .bind(TRASH_RETENTION_DAYS as i32)
+    .fetch_all(&state.db)
+    .await?;
+
+    let mut projects: Vec<TrashedProjectRow> = state.cipher.decode_all("projects", rows)?;
+    let display_names = crate::directory::contact_display_names(&state.db, &state.cipher).await?;
+    for row in &mut projects {
+        if let Some(id) = row.project.owner_id
+            && let Some(full) = display_names.get(&id)
+        {
+            row.owner = Some(full.clone());
+        }
+        if let Some(id) = row.project.pm_id
+            && let Some(full) = display_names.get(&id)
+        {
+            row.pm = Some(full.clone());
+        }
+        if let Some(id) = row.project.bo_id
+            && let Some(full) = display_names.get(&id)
+        {
+            row.bo = Some(full.clone());
+        }
+        if let Some(id) = row.project.app_bo_id
+            && let Some(full) = display_names.get(&id)
+        {
+            row.app_bo = Some(full.clone());
+        }
+        if let Some(id) = row.project.deploy_dev_id
+            && let Some(full) = display_names.get(&id)
+        {
+            row.deploy_dev = Some(full.clone());
+        }
+        if let (Some(uid), Some(raw_name)) = (row.deleted_by, row.deleted_by_name.as_deref()) {
+            row.deleted_by_name =
+                state.cipher.decrypt_opt(&format!("users.name:{uid}"), Some(raw_name))?;
+        }
+    }
+    projects.sort_by(|a, b| {
+        b.deleted_at
+            .cmp(&a.deleted_at)
+            .then_with(|| a.project.name.to_lowercase().cmp(&b.project.name.to_lowercase()))
+    });
+    Ok(Json(projects))
+}
+
+async fn restore(
+    user: User,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<Project>> {
+    let mut tx = state.db.begin().await?;
+    let found: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM projects
+         WHERE id = $1 AND deleted_at IS NOT NULL
+           AND deleted_at > now() - make_interval(days => $2)
+         FOR UPDATE",
+    )
+    .bind(id)
+    .bind(TRASH_RETENTION_DAYS as i32)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if found.is_none() {
+        return Err(ApiError::NotFound);
+    }
+    if !user.is_project_credential_admin() && !is_project_owner_tx(&mut tx, id, user.id).await? {
+        return Err(ApiError::Forbidden);
+    }
+    let after = sqlx::query_scalar(
+        "UPDATE projects
+         SET deleted_at = NULL, deleted_by = NULL, version = version + 1, updated_at = now()
+         WHERE id = $1 RETURNING to_jsonb(projects)",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(on_duplicate(
+        "code",
+        "Không thể khôi phục vì đã có dự án khác đang sử dụng cùng mã dự án này.",
+    ))?;
+    let after: Project = state.cipher.decode("projects", after)?;
+    let detail = json!({ "code": after.code, "name": after.name });
+    audit::record(&state.cipher, &mut tx, Some(&user), "restore", "project", id, detail).await?;
+    tx.commit().await?;
+    Ok(Json(after))
+}
+
+async fn purge_project_tx(
+    cipher: &Cipher,
+    tx: &mut PgConnection,
+    actor: audit::Actor<'_>,
+    id: Uuid,
+) -> ApiResult<bool> {
+    let row: Option<(String, String)> = sqlx::query_as(
+        "SELECT code, name FROM projects WHERE id = $1 AND deleted_at IS NOT NULL FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((raw_code, raw_name)) = row else {
+        return Ok(false);
+    };
+    let code = cipher.decrypt_text(&format!("projects.code:{id}"), &raw_code)?;
+    let name = cipher.decrypt_text(&format!("projects.name:{id}"), &raw_name)?;
+
+    // Release server IPs and remove non-cascading child records before deleting servers and maps.
+    sqlx::query(
+        "DELETE FROM ip_addresses WHERE server_id IN (SELECT id FROM servers WHERE project_id = $1)",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "DELETE FROM attachments WHERE server_id IN (SELECT id FROM servers WHERE project_id = $1)",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "DELETE FROM secrets WHERE server_id IN (SELECT id FROM servers WHERE project_id = $1)",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM servers WHERE project_id = $1").bind(id).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM maps WHERE project_id = $1").bind(id).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM domains WHERE project_id = $1").bind(id).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM firewall_rules WHERE project_id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "UPDATE prefixes SET project_id = NULL, vpc_id = NULL
+         WHERE project_id = $1 OR vpc_id IN (SELECT id FROM project_vpcs WHERE project_id = $1)",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM projects WHERE id = $1").bind(id).execute(&mut *tx).await?;
+
+    let detail = json!({ "code": code, "name": name });
+    audit::record(cipher, tx, actor, "purge", "project", id, detail).await?;
+    Ok(true)
+}
+
+async fn permanent_delete(
+    user: User,
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<StatusCode> {
+    if !user.is_project_credential_admin() {
+        return Err(ApiError::Forbidden);
+    }
+    let mut tx = state.db.begin().await?;
+    let purged = purge_project_tx(&state.cipher, &mut tx, Some(&user), id).await?;
+    if !purged {
+        return Err(ApiError::NotFound);
+    }
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Permanently deletes all projects whose Trash retention window (30 days) has elapsed.
+pub async fn purge_expired(db: &PgPool, cipher: &Cipher) -> ApiResult<usize> {
+    let expired: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM projects
+         WHERE deleted_at IS NOT NULL
+           AND deleted_at <= now() - make_interval(days => $1)",
+    )
+    .bind(TRASH_RETENTION_DAYS as i32)
+    .fetch_all(db)
+    .await?;
+    let mut count = 0usize;
+    for id in expired {
+        let mut tx = db.begin().await?;
+        let still_expired: bool = sqlx::query_scalar(
+            "SELECT EXISTS(
+                SELECT 1 FROM projects
+                WHERE id = $1 AND deleted_at IS NOT NULL
+                  AND deleted_at <= now() - make_interval(days => $2)
+            )",
+        )
+        .bind(id)
+        .bind(TRASH_RETENTION_DAYS as i32)
+        .fetch_one(&mut *tx)
+        .await?;
+        if still_expired && purge_project_tx(cipher, &mut tx, None, id).await? {
+            tx.commit().await?;
+            count += 1;
+        }
+    }
+    Ok(count)
+}
+
+pub async fn cleanup_loop(db: PgPool, cipher: Cipher) {
+    let mut timer = tokio::time::interval(Duration::from_secs(60 * 60));
+    loop {
+        timer.tick().await;
+        match purge_expired(&db, &cipher).await {
+            Ok(0) => {}
+            Ok(count) => tracing::info!(count, "purged expired trashed projects"),
+            Err(error) => tracing::warn!(%error, "trashed project purge failed"),
+        }
+    }
 }

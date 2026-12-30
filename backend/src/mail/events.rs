@@ -146,7 +146,7 @@ async fn resolve(state: &AppState, e: &Event) -> ApiResult<Notice> {
         "project_role" | "project_removed" => {
             let role: Option<(String, String)> = sqlx::query_as(
                 "SELECT p.name,m.role FROM project_members m JOIN projects p ON p.id=m.project_id
-                 WHERE m.project_id=$1 AND m.user_id=$2",
+                 WHERE m.project_id=$1 AND m.user_id=$2 AND p.deleted_at IS NULL",
             )
             .bind(id)
             .bind(e.person)
@@ -182,11 +182,12 @@ async fn resolve(state: &AppState, e: &Event) -> ApiResult<Notice> {
                 n.users.extend(e.person);
             } else if e.kind == "project_removed" {
                 // Membership no longer implies visibility. Notify current managers.
-                let Some(name) =
-                    sqlx::query_scalar::<_, String>("SELECT name FROM projects WHERE id=$1")
-                        .bind(id)
-                        .fetch_optional(db)
-                        .await?
+                let Some(name) = sqlx::query_scalar::<_, String>(
+                    "SELECT name FROM projects WHERE id=$1 AND deleted_at IS NULL",
+                )
+                .bind(id)
+                .fetch_optional(db)
+                .await?
                 else {
                     return Ok(n);
                 };
@@ -271,7 +272,11 @@ async fn resolve(state: &AppState, e: &Event) -> ApiResult<Notice> {
         }
         "domain_due" | "domain_soon" => {
             let Some((kind, name, pid)) = sqlx::query_as::<_, (String, String, Option<Uuid>)>(
-                "SELECT kind,name,project_id FROM domains WHERE id=$1 AND expires_on=$2 AND kind IN ('ssl','domain')")
+                "SELECT d.kind,d.name,d.project_id FROM domains d
+                 LEFT JOIN projects p ON p.id=d.project_id
+                 WHERE d.id=$1 AND d.expires_on=$2 AND d.kind IN ('ssl','domain')
+                   AND (p.id IS NULL OR p.deleted_at IS NULL)",
+            )
             .bind(id)
             .bind(e.deadline)
             .fetch_optional(db)
@@ -309,9 +314,11 @@ async fn resolve(state: &AppState, e: &Event) -> ApiResult<Notice> {
         "vulnerability" | "comment" | "sla_due" | "sla_soon" => {
             type Finding = (Uuid, i32, Option<Uuid>, Option<Uuid>, Option<Uuid>, String);
             let Some((pid, seq, assignee, contact, reporter, status)) = sqlx::query_as::<_, Finding>(
-                "SELECT project_id,seq,assignee_user_id,assignee_contact_id,reporter_user_id,status FROM vulnerabilities
-                 WHERE id=$1 AND ($2::date IS NULL OR (status IN ('open','in_progress','reopened') AND due_date=$2)
-                 OR (status='accepted_risk' AND accepted_until=$2))")
+                "SELECT v.project_id,v.seq,v.assignee_user_id,v.assignee_contact_id,v.reporter_user_id,v.status
+                 FROM vulnerabilities v JOIN projects p ON p.id=v.project_id
+                 WHERE v.id=$1 AND p.deleted_at IS NULL
+                 AND ($2::date IS NULL OR (v.status IN ('open','in_progress','reopened') AND v.due_date=$2)
+                 OR (v.status='accepted_risk' AND v.accepted_until=$2))")
             .bind(id)
             .bind(e.deadline)
             .fetch_optional(db)

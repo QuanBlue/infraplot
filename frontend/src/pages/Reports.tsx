@@ -17,15 +17,32 @@ const MONO_FIELDS = new Set(["primary_ip", "ips", "address", "vmid", "ports", "p
 const noValue = (operator: Operator) => operator === "empty" || operator === "not_empty";
 
 export function Reports() {
+  const allowAccess = useMe().canViewAnySecrets();
+  // Drop selections from a previous credential scope if access changes while this page is open.
+  return <ReportEditor key={String(allowAccess)} allowAccess={allowAccess} />;
+}
+
+function ReportEditor({ allowAccess }: { allowAccess: boolean }) {
   const { lang, t } = useI18n();
   const { can } = useMe();
   const refresh = useRefresh();
   const [scope] = useProjectScope();
   const project = useProjects().data?.find((item) => item.id === scope)?.code;
   const templates = useTemplates();
-  const fields = useQuery({ queryKey: ["report-fields"], queryFn: () => api<Partial<Record<Dataset, ReportField[]>>>("GET", "/reports/fields"), staleTime: Infinity });
+  const fields = useQuery({ queryKey: ["report-fields", allowAccess], queryFn: () => api<Partial<Record<Dataset, ReportField[]>>>("GET", "/reports/fields"), staleTime: Infinity });
   const datasets = datasetLabels(lang);
-  const allPresets = reportPresets(lang);
+  const availableFields = (dataset: Dataset) => {
+    const list = fields.data?.[dataset] ?? [];
+    return dataset === "servers" && !allowAccess ? list.filter(({ field }) => field !== "access") : list;
+  };
+  // Avoid loading and accidentally overwriting a shared template with restricted fields.
+  const visibleTemplate = ({ definition }: ReportTemplate) =>
+    allowAccess || definition.dataset !== "servers" || (
+      definition.split_by !== "access" &&
+      !definition.columns.some(({ field }) => field === "access") &&
+      !definition.filters.some(({ field }) => field === "access")
+    );
+  const allPresets = reportPresets(lang).filter(visibleTemplate);
   const operators: Record<Operator, string> = {
     is: t("là", "is"),
     is_not: t("không phải", "is not"),
@@ -47,7 +64,7 @@ export function Reports() {
 
   const startNewTemplate = () => {
     const dataset = report.dataset;
-    const columns = (fields.data?.[dataset] ?? []).slice(0, 6);
+    const columns = availableFields(dataset).slice(0, 6);
     setSaved(null);
     setName(t("Mẫu báo cáo mới", "New report template"));
     setReport({ dataset, columns, filters: [], split_by: null });
@@ -58,7 +75,7 @@ export function Reports() {
     });
   };
 
-  const known = fields.data?.[report.dataset] ?? [];
+  const known = availableFields(report.dataset);
   const titleOf = (field: string) => known.find((item) => item.field === field)?.title ?? field;
   const hasProject = known.some((item) => item.field === "project");
   // The project chosen at the top of the screen narrows a report like every other list.
@@ -130,6 +147,7 @@ export function Reports() {
     );
   }
   const presets = allPresets.filter((preset) => fields.data[preset.definition.dataset]);
+  const visibleTemplates = templates.data?.filter((template) => fields.data[template.definition.dataset] && visibleTemplate(template));
   return (
     <>
       <section className="panel report-list flex flex-none flex-col gap-3 p-4">
@@ -151,19 +169,17 @@ export function Reports() {
               </IconButton>
             )}
           </div>
-          {templates.data
-            ?.filter((template) => fields.data[template.definition.dataset])
-            .map((template) => (
-              <button key={template.id} type="button" className={`list-item ${saved?.id === template.id ? "is-active" : ""}`} onClick={() => load(template, template)}>
-                <span>
-                  {template.name}
-                  <span className="block text-muted">
-                    {datasets[template.definition.dataset]}, {template.definition.columns.length} {t("cột", "columns")}
-                  </span>
+          {visibleTemplates?.map((template) => (
+            <button key={template.id} type="button" className={`list-item ${saved?.id === template.id ? "is-active" : ""}`} onClick={() => load(template, template)}>
+              <span>
+                {template.name}
+                <span className="block text-muted">
+                  {datasets[template.definition.dataset]}, {template.definition.columns.length} {t("cột", "columns")}
                 </span>
-              </button>
-            ))}
-          {!templates.data?.length && (
+              </span>
+            </button>
+          ))}
+          {!visibleTemplates?.length && (
             <p className="py-1 text-[11.5px] leading-[1.45] text-muted opacity-75">
               {t("Chưa có mẫu riêng. Bấm + để tạo mới hoặc chỉnh cột rồi lưu mẫu.", "No custom templates yet. Click + to create one or edit columns and save.")}
             </p>
@@ -232,7 +248,7 @@ export function Reports() {
                   .map((dataset) => ({ value: dataset, label: datasets[dataset] }))}
                 onChange={(next) => {
                   const dataset = next as Dataset;
-                  const columns = (fields.data[dataset] ?? []).slice(0, 6);
+                  const columns = availableFields(dataset).slice(0, 6);
                   setReport({ dataset, columns, filters: [], split_by: null });
                   setSaved(null);
                 }}
@@ -571,8 +587,12 @@ function FilterValue({ dataset, filter, onChange }: { dataset: Dataset; filter: 
 
 /** The preview uses the lists already on hand; the server builds the file itself. */
 function useRows(report: ReportDefinition) {
+  const { canViewSecrets } = useMe();
   const projects = useProjects().data;
-  const servers = useServers().data;
+  const serverRows = useServers().data;
+  const servers = report.dataset === "servers"
+    ? serverRows?.map((server) => !server.access || canViewSecrets(server.project_id) ? server : { ...server, access: "" })
+    : undefined;
   const server_services = useServerServices(report.dataset === "server_services").data;
   const domains = useDomains().data;
   const firewall = useFirewall().data;

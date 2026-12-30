@@ -321,7 +321,9 @@ pub struct ServerInput {
     pub security_group_ids: Vec<Uuid>,
     #[serde(default)]
     pub server_group_id: Option<Uuid>,
-    pub access: String,
+    #[serde(default)]
+    #[ts(optional, as = "Option<String>")]
+    pub access: Option<String>,
     pub note: String,
     #[serde(default = "default_review_months")]
     pub review_months: i32,
@@ -438,7 +440,9 @@ impl ServerInput {
         self.vip_ip = ip_list("vip_ip", &self.vip_ip)?;
         self.elastic_ip = ip_list("elastic_ip", &self.elastic_ip)?;
         self.elastic_ip_id = text("elastic_ip_id", &self.elastic_ip_id, 0, 300)?;
-        self.access = text("access", &self.access, 0, 5000)?;
+        if let Some(access) = &mut self.access {
+            *access = text("access", access, 0, 5000)?;
+        }
         self.note = text("note", &self.note, 0, 5000)?;
         for (field, value) in [
             ("cpu", self.cpu),
@@ -522,6 +526,11 @@ async fn list(user: User, State(state): State<AppState>) -> ApiResult<Json<Vec<S
     .fetch_all(&state.db)
     .await?;
     let mut servers: Vec<ServerRow> = state.cipher.decode_all("servers", servers)?;
+    for server in &mut servers {
+        if !user.can_view_project_secrets(server.project_id) {
+            server.access.clear();
+        }
+    }
     servers.sort_by_key(|r| (r.name.to_lowercase(), r.id));
     Ok(Json(servers))
 }
@@ -529,8 +538,9 @@ async fn list(user: User, State(state): State<AppState>) -> ApiResult<Json<Vec<S
 /// Fails with "not found" when the user may not see the server. Returns its project_id.
 pub async fn require_visible(db: &mut PgConnection, user: &User, id: Uuid) -> ApiResult<Uuid> {
     let project_id: Uuid = sqlx::query_scalar(
-        "SELECT project_id FROM servers WHERE id = $3
-         AND ($1 OR project_id IN (SELECT project_id FROM project_members WHERE user_id = $2))",
+        "SELECT s.project_id FROM servers s JOIN projects p ON p.id = s.project_id
+         WHERE s.id = $3 AND p.deleted_at IS NULL
+           AND ($1 OR s.project_id IN (SELECT project_id FROM project_members WHERE user_id = $2))",
     )
     .bind(user.sees_all_projects())
     .bind(user.id)
@@ -551,7 +561,10 @@ async fn detail(
         .bind(id)
         .fetch_one(&mut *db)
         .await?;
-    let server: ServerRow = cipher.decode("servers", server)?;
+    let mut server: ServerRow = cipher.decode("servers", server)?;
+    if !user.can_view_project_secrets(server.project_id) {
+        server.access.clear();
+    }
     let ports = sqlx::query_scalar("SELECT to_jsonb(rec) FROM (SELECT server_id,port, protocol, service, allowed_from FROM server_ports WHERE server_id = $1
          ORDER BY port, protocol) rec",
     )
@@ -653,6 +666,11 @@ pub async fn save(
     if !user.can_edit_project_servers(input.project_id) {
         return Err(ApiError::Forbidden);
     }
+    // Both API writes and imports use this path. Ignore untrusted access text before validation.
+    let edit_access = user.can_edit_project_secrets(input.project_id);
+    if !edit_access {
+        input.access = None;
+    }
     input.clean()?;
     let before = match existing {
         Some((id, version)) => {
@@ -660,15 +678,45 @@ pub async fn save(
             if !user.can_edit_project_servers(current_project) {
                 return Err(ApiError::Forbidden);
             }
-            crud::lock(cipher, db, &TABLE, id, version).await?;
+            let current = crud::lock(cipher, db, &TABLE, id, version).await?;
+            if current["project_id"] != json!(current_project) {
+                return Err(ApiError::Stale);
+            }
+            // Vault operations take a shared server lock, so the transfer check stays valid.
+            if current_project != input.project_id
+                && (!user.can_edit_project_secrets(current_project) || !edit_access)
+            {
+                let has_credentials = current["access"] != ""
+                    || sqlx::query_scalar::<_, bool>(
+                        "SELECT EXISTS (SELECT 1 FROM secrets WHERE server_id = $1)
+                             OR EXISTS (SELECT 1 FROM secret_access_log WHERE server_id = $1)",
+                    )
+                    .bind(id)
+                    .fetch_one(&mut *db)
+                    .await?;
+                if has_credentials {
+                    return Err(ApiError::Forbidden);
+                }
+            }
+            if !edit_access || input.access.is_none() {
+                input.access = Some(
+                    serde_json::from_value(current["access"].clone())
+                        .map_err(ApiError::internal)?,
+                );
+            }
             Some(snapshot(cipher, db, id).await?)
         }
-        None => None,
+        None => {
+            if input.access.is_none() {
+                input.access = Some(String::new());
+            }
+            None
+        }
     };
 
     // Moving a server needs access to the target project as well.
     let project: Option<bool> = sqlx::query_scalar(
-        "SELECT archived FROM projects WHERE id = $3
+        "SELECT archived FROM projects WHERE id = $3 AND deleted_at IS NULL
          AND ($1 OR id IN (SELECT project_id FROM project_members WHERE user_id = $2))",
     )
     .bind(user.sees_all_projects())

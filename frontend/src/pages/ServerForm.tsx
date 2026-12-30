@@ -156,7 +156,7 @@ export function ServerForm() {
         {(detail) => {
           const draft = toDraft(detail);
           return id ? (
-            <Editor key={id} id={id} version={detail.server.version} initial={draft} />
+            <Editor key={id} id={id} source={source} initial={draft} />
           ) : (
             <Editor initial={{ ...draft, name: "", vmid: "", elastic_ip: "", elastic_ip_id: "", ips: [blankIp(draft.ips[0]?.network_id)] }} />
           );
@@ -244,13 +244,44 @@ function BandwidthField({ value, onChange, error, allowText }: {
   );
 }
 
-function Editor({ id, version, initial }: { id?: string; version?: number; initial: Draft }) {
+function Editor({ id, source, initial }: { id?: string; source?: ReturnType<typeof useServer>; initial: Draft }) {
   const { lang, t } = useI18n();
   const statuses = serverStatuses(lang);
   const navigate = useNavigate();
   const refresh = useRefresh();
   const form = useRef<HTMLFormElement>(null);
-  const [draft, setDraft] = useState(initial);
+  const { canEditCatalogKind, canEditServers, canEditSecrets } = useMe();
+  // Keep the version and source project of this draft across background detail refreshes.
+  const [{ projectId, version }] = useState(() => ({ projectId: initial.project_id, version: source?.data?.server.version }));
+  const canReadSource = canEditSecrets(projectId);
+  // A blank response may predate a grant. Undefined means we still need an authorized read.
+  const [draft, setDraft] = useState(() => {
+    const access = canReadSource ? initial.access : "";
+    return { ...initial, access: id && !access ? undefined : access };
+  });
+  // The API decides whether the server can move. Never expose a restricted source via the destination.
+  const showAccess = (!id || canReadSource) && canEditSecrets(draft.project_id);
+  const sourceChanged = source?.data && source.data.server.project_id !== projectId;
+  const needsAccess = !!id && canReadSource && draft.access === undefined;
+  const refetch = source?.refetch;
+  const [accessFailed, setAccessFailed] = useState(false);
+  useEffect(() => {
+    if (!id) return;
+    if (!canReadSource) {
+      setAccessFailed(false);
+      setDraft((now) => now.access === undefined ? now : { ...now, access: undefined });
+      return;
+    }
+    if (!needsAccess || !refetch || accessFailed || sourceChanged) return;
+    let cancelled = false;
+    void refetch({ throwOnError: true }).then(({ data }) => {
+      if (cancelled || data?.server.project_id !== projectId) return;
+      setDraft((now) => ({ ...now, access: data.server.access }));
+    }).catch(() => {
+      if (!cancelled) setAccessFailed(true);
+    });
+    return () => { cancelled = true; };
+  }, [id, projectId, canReadSource, needsAccess, refetch, accessFailed, sourceChanged]);
   const [bandwidth, setBandwidth] = useState(() => initialBandwidth(initial));
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
@@ -258,7 +289,6 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
   const [prefix, setPrefix] = useState("");
   const [section, setSection] = useState<"general" | "network" | "specs" | "deps">("general");
 
-  const { canEditCatalogKind, canEditServers } = useMe();
   const projects = useProjects();
   const roles = useCatalog("server_role");
   const sources = useCatalog("source");
@@ -307,7 +337,7 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
   }
   const text = (key: "name" | "vmid" | "os" | "vip_ip" | "elastic_ip" | "elastic_ip_id" | "access" | "note" | "cpu" | "ram_gb" | "disk_gb" | "zone" | "gpu" | "gpu_ram_gb") => ({
     name: key,
-    value: draft[key],
+    value: draft[key] ?? "",
     onChange: (event: { target: { value: string } }) => change({ [key]: event.target.value }),
   });
 
@@ -333,6 +363,7 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
 
   const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (needsAccess || sourceChanged) return;
     if (missingBySection.general > 0 && section !== "general") {
       setSection("general");
       toast(t("Vui lòng điền đủ các trường bắt buộc trong Thông tin chung.", "Please fill in required fields in General."));
@@ -353,8 +384,11 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
     setError(null);
     try {
       const diskSum = draft.disks.reduce((sum, d) => sum + (d.size_gb ?? 0), 0);
+      const { access: draftAccess, ...restDraft } = draft;
       const body: ServerInput = {
-        ...draft,
+        ...restDraft,
+        // Omit access on restricted edits so a mid-session server-side role upgrade cannot wipe it.
+        ...(showAccess ? { access: draftAccess ?? "" } : {}),
         cpu: toNumber(draft.cpu),
         gpu: toNumber(draft.gpu),
         gpu_ram_gb: toNumber(draft.gpu_ram_gb),
@@ -866,7 +900,7 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
             </Section>
             )}
             {section === "specs" && (
-            <Section title={t("Cấu hình và truy cập", "Specs & access")}>
+            <Section title={showAccess ? t("Cấu hình và truy cập", "Specs & access") : t("Cấu hình", "Specs")}>
               <div className="grid grid-cols-1 gap-x-4 gap-y-3.5 sm:grid-cols-2 lg:grid-cols-4">
                 <div className="col-span-full">
                   <ServiceTagsInput value={draft.services} onChange={(services) => change({ services })} />
@@ -1028,16 +1062,19 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
                   ))}
                 </Rows>
               </div>
-              <div className="form-grid pt-3.5">
-                <TextField
-                  label={t("Cách truy cập", "Access")}
-                  {...text("access")}
-                  placeholder={t("vd: SSH qua VPN công ty", "e.g. SSH via company VPN")}
-                  hint={t(
-                    "Không ghi mật khẩu ở đây. Mật khẩu lưu riêng, có mã hóa, ở tab Đăng nhập của server.",
-                    "Do not put passwords here. Store them encrypted in the server's Credentials tab.",
-                  )}
-                />
+              <div className={showAccess ? "form-grid pt-3.5" : "pt-3.5"}>
+                {showAccess && (
+                  <TextField
+                    label={t("Cách truy cập", "Access")}
+                    {...text("access")}
+                    disabled={needsAccess}
+                    placeholder={t("vd: SSH qua VPN công ty", "e.g. SSH via company VPN")}
+                    hint={t(
+                      "Không ghi mật khẩu ở đây. Mật khẩu lưu riêng, có mã hóa, ở tab Đăng nhập của server.",
+                      "Do not put passwords here. Store them encrypted in the server's Credentials tab.",
+                    )}
+                  />
+                )}
                 <TextField label={t("Ghi chú", "Notes")} {...text("note")} />
               </div>
             </Section>
@@ -1081,7 +1118,13 @@ function Editor({ id, version, initial }: { id?: string; version?: number; initi
           </FormError>
           </div>
           <div className="cluster sticky bottom-0 -mx-4 -mb-4 mt-auto rounded-b-[11px] border-t border-border bg-surface px-4 py-3">
-            <Button type="submit" variant="primary" disabled={busy}>
+            {sourceChanged && <span role="alert">{t("Server đã chuyển dự án. Hãy tải lại trang.", "This server changed projects. Reload the page.")}</span>}
+            {needsAccess && !sourceChanged && (accessFailed ? (
+              <Button onClick={() => setAccessFailed(false)}>{t("Tải lại cách truy cập", "Retry loading access instructions")}</Button>
+            ) : (
+              <span role="status">{t("Đang tải cách truy cập…", "Loading access instructions…")}</span>
+            ))}
+            <Button type="submit" variant="primary" disabled={busy || needsAccess || sourceChanged}>
               {busy ? t("Đang lưu…", "Saving…") : t("Lưu", "Save")}
             </Button>
             {!id && (

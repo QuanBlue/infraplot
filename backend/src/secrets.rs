@@ -10,7 +10,7 @@ use axum::{
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use ts_rs::TS;
 use uuid::Uuid;
 
@@ -71,16 +71,28 @@ fn require_two_factor(user: &User) -> ApiResult<()> {
     if user.two_factor { Ok(()) } else { Err(ApiError::TwoFactorSetupRequired) }
 }
 
+// Keep the authorized project stable through the actual vault read or write.
+// A concurrent move between authorization and this lock fails closed.
+async fn lock_server(db: &mut PgConnection, server: Uuid, project_id: Uuid) -> ApiResult<()> {
+    sqlx::query("SELECT 1 FROM servers WHERE id = $1 AND project_id = $2 FOR SHARE")
+        .bind(server)
+        .bind(project_id)
+        .fetch_one(db)
+        .await?;
+    Ok(())
+}
+
 async fn list(
     user: User,
     State(state): State<AppState>,
     Path(server): Path<Uuid>,
 ) -> ApiResult<Json<Vec<SecretInfo>>> {
-    let mut db = state.db.acquire().await?;
+    let mut db = state.db.begin().await?;
     let project_id = require_visible(&mut db, &user, server).await?;
     if !user.can_view_project_secrets(project_id) {
         return Err(ApiError::Forbidden);
     }
+    lock_server(&mut db, server, project_id).await?;
     let rows = sqlx::query_scalar(
         "SELECT to_jsonb(rec) FROM (
             SELECT id, kind, label, username, db_engine, database_name, host, port,
@@ -91,6 +103,7 @@ async fn list(
     .bind(server)
     .fetch_all(&mut *db)
     .await?;
+    db.commit().await?;
     let mut secrets: Vec<SecretInfo> = Vec::with_capacity(rows.len());
     for row in rows {
         let mut row = state.cipher.open_record("secrets", row)?;
@@ -200,6 +213,7 @@ async fn create(
         return Err(ApiError::Forbidden);
     }
     require_two_factor(&user)?;
+    lock_server(&mut tx, server, project_id).await?;
     sqlx::query(
         "INSERT INTO secrets (id, server_id, kind, label, username, db_engine, database_name,
                               host, port, file_name, note, passphrase, value)
@@ -271,6 +285,7 @@ async fn change(
         None => None,
     };
     let mut tx = state.db.begin().await?;
+    lock_server(&mut tx, server, project_id).await?;
     let updated = sqlx::query(
         "UPDATE secrets s SET kind = coalesce($3, s.kind), label = d.label, username = d.username,
                 db_engine = coalesce(d.db_engine, s.db_engine),
@@ -318,6 +333,7 @@ async fn remove(
     }
     require_two_factor(&user)?;
     let mut tx = state.db.begin().await?;
+    lock_server(&mut tx, server, project_id).await?;
     let deleted = sqlx::query("DELETE FROM secrets WHERE id = $1 AND version = $2")
         .bind(id)
         .bind(version)
@@ -360,6 +376,7 @@ async fn reveal(
     confirm_code(&state, &user, &input.code).await?;
 
     let mut tx = state.db.begin().await?;
+    lock_server(&mut tx, server, project_id).await?;
     let (sealed, raw_passphrase, raw_file_name): (Vec<u8>, String, String) =
         sqlx::query_as("SELECT value, passphrase, file_name FROM secrets WHERE id = $1 FOR SHARE")
             .bind(id)
@@ -413,11 +430,12 @@ async fn log(
     State(state): State<AppState>,
     Path(server): Path<Uuid>,
 ) -> ApiResult<Json<Vec<SecretAccess>>> {
-    let mut db = state.db.acquire().await?;
+    let mut db = state.db.begin().await?;
     let project_id = require_visible(&mut db, &user, server).await?;
     if !user.can_edit_project_secrets(project_id) {
         return Err(ApiError::Forbidden);
     }
+    lock_server(&mut db, server, project_id).await?;
     let entries = sqlx::query_scalar(
         "SELECT to_jsonb(rec) FROM (SELECT id, at, label, user_email, ip FROM secret_access_log
          WHERE server_id = $1 ORDER BY id DESC LIMIT 200) rec",
@@ -425,6 +443,7 @@ async fn log(
     .bind(server)
     .fetch_all(&mut *db)
     .await?;
+    db.commit().await?;
     let entries: Vec<SecretAccess> = state.cipher.decode_all("secret_access_log", entries)?;
     Ok(Json(entries))
 }

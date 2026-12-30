@@ -15,7 +15,7 @@ use crate::{
     AppState, audit,
     auth::{Permission, User},
     crud::{self, Resource, Table},
-    error::{ApiResult, Body, text},
+    error::{ApiError, ApiResult, Body, text},
     projects::MemberList,
     table,
 };
@@ -48,6 +48,16 @@ impl Resource for Group {
         user.require_super_admin()
     }
     fn clean(&mut self) -> ApiResult<()> {
+        if self
+            .permissions
+            .iter()
+            .any(|p| matches!(p, Permission::SecretsView | Permission::SecretsEdit))
+        {
+            return Err(ApiError::invalid(
+                "permissions",
+                "Quyền xem/sửa thông tin đăng nhập server chỉ áp dụng cho Super Admin, Admin Dự án, Owner và BO.",
+            ));
+        }
         self.name = text("name", &self.name, 1, 100)?;
         Ok(())
     }

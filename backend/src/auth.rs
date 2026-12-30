@@ -67,7 +67,7 @@ pub enum Role {
     #[serde(rename = "superadmin")]
     #[sqlx(rename = "superadmin")]
     SuperAdmin,
-    /// Every project and ordinary accounts, but no server credentials.
+    /// Every project, including server credentials, and ordinary accounts.
     ProjectAdmin,
     OfficeAdmin,
     User,
@@ -183,6 +183,10 @@ pub struct User {
 
 impl User {
     pub fn can(&self, permission: Permission) -> bool {
+        // Legacy group rows can still contain these permissions.
+        if matches!(permission, Permission::SecretsView | Permission::SecretsEdit) {
+            return self.is_project_credential_admin();
+        }
         let from_role = match self.role {
             Role::SuperAdmin => true,
             Role::ProjectAdmin => matches!(
@@ -244,6 +248,17 @@ impl User {
         self.is_super_admin() || self.role == Role::ProjectAdmin
     }
 
+    /// For membership writes, caller ownership must come from locked project_members rows.
+    pub(crate) fn can_change_project_role(&self, role: ProjectRole, is_owner: bool) -> bool {
+        match role {
+            ProjectRole::Owner => self.can_assign_project_owner(),
+            ProjectRole::InfraBo | ProjectRole::AppBo => {
+                self.is_project_credential_admin() || is_owner
+            }
+            ProjectRole::Member => true,
+        }
+    }
+
     pub fn is_project_owner(&self, project_id: Uuid) -> bool {
         self.owner_projects.contains(&project_id)
     }
@@ -284,14 +299,23 @@ impl User {
         self.can(Permission::MapsEdit) || self.is_project_editor(project_id)
     }
 
+    pub fn is_project_credential_admin(&self) -> bool {
+        matches!(self.role, Role::SuperAdmin | Role::ProjectAdmin)
+    }
+
     pub fn can_view_project_secrets(&self, project_id: Uuid) -> bool {
-        self.can(Permission::SecretsView)
-            || self.can(Permission::SecretsEdit)
-            || self.is_project_editor(project_id)
+        self.is_project_credential_admin() || self.is_project_editor(project_id)
     }
 
     pub fn can_edit_project_secrets(&self, project_id: Uuid) -> bool {
-        self.can(Permission::SecretsEdit) || self.is_project_editor(project_id)
+        self.is_project_credential_admin() || self.is_project_editor(project_id)
+    }
+
+    pub fn can_access_domain_files(&self, project_id: Option<Uuid>) -> bool {
+        match project_id {
+            Some(pid) => self.can_view_project_secrets(pid),
+            None => self.is_project_credential_admin(),
+        }
     }
 
     pub fn can_view_ipam(&self) -> bool {
@@ -377,10 +401,12 @@ impl FromRequestParts<AppState> for PendingUser {
                     ARRAY(SELECT DISTINCT unnest(g.permissions) FROM permission_groups g
                           JOIN permission_group_members m ON m.group_id = g.id
                           WHERE m.user_id = u.id) AS granted,
-                    ARRAY(SELECT project_id FROM project_members
-                          WHERE user_id = u.id AND role = 'owner') AS owner_projects,
-                    ARRAY(SELECT project_id FROM project_members
-                          WHERE user_id = u.id AND role IN ('infra_bo', 'app_bo')) AS bo_projects
+                    ARRAY(SELECT pm.project_id FROM project_members pm
+                          JOIN projects p ON p.id = pm.project_id
+                          WHERE pm.user_id = u.id AND pm.role = 'owner' AND p.deleted_at IS NULL) AS owner_projects,
+                    ARRAY(SELECT pm.project_id FROM project_members pm
+                          JOIN projects p ON p.id = pm.project_id
+                          WHERE pm.user_id = u.id AND pm.role IN ('infra_bo', 'app_bo') AND p.deleted_at IS NULL) AS bo_projects
              FROM sessions s JOIN users u ON u.id = s.user_id
              WHERE s.token_hash = $1 AND u.active
                AND s.expires_at > now() AND s.last_seen_at > now() - interval '8 hours'",
@@ -622,10 +648,12 @@ async fn login(
                 ARRAY(SELECT DISTINCT unnest(g.permissions) FROM permission_groups g
                           JOIN permission_group_members m ON m.group_id = g.id
                           WHERE m.user_id = users.id) AS granted,
-                ARRAY(SELECT project_id FROM project_members
-                      WHERE user_id = users.id AND role = 'owner') AS owner_projects,
-                ARRAY(SELECT project_id FROM project_members
-                      WHERE user_id = users.id AND role IN ('infra_bo', 'app_bo')) AS bo_projects
+                ARRAY(SELECT pm.project_id FROM project_members pm
+                      JOIN projects p ON p.id = pm.project_id
+                      WHERE pm.user_id = users.id AND pm.role = 'owner' AND p.deleted_at IS NULL) AS owner_projects,
+                ARRAY(SELECT pm.project_id FROM project_members pm
+                      JOIN projects p ON p.id = pm.project_id
+                      WHERE pm.user_id = users.id AND pm.role IN ('infra_bo', 'app_bo') AND p.deleted_at IS NULL) AS bo_projects
          FROM users
          WHERE id = $1 AND active AND password_hash = $2 FOR UPDATE",
     )

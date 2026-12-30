@@ -17,11 +17,11 @@ Global roles grant a baseline. Permission groups add permissions, and project me
 | Global role | Default access |
 | --- | --- |
 | Super Admin (`superadmin`) | All permissions, including system settings, backups, audit logs, administrator accounts and permission group changes. |
-| Project Admin (`project_admin`) | All projects, membership and Owner assignments, servers, maps, vulnerabilities, report templates and ordinary user accounts. No default access to secrets, office assets or network administration. |
+| Project Admin (`project_admin`) | All projects, membership and Owner assignments, servers and credentials, domain files, maps, vulnerabilities, report templates and ordinary user accounts. Office assets and network administration require additional permissions. |
 | Office IT Admin (`office_admin`) | Assets, office networks, report templates and ordinary user accounts. Project access depends on membership or additional permissions. |
 | User (`user`) | Access through project membership and permission groups. |
 
-Both administrator roles below Super Admin can inspect permission groups. Only Super Admins can change groups or their membership. Account resets are restricted when the target can access server secrets.
+Both administrator roles below Super Admin can inspect permission groups. Only Super Admins can change groups or their membership. Only Super Admins can reset administrator accounts. Super Admins and Project Admins can reset passwords and 2FA for ordinary users who are Owners or BOs. Office IT Admins can reset other ordinary user accounts.
 
 ### Project membership
 
@@ -31,7 +31,17 @@ Both administrator roles below Super Admin can inspect permission groups. Only S
 | Infra BO (`infra_bo`) and App BO (`app_bo`) | Edit servers, server groups, imports, attachments, maps, cloud networks and services, firewall rules, domains and certificates, vulnerabilities and secrets. Neither role grants project settings or membership changes. |
 | Member (`member`) | Read project resources without editing them or accessing secrets. |
 
-Only Super Admins and Project Admins can assign, demote or remove Owners. Project contact fields do not grant membership. Owners and BOs can use network lookups for servers. Secret changes require 2FA, and revealing a secret requires a fresh code.
+Only Super Admins and Project Admins can assign, demote or remove Owners. They and the current project Owner can assign, demote or remove BOs. These restrictions also apply when editing an account's project list. Project contact fields do not grant membership. Owners and BOs can use network lookups for servers.
+
+### Server credentials and domain files
+
+Super Admins and Project Admins have access across all projects. An Owner, Infra BO or App BO has access only in the project where they hold that role. This rule also applies to Office IT Admins. Members have no credential access through membership.
+
+- The vault protects credential metadata, values and the access log. Changing secrets requires 2FA. Revealing a value requires a fresh authenticator code and creates a log entry.
+- Server lists, details, change history and reports hide the access instructions (`access`) for each unauthorized project. Editing a server preserves hidden instructions. Creation and import discard unauthorized instructions. The Excel import template omits `access` for users without credential rights in any project.
+- Moving a server with access instructions, vault secrets or reveal logs requires credential access in both the original and destination projects.
+- Only users with credential access can see domain file counts or list, upload, download and delete files. Only Super Admins and Project Admins can access files on unassigned domains. Moving a domain with files requires file access at both ends.
+- Permission groups cannot grant these rights. The API rejects `secrets.view` and `secrets.edit` on group creation and update. Existing entries are ignored. Remove them before saving a legacy group. Neither `servers.edit` nor `projects.edit` grants credential access.
 
 ### Shared lists
 

@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::{
     AppState,
     auth::{Permission, User},
-    error::ApiResult,
+    error::{ApiError, ApiResult},
 };
 
 const PAGE_SIZE: i64 = 50;
@@ -108,7 +108,9 @@ async fn list(
     .await?;
     let more = entries.len() as i64 > PAGE_SIZE;
     entries.truncate(PAGE_SIZE as usize);
-    decrypt(&state.cipher, &mut entries)?;
+    for entry in &mut entries {
+        entry.decrypt(&state.cipher)?;
+    }
     let next = if more { entries.last().map(|entry| entry.id) } else { None };
     Ok(Json(AuditPage { entries, next }))
 }
@@ -124,31 +126,75 @@ async fn server_changes(
     State(state): State<AppState>,
     Query(Changes { server_id }): Query<Changes>,
 ) -> ApiResult<Json<Vec<AuditEntry>>> {
-    user.require(Permission::ServersEdit)?;
-    // Someone who may edit servers through a group still only sees their own projects.
-    let mut entries: Vec<AuditEntry> = sqlx::query_as(
-        "SELECT a.* FROM audit_log a
+    let global_edit = user.can(Permission::ServersEdit);
+    if !global_edit && !user.has_any_project_editor() {
+        return Err(ApiError::Forbidden);
+    }
+    #[derive(sqlx::FromRow)]
+    struct Change {
+        #[sqlx(flatten)]
+        entry: AuditEntry,
+        project_id: Option<Uuid>,
+    }
+    // Project editors only see changes in projects they maintain. Group editors
+    // still need visibility, even when they can edit servers across projects.
+    let changes: Vec<Change> = sqlx::query_as(
+        "SELECT a.*, s.project_id FROM audit_log a
+         LEFT JOIN servers s ON s.id::text = a.entity_id
+         LEFT JOIN projects p ON p.id = s.project_id
          WHERE a.entity = 'server' AND ($1::text IS NULL OR a.entity_id = $1)
-           AND ($2 OR a.entity_id IN (
-                SELECT s.id::text FROM servers s JOIN project_members m USING (project_id)
-                WHERE m.user_id = $3))
+           AND (s.id IS NULL OR p.deleted_at IS NULL)
+           AND (($2 AND $5) OR EXISTS (
+                SELECT 1 FROM project_members m WHERE m.project_id = s.project_id
+                AND m.user_id = $3 AND ($5 OR m.role IN ('owner', 'infra_bo', 'app_bo'))))
          ORDER BY a.id DESC LIMIT $4",
     )
     .bind(server_id.map(|id| id.to_string()))
     .bind(user.sees_all_projects())
     .bind(user.id)
     .bind(PAGE_SIZE)
+    .bind(global_edit)
     .fetch_all(&state.db)
     .await?;
-    decrypt(&state.cipher, &mut entries)?;
+    let mut entries = Vec::with_capacity(changes.len());
+    for Change { mut entry, project_id } in changes {
+        entry.decrypt(&state.cipher)?;
+        if !user.is_project_credential_admin() {
+            let allowed = project_id.is_some_and(|pid| user.can_view_project_secrets(pid));
+            redact_access(&user, allowed, &mut entry.detail);
+        }
+        entries.push(entry);
+    }
     Ok(Json(entries))
 }
 
-fn decrypt(cipher: &crate::crypto::Cipher, entries: &mut [AuditEntry]) -> ApiResult<()> {
-    for e in entries {
-        e.actor_email =
-            cipher.decrypt_text(&format!("audit_log.actor_email:{}", e.id), &e.actor_email)?;
-        e.detail = cipher.decrypt_json(&format!("audit_log.detail:{}", e.id), &e.detail)?;
+// After a move, require access to both the current project and the snapshot's
+// project. Older entries may have no project ID, so use the joined server then.
+fn redact_access(user: &User, allowed: bool, detail: &mut Value) {
+    let Some(object) = detail.as_object_mut() else { return };
+    let allowed = allowed
+        && object.get("project_id").is_none_or(|value| {
+            value
+                .as_str()
+                .and_then(|id| id.parse().ok())
+                .is_some_and(|id| user.can_view_project_secrets(id))
+        });
+    if !allowed {
+        object.remove("access");
     }
-    Ok(())
+    for key in ["before", "after"] {
+        if let Some(snapshot) = object.get_mut(key) {
+            redact_access(user, allowed, snapshot);
+        }
+    }
+}
+
+impl AuditEntry {
+    fn decrypt(&mut self, cipher: &crate::crypto::Cipher) -> ApiResult<()> {
+        self.actor_email = cipher
+            .decrypt_text(&format!("audit_log.actor_email:{}", self.id), &self.actor_email)?;
+        self.detail =
+            cipher.decrypt_json(&format!("audit_log.detail:{}", self.id), &self.detail)?;
+        Ok(())
+    }
 }

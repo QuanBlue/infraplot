@@ -625,7 +625,7 @@ function RbacShowcase() {
           {
             badge: "Global",
             name: "Admin Dự án",
-            desc: "Quản lý toàn bộ dự án, server, sơ đồ, lỗ hổng ATTT, gán Owner dự án. Không mặc định xem mật khẩu server.",
+            desc: "Quản lý server, thông tin đăng nhập server, sơ đồ và lỗ hổng ATTT của mọi dự án. Gán Owner cho từng dự án.",
           },
           {
             badge: "Global",
@@ -657,7 +657,7 @@ function RbacShowcase() {
           {
             badge: "Global",
             name: "Project Admin",
-            desc: "Manages all projects, servers, maps, vulnerabilities and project Owners. No default access to server secrets.",
+            desc: "Manages servers, server credentials, maps and vulnerabilities across all projects. Assigns project Owners.",
           },
           {
             badge: "Global",

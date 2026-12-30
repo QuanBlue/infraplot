@@ -5,10 +5,11 @@ import { useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { api } from "../api/client";
 import { useDomains, useFirewall, useIssues, usePrefixes, useProjects, useRefresh, useServers, useVulnerabilities } from "../api/queries";
-import type { AccountWithPassword, DomainRow, Environment, MapSummary, MapView, Person, ProjectMember, ProjectPeering, ProjectRole, ProjectSecurityGroup, ProjectVpc, ServerRow } from "../api/types";
+import type { AccountWithPassword, DomainRow, Environment, MapSummary, MapView, Person, ProjectDocRow, ProjectMember, ProjectPeering, ProjectRole, ProjectSecurityGroup, ProjectVpc, ProjectWikiHubBinding, ServerRow } from "../api/types";
 import { Icon, type IconName } from "../components/Icon";
 import { MapPreview } from "../components/MapPreview";
 import { ProjectCloudNetwork } from "../components/ProjectCloudNetwork";
+import { ProjectDocs, docCategoryLabel } from "../components/ProjectDocs";
 import { ProjectIcon } from "../components/ProjectIcon";
 import { ProjectLinksBar, ProjectSettings } from "../components/ProjectSettings";
 import { formatStorage, serverRoleIcon } from "../components/ServerPanel";
@@ -42,14 +43,14 @@ import { useMe } from "../me";
 
 const K8S_ROLE = /\b(kubernetes|k8s)\b/i;
 
-type ProjectTab = "overview" | "servers" | "network" | "domains" | "security" | "settings";
+type ProjectTab = "overview" | "servers" | "network" | "domains" | "docs" | "security" | "settings";
 
 export function ProjectDetail() {
   const { lang, t } = useI18n();
   const projectRoles = projectRoleLabels(lang);
   const { id = "" } = useParams();
   const [params, setParams] = useSearchParams();
-  const { canManageProject, canEditServers, canEditMaps } = useMe();
+  const { canManageProject, canEditServers, canEditMaps, canAccessDomainFiles } = useMe();
   const navigate = useNavigate();
   const refresh = useRefresh();
   const projects = useProjects();
@@ -60,6 +61,8 @@ export function ProjectDetail() {
   const openCount = vulnerabilities.data?.filter(isActiveVulnerability).length;
   const maps = useQuery({ queryKey: ["maps", id], queryFn: () => api<MapSummary[]>("GET", `/projects/${id}/maps`) });
   const members = useQuery({ queryKey: ["members", id], queryFn: () => api<ProjectMember[]>("GET", `/projects/${id}/members`) });
+  const projectDocs = useQuery({ queryKey: ["project-docs", id], queryFn: () => api<ProjectDocRow[]>("GET", `/projects/${id}/docs`) });
+  const wikiHubBinding = useQuery({ queryKey: ["project-wikihub", id], queryFn: () => api<ProjectWikiHubBinding>("GET", `/projects/${id}/wikihub`) });
   const [dialog, setDialog] = useState<"members" | "map" | null>(null);
   const [domainEdit, setDomainEdit] = useState<DomainRow | null | "new">(null);
   const [selectedDomainId, setSelectedDomainId] = useState<string | null>(null);
@@ -72,10 +75,11 @@ export function ProjectDetail() {
   const canMaps = canEditMaps(id);
   const tabParam = params.get("tab");
   const activeTab: ProjectTab =
-    tabParam === "servers" || tabParam === "network" || tabParam === "domains" || tabParam === "security" || (editable && tabParam === "settings")
+    tabParam === "servers" || tabParam === "network" || tabParam === "domains" || tabParam === "docs" || tabParam === "security" || (editable && tabParam === "settings")
       ? tabParam
       : "overview";
   const securityLabel = t("Bảo mật / Lỗ hổng", "Security / Vulns");
+  const docsLabel = t("Tài liệu vận hành", "Ops Docs");
   const setTab = (next: ProjectTab) => {
     if (next === "overview") setParams({}, { replace: true });
     else setParams({ tab: next }, { replace: true });
@@ -145,6 +149,7 @@ export function ProjectDetail() {
           ...(activeTab === "servers" ? [{ label: "Servers" }] : []),
           ...(activeTab === "network" ? [{ label: t("Mạng & Cloud", "Cloud & Network") }] : []),
           ...(activeTab === "domains" ? [{ label: t("Tên miền & SSL", "Domains & SSL") }] : []),
+          ...(activeTab === "docs" ? [{ label: docsLabel }] : []),
           ...(activeTab === "security" ? [{ label: securityLabel }] : []),
           ...(activeTab === "settings" ? [{ label: t("Cài đặt", "Settings") }] : []),
         ]}
@@ -202,6 +207,7 @@ export function ProjectDetail() {
               ["servers", t("Server", "Servers"), servers.data && mine.length],
               ["network", t("Mạng & Cloud", "Cloud & Network")],
               ["domains", t("Tên miền & SSL", "Domains & SSL"), domains.data && projectDomains.length],
+              ["docs", docsLabel, projectDocs.data && projectDocs.data.length],
               ["security", securityLabel, openCount],
               ...(editable ? ([["settings", t("Cài đặt", "Settings")]] as ["settings", string][]) : []),
             ]}
@@ -221,6 +227,8 @@ export function ProjectDetail() {
         <Servers projectId={id} />
       ) : activeTab === "domains" ? (
         <Domains projectId={project.id} />
+      ) : activeTab === "docs" ? (
+        <ProjectDocs project={project} />
       ) : activeTab === "security" ? (
         <VulnerabilityListView projectId={project.id} />
       ) : activeTab === "network" ? (
@@ -404,6 +412,66 @@ export function ProjectDetail() {
                 </div>
               </section>
 
+              {/* Operational Documentation & WikiHub Quick Card */}
+              <section className="profile-card">
+                <div className="profile-card__head">
+                  <div className="flex items-center gap-2">
+                    <h2>{docsLabel}</h2>
+                    <span className="proj-count-pill">{projectDocs.data?.length ?? 0}</span>
+                  </div>
+                  <Button small variant="quiet" onClick={() => setTab("docs")}>
+                    {t("Xem tất cả", "Open docs")}
+                    <Icon name="right" size={12} />
+                  </Button>
+                </div>
+                <div className="profile-card__body flex flex-col gap-2">
+                  {wikiHubBinding.data?.configured && wikiHubBinding.data.space_key && (
+                    <div className="flex items-center justify-between gap-2 rounded-md border border-border/80 bg-subtle/50 px-2.5 py-2 text-[12px]">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <Icon name="docs" size={13} className="flex-none text-accent" />
+                        <span className="truncate font-medium">
+                          {wikiHubBinding.data.site_name || "WikiHub"}: {wikiHubBinding.data.space_name || wikiHubBinding.data.space_key}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setTab("docs")}
+                        className="link flex-none cursor-pointer border-0 bg-transparent p-0 text-[11.5px]"
+                      >
+                        {t("Duyệt", "Browse")}
+                      </button>
+                    </div>
+                  )}
+                  {(projectDocs.data?.length ?? 0) > 0 ? (
+                    <div className="-mx-2 flex flex-col gap-0.5">
+                      {(projectDocs.data ?? []).slice(0, 5).map((doc) => (
+                        <button
+                          key={doc.id}
+                          type="button"
+                          onClick={() => setParams({ tab: "docs", doc: doc.id }, { replace: true })}
+                          className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md border-0 bg-transparent px-2 py-1.5 text-left transition-colors hover:bg-subtle"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 truncate text-[12.5px] font-medium text-text">
+                              {doc.pinned && <span className="text-accent">★</span>}
+                              <span className="truncate">{doc.title}</span>
+                              {doc.restricted && <Icon name="lock" size={11} className="flex-none text-warn" />}
+                            </div>
+                            <div className="text-[11px] text-muted">
+                              {docCategoryLabel(doc.category, t)} · v{doc.version} · {ago(doc.updated_at)}
+                            </div>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-[12.5px] text-muted">
+                      {t("Chưa có tài liệu vận hành nội bộ nào. Bấm 'Xem tất cả' để tạo runbook hoặc liên kết WikiHub.", "No internal runbooks yet. Open docs to write one or link WikiHub.")}
+                    </p>
+                  )}
+                </div>
+              </section>
+
               {/* Domains, SSL & Cert Vault Card */}
               <section className="profile-card">
                 <div className="profile-card__head">
@@ -440,7 +508,7 @@ export function ProjectDetail() {
                             <div className="mono truncate text-[12.5px] font-medium">{d.name}</div>
                             <div className="flex items-center gap-2 pt-0.5 text-[11px] text-muted">
                               <span>{d.kind.toUpperCase()}</span>
-                              {d.file_count > 0 && (
+                              {canAccessDomainFiles(project.id) && d.file_count > 0 && (
                                 <span className="inline-flex items-center gap-0.5 text-accent">
                                   <Icon name="lock" size={10} />
                                   {d.file_count} cert
@@ -739,14 +807,19 @@ function NewMapDialog({
 function Members({ id, selected, onClose }: { id: string; selected: ProjectMember[]; onClose: () => void }) {
   const { lang, t } = useI18n();
   const projectRoles = projectRoleLabels(lang);
-  const { canAssignProjectOwner } = useMe();
+  const { canAssignProjectOwner, canAssignProjectBo } = useMe();
+  const canAssign = (role: ProjectRole) =>
+    role === "owner" ? canAssignProjectOwner : role === "member" || canAssignProjectBo(id);
+  const roleOptions = (Object.keys(projectRoles) as ProjectRole[])
+    .filter(canAssign)
+    .map((key) => ({ value: key, label: projectRoles[key][0] }));
   const refresh = useRefresh();
   const [tab, setTab] = useState<"existing" | "create">("existing");
   const [roles, setRoles] = useState<Map<string, ProjectRole>>(() => new Map(selected.map((person) => [person.id, person.role])));
   const [query, setQuery] = useState("");
   const [created, setCreated] = useState<AccountWithPassword | null>(null);
   const people = useQuery({ queryKey: ["directory"], queryFn: () => api<Person[]>("GET", "/directory") });
-  const initialOwners = new Set(selected.filter((person) => person.role === "owner").map((person) => person.id));
+  const lockedMembers = new Set(selected.filter((person) => !canAssign(person.role)).map((person) => person.id));
 
   if (created) return <AccountDelivery result={created} close={onClose} />;
 
@@ -764,7 +837,7 @@ function Members({ id, selected, onClose }: { id: string; selected: ProjectMembe
       {tab === "existing" ? (
         <>
           <p className="text-muted">
-            {t("Chọn thành viên và vai trò. Chỉ Super Admin và Admin Dự án được thay đổi Owner.", "Select members and roles. Only Super Admins and Project Admins can change Owners.")}
+            {t("Chỉ Super Admin và Admin Dự án được thay đổi Owner. Các quản trị viên này và Owner của dự án được thay đổi BO.", "Only Super Admins and Project Admins can change Owners. These admins and project Owners can change BOs.")}
           </p>
           <Loaded query={people}>
             {(data) => (
@@ -793,7 +866,7 @@ function Members({ id, selected, onClose }: { id: string; selected: ProjectMembe
                     .map((person) => {
                       const role = roles.get(person.id);
                       const checked = role !== undefined;
-                      const lockedOwner = !canAssignProjectOwner && initialOwners.has(person.id);
+                      const locked = lockedMembers.has(person.id);
                       return (
                         <div key={person.id} className="list-item !cursor-default">
                           <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
@@ -801,7 +874,7 @@ function Members({ id, selected, onClose }: { id: string; selected: ProjectMembe
                               type="checkbox"
                               className="checkbox"
                               checked={checked}
-                              disabled={lockedOwner}
+                              disabled={locked}
                               onChange={() => {
                                 const next = new Map(roles);
                                 if (checked) next.delete(person.id);
@@ -813,15 +886,13 @@ function Members({ id, selected, onClose }: { id: string; selected: ProjectMembe
                             <span className="truncate text-muted">{person.email}</span>
                           </label>
                           {checked &&
-                            (!lockedOwner ? (
+                            (!locked ? (
                               <Dropdown
                                 compact
                                 className="!w-[132px]"
                                 aria-label={t(`Vai trò của ${person.name}`, `Role for ${person.name}`)}
                                 value={role}
-                                options={(Object.keys(projectRoles) as ProjectRole[])
-                                  .filter((key) => key !== "owner" || canAssignProjectOwner)
-                                  .map((key) => ({ value: key, label: projectRoles[key][0] }))}
+                                options={roleOptions}
                                 onChange={(next) => {
                                   const updated = new Map(roles);
                                   updated.set(person.id, next as ProjectRole);

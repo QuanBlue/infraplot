@@ -8,6 +8,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{PgConnection, PgPool};
+use std::collections::HashSet;
 use ts_rs::TS;
 use uuid::Uuid;
 
@@ -61,7 +62,9 @@ async fn list(user: User, State(state): State<AppState>) -> ApiResult<Json<Vec<A
     let mut accounts: Vec<AccountRow> = sqlx::query_as(
         "SELECT id, username, email, name, role, active, must_change_password,
                 totp_secret IS NOT NULL AS two_factor, receive_emails, version, created_at, last_login_at,
-                ARRAY(SELECT project_id FROM project_members WHERE user_id = id) AS project_ids
+                ARRAY(SELECT pm.project_id FROM project_members pm
+                      JOIN projects p ON p.id = pm.project_id
+                      WHERE pm.user_id = users.id AND p.deleted_at IS NULL) AS project_ids
          FROM users",
     )
     .fetch_all(&state.db)
@@ -96,30 +99,56 @@ async fn set_projects(
             .fetch_one(&mut *tx)
             .await?;
     user.require_manages(role)?;
-    let removed_roles: Vec<ProjectRole> = sqlx::query_scalar(
-        "DELETE FROM project_members WHERE user_id = $1 AND project_id <> ALL($2) RETURNING role",
+    // Lock both sides of each proposed removal in the same user order as set_members.
+    let memberships: Vec<(Uuid, Uuid, ProjectRole)> = sqlx::query_as(
+        "SELECT project_id, user_id, role FROM project_members
+         WHERE user_id IN ($1, $2) AND project_id IN (
+             SELECT pm.project_id FROM project_members pm
+             JOIN projects p ON p.id = pm.project_id
+             WHERE pm.user_id = $1 AND p.deleted_at IS NULL AND pm.project_id <> ALL($3)
+         ) ORDER BY project_id, user_id FOR UPDATE",
     )
     .bind(id)
+    .bind(user.id)
     .bind(&input.project_ids)
     .fetch_all(&mut *tx)
     .await?;
-    if !user.can_assign_project_owner() && removed_roles.contains(&ProjectRole::Owner) {
-        return Err(ApiError::Forbidden);
+    let owned: HashSet<Uuid> = memberships
+        .iter()
+        .filter(|&&(_, uid, role)| uid == user.id && role == ProjectRole::Owner)
+        .map(|&(pid, _, _)| pid)
+        .collect();
+    let mut remove = Vec::new();
+    for (pid, uid, role) in memberships {
+        if uid == id {
+            if !user.can_change_project_role(role, owned.contains(&pid)) {
+                return Err(ApiError::Forbidden);
+            }
+            remove.push(pid);
+        }
     }
+    sqlx::query("DELETE FROM project_members WHERE user_id = $1 AND project_id = ANY($2)")
+        .bind(id)
+        .bind(&remove)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query(
         "INSERT INTO project_members (project_id, user_id, role)
-         SELECT id, $1, 'member' FROM projects WHERE id = ANY($2)
+         SELECT id, $1, 'member' FROM projects WHERE id = ANY($2) AND deleted_at IS NULL
          ON CONFLICT (project_id, user_id) DO NOTHING",
     )
     .bind(id)
     .bind(&input.project_ids)
     .execute(&mut *tx)
     .await?;
-    let projects: Vec<Uuid> =
-        sqlx::query_scalar("SELECT project_id FROM project_members WHERE user_id = $1")
-            .bind(id)
-            .fetch_all(&mut *tx)
-            .await?;
+    let projects: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT pm.project_id FROM project_members pm
+         JOIN projects p ON p.id = pm.project_id
+         WHERE pm.user_id = $1 AND p.deleted_at IS NULL",
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
     let detail = json!({ "email": email, "projects": projects });
     audit::record(&state.cipher, &mut tx, Some(&user), "set_projects", "user", id, detail).await?;
     tx.commit().await?;
@@ -470,20 +499,16 @@ pub(crate) async fn require_may_reset(
     let (role, sees_secrets): (Role, bool) = sqlx::query_as(
         "SELECT role,
                 EXISTS (SELECT 1 FROM project_members WHERE user_id = users.id AND role IN ('owner', 'infra_bo', 'app_bo'))
-                OR EXISTS (SELECT 1 FROM permission_groups g
-                           JOIN permission_group_members m ON m.group_id = g.id
-                           WHERE m.user_id = users.id
-                             AND g.permissions && ARRAY['secrets.view', 'secrets.edit'])
          FROM users WHERE id = $1 FOR UPDATE",
     )
     .bind(id)
     .fetch_one(db)
     .await?;
     user.require_manages(role)?;
-    if sees_secrets && !user.can(Permission::SecretsEdit) {
+    if sees_secrets && !user.is_project_credential_admin() {
         return Err(ApiError::invalid(
             "id",
-            "Người này xem được mật khẩu server, nên chỉ Super Admin mới đặt lại được.",
+            "Chỉ Super Admin hoặc Admin Dự án mới được đặt lại mật khẩu hoặc xác thực hai lớp cho Owner và BO.",
         ));
     }
     Ok(())

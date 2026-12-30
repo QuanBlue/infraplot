@@ -313,7 +313,8 @@ impl Dataset {
                  LEFT JOIN contacts pm ON pm.id = p.pm_id
                  LEFT JOIN contacts ab ON ab.id = p.app_bo_id
                  LEFT JOIN contacts dd ON dd.id = p.deploy_dev_id
-                 WHERE ($1 OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = $2))
+                 WHERE p.deleted_at IS NULL
+                   AND ($1 OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = $2))
                    AND $3 IS NOT NULL) rec"
             }
             Self::Servers => {
@@ -415,6 +416,16 @@ impl Dataset {
             }
             Self::Servers => {
                 out = state.cipher.decode_all("servers", raw_rows)?;
+                // Redact before filtering, grouping or projecting the requested columns.
+                for row in &mut out {
+                    let project = row
+                        .get("project_id")
+                        .and_then(Value::as_str)
+                        .and_then(|id| id.parse().ok());
+                    if !project.is_some_and(|pid| user.can_view_project_secrets(pid)) {
+                        row.insert("access".into(), Value::String(String::new()));
+                    }
+                }
                 out.sort_by_cached_key(|m| {
                     (
                         m["project"].as_str().unwrap_or_default().to_owned(),
@@ -567,7 +578,17 @@ pub struct ReportField {
 async fn fields(user: User) -> Json<BTreeMap<Dataset, Vec<ReportField>>> {
     let allowed = Dataset::ALL.into_iter().filter(|dataset| dataset.check(&user).is_ok());
     let list = |dataset: Dataset| {
-        dataset.fields().iter().map(|(field, title)| ReportField { field, title }).collect()
+        dataset
+            .fields()
+            .iter()
+            .filter(|(field, _)| {
+                dataset != Dataset::Servers
+                    || *field != "access"
+                    || user.is_project_credential_admin()
+                    || user.has_any_project_editor()
+            })
+            .map(|(field, title)| ReportField { field, title })
+            .collect()
     };
     Json(allowed.map(|dataset| (dataset, list(dataset))).collect())
 }

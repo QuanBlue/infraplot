@@ -194,6 +194,7 @@ async fn main() -> Result<()> {
                 tokio::spawn(backup::nightly_loop(config));
             }
             tokio::spawn(auth::cleanup_loop(db.clone()));
+            tokio::spawn(infraplot::projects::cleanup_loop(db.clone(), cipher.clone()));
             let state = AppState {
                 db,
                 secure_cookies: !insecure_cookies,

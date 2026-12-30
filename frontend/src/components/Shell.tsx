@@ -514,6 +514,7 @@ function getPlaces(t: <T>(vi: T, en: T) => T): Record<string, [string, string, I
     server: ["Server", "/servers/", "server"],
     project: [t("Dự án", "Project"), "/projects/", "folder"],
     asset: [t("Thiết bị", "Device"), "/assets/", "screen"],
+    doc: [t("Tài liệu vận hành", "Ops doc"), "", "docs"],
   };
 }
 
@@ -567,6 +568,10 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
     if (!hit) return;
     client.removeQueries({ queryKey: ["search"] });
     onClose();
+    if (hit.entity === "doc" && hit.project_id) {
+      void navigate(`/projects/${hit.project_id}?tab=docs&doc=${hit.id}`);
+      return;
+    }
     void navigate(`${places[hit.entity]?.[1] ?? "/"}${hit.id}`);
   };
 

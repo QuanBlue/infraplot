@@ -12,6 +12,7 @@ pub mod crypto_migrate;
 mod crypto_rows;
 pub mod demo;
 pub mod directory;
+pub mod docs;
 pub mod domains;
 pub mod error;
 pub mod firewall;
@@ -33,6 +34,7 @@ pub mod users;
 pub mod vuln_parsers;
 pub mod vulnerabilities;
 pub mod web;
+pub mod wikihub;
 
 use axum::{Json, Router, extract::State, middleware, routing::get};
 use crypto::Cipher;
@@ -85,6 +87,8 @@ pub fn router(state: AppState) -> Router {
         .merge(vulnerabilities::routes())
         .merge(secrets::routes())
         .merge(domains::routes())
+        .merge(docs::routes())
+        .merge(wikihub::routes())
         .merge(firewall::routes())
         .merge(cloud_network::routes())
         .merge(cloud_services::routes())
@@ -99,6 +103,7 @@ pub fn router(state: AppState) -> Router {
         .merge(attachments::routes())
         .merge(vulnerabilities::import_upload_routes())
         .merge(domains::file_upload_routes())
+        .merge(docs::file_upload_routes())
         .merge(auth::avatar_upload_routes())
         .merge(directory::avatar_upload_routes())
         .layer(middleware::from_fn(security::same_origin_only));

@@ -28,11 +28,14 @@ struct Search {
 #[derive(Serialize, TS)]
 #[ts(export, export_to = "types.ts")]
 pub struct SearchHit {
-    /// `server`, `project` or `asset`.
+    /// `server`, `project`, `asset` or `doc`.
     entity: String,
     id: Uuid,
     name: String,
     detail: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    project_id: Option<Uuid>,
 }
 
 fn str_field(v: &Value, key: &str) -> String {
@@ -98,6 +101,7 @@ async fn search(
                     id,
                     name,
                     detail: join_non_empty(&[&primary_ip, &project, &owner, &services]),
+                    project_id: None,
                 },
             ));
         }
@@ -109,7 +113,8 @@ async fn search(
     let raw_projects: Vec<Value> = sqlx::query_scalar(
         "SELECT to_jsonb(p) FROM (
             SELECT id,code,name,archived FROM projects
-            WHERE $1 OR id IN (SELECT project_id FROM project_members WHERE user_id = $2)
+            WHERE deleted_at IS NULL
+              AND ($1 OR id IN (SELECT project_id FROM project_members WHERE user_id = $2))
         ) p",
     )
     .bind(user.sees_all_projects())
@@ -129,7 +134,13 @@ async fn search(
             project_matches.push((
                 archived,
                 code.to_lowercase(),
-                SearchHit { entity: "project".into(), id, name: code, detail: name },
+                SearchHit {
+                    entity: "project".into(),
+                    id,
+                    name: code,
+                    detail: name,
+                    project_id: None,
+                },
             ));
         }
     }
@@ -160,6 +171,7 @@ async fn search(
                         id,
                         name: tag,
                         detail: join_non_empty(&[&kind, &model, &holder]),
+                        project_id: None,
                     },
                 ));
             }
@@ -167,6 +179,69 @@ async fn search(
         asset_matches.sort_by(|a, b| a.0.cmp(&b.0));
         hits.extend(asset_matches.into_iter().take(8).map(|x| x.1));
     }
+
+    // 4. Operational docs (authorized projects only; restricted docs require Admin/Owner/BO)
+    let raw_docs: Vec<Value> = sqlx::query_scalar(
+        "SELECT to_jsonb(r) FROM (
+            SELECT d.id, d.project_id, d.title, d.category, d.tags, d.content, d.restricted, d.pinned,
+                   p.code AS project_code, p.name AS project_name
+            FROM project_docs d
+            JOIN projects p ON p.id = d.project_id
+            WHERE p.deleted_at IS NULL
+              AND ($1 OR d.project_id IN (SELECT project_id FROM project_members WHERE user_id = $2))
+        ) r",
+    )
+    .bind(user.sees_all_projects())
+    .bind(user.id)
+    .fetch_all(&state.db)
+    .await?;
+    let mut doc_matches = Vec::new();
+    for raw in raw_docs {
+        let project_id: Uuid = serde_json::from_value(raw["project_id"].clone())
+            .map_err(crate::error::ApiError::internal)?;
+        let restricted = raw["restricted"].as_bool().unwrap_or(false);
+        if restricted && !user.can_view_project_secrets(project_id) {
+            continue;
+        }
+        let opened = state.cipher.open_record("project_docs", raw)?;
+        let id: Uuid = serde_json::from_value(opened["id"].clone())
+            .map_err(crate::error::ApiError::internal)?;
+        let title = str_field(&opened, "title");
+        let category = str_field(&opened, "category");
+        let content = str_field(&opened, "content");
+        let tags = opened["tags"]
+            .as_array()
+            .map(|items| items.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" "))
+            .unwrap_or_default();
+        let project_code = state.cipher.decrypt_text(
+            &format!("projects.code:{project_id}"),
+            str_field(&opened, "project_code").as_str(),
+        )?;
+        let project_name = state.cipher.decrypt_text(
+            &format!("projects.name:{project_id}"),
+            str_field(&opened, "project_name").as_str(),
+        )?;
+        let hay = format!("{title} {category} {tags} {content} {project_code} {project_name}")
+            .to_lowercase();
+        if hay.contains(&needle) {
+            let title_match = title.to_lowercase().contains(&needle);
+            let pinned = opened["pinned"].as_bool().unwrap_or(false);
+            doc_matches.push((
+                !title_match,
+                !pinned,
+                title.to_lowercase(),
+                SearchHit {
+                    entity: "doc".into(),
+                    id,
+                    name: title,
+                    detail: join_non_empty(&[&project_code, &category]),
+                    project_id: Some(project_id),
+                },
+            ));
+        }
+    }
+    doc_matches.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    hits.extend(doc_matches.into_iter().take(8).map(|x| x.3));
 
     Ok(Json(hits))
 }

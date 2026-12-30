@@ -556,34 +556,39 @@ async fn an_admin_manages_only_ordinary_accounts(db: PgPool) {
         app.call(&admin, "POST", "/users", input).await.expect(StatusCode::FORBIDDEN);
     }
 
-    // Resetting someone who reads server credentials would hand those to the admin.
+    let (_, office) = app.account(&boss, "office@example.com", "office_admin").await;
     let project = app.project(&boss, "P").await;
-    let members = format!("/projects/{}/members", project["id"].as_str().unwrap());
-    let lead = json!({ "members": [{ "user_id": dev_id, "role": "owner" }] });
-    app.call(&boss, "PUT", &members, lead).await.expect(StatusCode::NO_CONTENT);
+    let members = format!("/projects/{}/members", id(&project));
     let reset = format!("{dev}/reset-password");
-    let projects = format!("{dev}/projects");
-    let none = json!({ "project_ids": [] });
-    for (method, path, body) in
-        [("POST", &reset, Value::Null), ("POST", &format!("{dev}/reset-2fa"), Value::Null)]
-    {
-        app.call(&admin, method, path, body)
-            .await
-            .expect_error(StatusCode::UNPROCESSABLE_ENTITY, "invalid");
+    let reset_2fa = format!("{dev}/reset-2fa");
+    for role in ["owner", "infra_bo", "app_bo"] {
+        let team = json!({ "members": [{ "user_id": dev_id, "role": role }] });
+        app.call(&boss, "PUT", &members, team).await.expect(StatusCode::NO_CONTENT);
+        for path in [&reset, &reset_2fa] {
+            app.call(&office, "POST", path, Value::Null)
+                .await
+                .expect_error(StatusCode::UNPROCESSABLE_ENTITY, "invalid");
+        }
+        for actor in [&admin, &boss] {
+            app.call(actor, "POST", &reset, Value::Null).await.expect(StatusCode::OK);
+            app.call(actor, "POST", &reset_2fa, Value::Null).await.expect(StatusCode::NO_CONTENT);
+        }
     }
-    app.call(&admin, "PUT", &projects, none).await.expect(StatusCode::NO_CONTENT);
-    let group = json!({ "name": "Secrets", "permissions": ["secrets.view"] });
-    let group = app.call(&boss, "POST", "/groups", group).await.expect(StatusCode::CREATED);
-    let group = format!("/groups/{}/members", group["id"].as_str().unwrap());
-    let join = json!({ "user_ids": [dev_id] });
-    app.call(&boss, "PUT", &group, join).await.expect(StatusCode::NO_CONTENT);
-    app.call(&admin, "POST", &reset, Value::Null)
-        .await
-        .expect_error(StatusCode::UNPROCESSABLE_ENTITY, "invalid");
-    let leave = json!({ "user_ids": [] });
-    app.call(&boss, "PUT", &group, leave).await.expect(StatusCode::NO_CONTENT);
+    let none = json!({ "project_ids": [] });
+    app.call(&admin, "PUT", &format!("{dev}/projects"), none).await.expect(StatusCode::NO_CONTENT);
 
-    app.call(&admin, "POST", &reset, Value::Null).await.expect(StatusCode::OK);
+    // Legacy group permissions are inert, including during account recovery.
+    let group = app
+        .call(&boss, "POST", "/groups", json!({"name":"Legacy","permissions":[]}))
+        .await
+        .expect(StatusCode::CREATED);
+    sqlx::query("UPDATE permission_groups SET permissions = ARRAY['secrets.view','secrets.edit'] WHERE id = $1")
+        .bind(id(&group).parse::<uuid::Uuid>().unwrap()).execute(&app.db).await.unwrap();
+    let path = format!("/groups/{}/members", id(&group));
+    app.call(&boss, "PUT", &path, json!({"user_ids":[dev_id]}))
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    app.call(&office, "POST", &reset, Value::Null).await.expect(StatusCode::OK);
     app.call(&admin, "PATCH", &dev, change("dev", "user")).await.expect(StatusCode::OK);
     app.call(&admin, "DELETE", &dev, Value::Null).await.expect(StatusCode::NO_CONTENT);
     for path in ["/backups", "/audit"] {
@@ -592,4 +597,128 @@ async fn an_admin_manages_only_ordinary_accounts(db: PgPool) {
     app.call(&admin, "PATCH", "/settings/appearance", json!({ "theme_color": "blue" }))
         .await
         .expect(StatusCode::FORBIDDEN);
+}
+
+#[sqlx::test]
+async fn membership_changes_recheck_ownership_after_waiting_for_the_project(db: PgPool) {
+    use tokio::time::{Duration, sleep, timeout};
+
+    let app = App::new(db, TwoFactorPolicy::Optional);
+    let boss = app.admin().await;
+    let project = app.project(&boss, "P1").await;
+    let path = format!("/projects/{}/members", id(&project));
+    let (owner_id, owner) = app.account(&boss, "owner@example.com", "user").await;
+    let (editor_id, editor) = app.account(&boss, "editor@example.com", "it").await;
+    let (target, _) = app.account(&boss, "target@example.com", "user").await;
+
+    for (caller, cookie, before, after) in [
+        (&owner_id, &owner, None, Some("member")),
+        (&editor_id, &editor, None, Some("infra_bo")),
+        (&editor_id, &editor, Some("app_bo"), None),
+        (&editor_id, &editor, Some("infra_bo"), Some("member")),
+    ] {
+        let team = |caller_role: &str, target_role: Option<&str>| {
+            let mut members = vec![json!({"user_id":caller,"role":caller_role})];
+            if let Some(role) = target_role {
+                members.push(json!({"user_id":target,"role":role}));
+            }
+            json!({"members":members})
+        };
+        app.call(&boss, "PUT", &path, team("owner", before)).await.expect(StatusCode::NO_CONTENT);
+        let mut tx = app.db.begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM projects WHERE id = $1 FOR UPDATE")
+            .bind(id(&project).parse::<uuid::Uuid>().unwrap())
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE project_members SET role = 'member' WHERE project_id = $1 AND user_id = $2",
+        )
+        .bind(id(&project).parse::<uuid::Uuid>().unwrap())
+        .bind(caller.parse::<uuid::Uuid>().unwrap())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+
+        // Authentication still sees Owner. Commit the demotion only once the handler is blocked.
+        let demote = async {
+            while !sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (SELECT 1 FROM pg_locks
+                 WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))",
+            )
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap()
+            {
+                sleep(Duration::from_millis(5)).await;
+            }
+            tx.commit().await.unwrap();
+        };
+        let request = app.call(cookie, "PUT", &path, team("member", after));
+        let (reply, ()) = tokio::join!(request, async {
+            timeout(Duration::from_secs(5), demote).await.expect("membership update never blocked")
+        });
+        reply.expect(StatusCode::FORBIDDEN);
+    }
+}
+
+#[sqlx::test]
+async fn account_project_removals_protect_owners_and_bos_per_project(db: PgPool) {
+    let app = App::new(db, TwoFactorPolicy::Optional);
+    let boss = app.admin().await;
+    let (_, admin) = app.account(&boss, "admin@example.com", "project_admin").await;
+    let (office_id, office) = app.account(&boss, "office@example.com", "office_admin").await;
+    let (target, _) = app.account(&boss, "target@example.com", "user").await;
+    let group = app
+        .call(&boss, "POST", "/groups", json!({"name":"Managers","permissions":["projects.edit"]}))
+        .await
+        .expect(StatusCode::CREATED);
+    app.call(
+        &boss,
+        "PUT",
+        &format!("/groups/{}/members", id(&group)),
+        json!({"user_ids":[office_id]}),
+    )
+    .await
+    .expect(StatusCode::NO_CONTENT);
+
+    let first = app.project(&boss, "P1").await;
+    let second = app.project(&boss, "P2").await;
+    let path = format!("/users/{target}/projects");
+    let set_team = async |project: &Value, caller_role: &str, role: &str| {
+        let members = json!({"members":[{"user_id":office_id,"role":caller_role},{"user_id":target,"role":role}]});
+        app.call(&boss, "PUT", &format!("/projects/{}/members", id(project)), members)
+            .await
+            .expect(StatusCode::NO_CONTENT);
+    };
+    let none = json!({"project_ids":[]});
+    set_team(&first, "owner", "owner").await;
+    app.call(&office, "PUT", &path, none.clone()).await.expect(StatusCode::FORBIDDEN);
+
+    for role in ["infra_bo", "app_bo"] {
+        for actor in [&admin, &boss] {
+            set_team(&first, "owner", role).await;
+            set_team(&second, "member", role).await;
+            app.call(&office, "PUT", &path, none.clone()).await.expect(StatusCode::FORBIDDEN);
+            for project in [&first, &second] {
+                let members = app
+                    .get(&boss, &format!("/projects/{}/members", id(project)))
+                    .await
+                    .expect(StatusCode::OK);
+                assert!(
+                    members
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|m| m["id"] == target && m["role"] == role)
+                );
+            }
+            let keep_second = json!({"project_ids":[second["id"]]});
+            app.call(&office, "PUT", &path, keep_second).await.expect(StatusCode::NO_CONTENT);
+            let users = app.get(&boss, "/users").await.expect(StatusCode::OK);
+            let account = users.as_array().unwrap().iter().find(|u| u["id"] == target).unwrap();
+            assert_eq!(account["project_ids"], json!([second["id"]]));
+            app.call(actor, "PUT", &path, none.clone()).await.expect(StatusCode::NO_CONTENT);
+        }
+    }
 }

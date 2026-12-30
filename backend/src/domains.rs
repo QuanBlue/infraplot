@@ -92,6 +92,14 @@ pub struct DomainRow {
     pub updated_at: DateTime<Utc>,
 }
 
+impl DomainRow {
+    fn redact_files(&mut self, user: &User) {
+        if !user.can_access_domain_files(self.project_id) {
+            self.file_count = 0;
+        }
+    }
+}
+
 fn default_currency() -> String {
     "VND".into()
 }
@@ -268,6 +276,27 @@ async fn lock_for_edit(db: &mut PgConnection, user: &User, id: Uuid) -> ApiResul
     Ok(project_id)
 }
 
+// Moving or deleting the parent also transfers or deletes all of its files.
+// The caller holds the domain lock, which serializes this check with uploads.
+async fn require_file_transfer(
+    db: &mut PgConnection,
+    user: &User,
+    id: Uuid,
+    project_id: Option<Uuid>,
+) -> ApiResult<()> {
+    if !user.can_access_domain_files(project_id)
+        && sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM domain_files WHERE domain_id = $1)",
+        )
+        .bind(id)
+        .fetch_one(db)
+        .await?
+    {
+        return Err(ApiError::Forbidden);
+    }
+    Ok(())
+}
+
 async fn check_server(db: &mut PgConnection, user: &User, input: &DomainInput) -> ApiResult<()> {
     if let Some(id) = input.server_id {
         let project = crate::servers::require_visible(db, user, id).await?;
@@ -287,6 +316,9 @@ async fn list(user: User, State(state): State<AppState>) -> ApiResult<Json<Vec<D
     .fetch_all(&state.db)
     .await?;
     let mut rows: Vec<DomainRow> = state.cipher.decode_all("domains", rows)?;
+    for row in &mut rows {
+        row.redact_files(&user);
+    }
     rows.sort_by_key(|r| {
         (r.expires_on.is_none(), r.expires_on, r.name.to_lowercase(), r.port, r.path.to_lowercase())
     });
@@ -309,7 +341,8 @@ async fn create(
         .bind(id)
         .fetch_one(&mut *tx)
         .await?;
-    let saved: DomainRow = state.cipher.decode("domains", saved)?;
+    let mut saved: DomainRow = state.cipher.decode("domains", saved)?;
+    saved.redact_files(&user);
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(saved)))
 }
@@ -324,6 +357,8 @@ async fn update(
     let current = lock_for_edit(&mut tx, &user, id).await?;
     if current != input.data.project_id {
         require_edit(&mut tx, &user, input.data.project_id).await?;
+        require_file_transfer(&mut tx, &user, id, current).await?;
+        require_file_transfer(&mut tx, &user, id, input.data.project_id).await?;
     }
     clean_input(&mut input.data)?;
     check_server(&mut tx, &user, &input.data).await?;
@@ -347,7 +382,8 @@ async fn update(
         .bind(id)
         .fetch_one(&mut *tx)
         .await?;
-    let saved: DomainRow = state.cipher.decode("domains", saved)?;
+    let mut saved: DomainRow = state.cipher.decode("domains", saved)?;
+    saved.redact_files(&user);
     tx.commit().await?;
     Ok(Json(saved))
 }
@@ -358,7 +394,8 @@ async fn remove(
     Path(id): Path<Uuid>,
 ) -> ApiResult<StatusCode> {
     let mut tx = state.db.begin().await?;
-    lock_for_edit(&mut tx, &user, id).await?;
+    let project_id = lock_for_edit(&mut tx, &user, id).await?;
+    require_file_transfer(&mut tx, &user, id, project_id).await?;
     let name: String = sqlx::query_scalar("DELETE FROM domains WHERE id = $1 RETURNING name")
         .bind(id)
         .fetch_one(&mut *tx)
@@ -405,20 +442,35 @@ fn detect_file_kind(name: &str) -> &'static str {
     }
 }
 
+async fn require_file_access(
+    db: &mut PgConnection,
+    user: &User,
+    project_id: Option<Uuid>,
+) -> ApiResult<()> {
+    if let Some(pid) = project_id {
+        crate::projects::require_visible(db, user, pid).await?;
+    }
+    if !user.can_access_domain_files(project_id) {
+        return Err(ApiError::Forbidden);
+    }
+    Ok(())
+}
+
+async fn lock_for_files(db: &mut PgConnection, user: &User, domain_id: Uuid) -> ApiResult<()> {
+    let project_id = sqlx::query_scalar("SELECT project_id FROM domains WHERE id = $1 FOR SHARE")
+        .bind(domain_id)
+        .fetch_one(&mut *db)
+        .await?;
+    require_file_access(db, user, project_id).await
+}
+
 async fn list_files(
     user: User,
     State(state): State<AppState>,
     Path(domain_id): Path<Uuid>,
 ) -> ApiResult<Json<Vec<DomainFile>>> {
     let mut tx = state.db.begin().await?;
-    let project_id: Option<Uuid> =
-        sqlx::query_scalar("SELECT project_id FROM domains WHERE id = $1 FOR SHARE")
-            .bind(domain_id)
-            .fetch_one(&mut *tx)
-            .await?;
-    if let Some(pid) = project_id {
-        crate::projects::require_visible(&mut tx, &user, pid).await?;
-    }
+    lock_for_files(&mut tx, &user, domain_id).await?;
     let files = sqlx::query_scalar(
         "SELECT to_jsonb(rec) FROM (SELECT id, domain_id, name, kind, size, uploaded_by, created_at
          FROM domain_files WHERE domain_id = $1 ORDER BY created_at DESC) rec",
@@ -457,7 +509,7 @@ async fn upload_file(
         _ => detect_file_kind(&name),
     };
     let mut tx = state.db.begin().await?;
-    lock_for_edit(&mut tx, &user, domain_id).await?;
+    lock_for_files(&mut tx, &user, domain_id).await?;
     let id = Uuid::now_v7();
     let sealed = state.cipher.encrypt(&cert_context(id), &body)?;
     let mut file: DomainFile = sqlx::query_as(
@@ -505,7 +557,7 @@ async fn download_file(
         .bind(file_id)
         .fetch_one(&mut *tx)
         .await?;
-    require_edit(&mut tx, &user, project_id).await?;
+    require_file_access(&mut tx, &user, project_id).await?;
     let name = state.cipher.decrypt_text(&format!("domain_files.name:{file_id}"), &name)?;
     let plain = state.cipher.decrypt(&cert_context(file_id), &data)?;
     audit::record(
@@ -544,7 +596,7 @@ async fn delete_file(
     .bind(file_id)
     .fetch_one(&mut *tx)
     .await?;
-    require_edit(&mut tx, &user, project_id).await?;
+    require_file_access(&mut tx, &user, project_id).await?;
     let name = state.cipher.decrypt_text(&format!("domain_files.name:{file_id}"), &name)?;
     sqlx::query("DELETE FROM domain_files WHERE id = $1").bind(file_id).execute(&mut *tx).await?;
     audit::record(
@@ -584,6 +636,9 @@ async fn export_xlsx(
     .fetch_all(&state.db)
     .await?;
     let mut rows: Vec<DomainRow> = state.cipher.decode_all("domains", rows)?;
+    for row in &mut rows {
+        row.redact_files(&user);
+    }
     rows.sort_by_key(|r| {
         (r.expires_on.is_none(), r.expires_on, r.name.to_lowercase(), r.port, r.path.to_lowercase())
     });

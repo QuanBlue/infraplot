@@ -87,14 +87,15 @@ export function Import() {
   const { kind } = useParams();
   const refresh = useRefresh();
   const [file, setFile] = useState<{ name: string; csv: string } | null>(null);
-  const { canEditCatalogKind } = useMe();
+  const { canEditCatalogKind, canViewAnySecrets } = useMe();
   const canCreate = canEditCatalogKind(kind === "assets" ? "asset_type" : "server_role");
   const [create, setCreate] = useState(canCreate);
   const [result, setResult] = useState<ImportResult | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const [over, setOver] = useState(false);
-  const { title, back, columns } = KINDS[kind === "assets" ? "assets" : "servers"];
+  const { title, back, columns: allColumns } = KINDS[kind === "assets" ? "assets" : "servers"];
+  const columns = canViewAnySecrets() ? allColumns : allColumns.filter(([name]) => name !== "access");
 
   const run = async (csv: string, create_missing: boolean, commit: boolean) => {
     setBusy(true);

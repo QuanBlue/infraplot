@@ -25,7 +25,8 @@ export function Overview() {
   const { lang, t } = useI18n();
   const navigate = useNavigate();
   const issueMap = issueLabels(lang);
-  const { can, canEditServers } = useMe();
+  const { canEditServers } = useMe();
+  const canViewHistory = canEditServers();
   const [scope] = useProjectScope();
   const servers = useServers();
   const projects = useProjects();
@@ -33,9 +34,10 @@ export function Overview() {
   const changes = useQuery({
     queryKey: ["changes"],
     queryFn: () => api<AuditEntry[]>("GET", "/changes"),
-    enabled: can("servers.edit"),
+    enabled: canViewHistory,
   });
-  const [tab, setTab] = useState("all");
+  const [selectedTab, setTab] = useState("all");
+  const tab = selectedTab === "changes" && !canViewHistory ? "all" : selectedTab;
   const [query, setQuery] = useState("");
   const [opened, setOpened] = useState<Record<string, boolean>>({});
   const [selected, setSelected] = useState("");
@@ -183,7 +185,7 @@ export function Overview() {
                 ...(vulnerabilityIssues.length || tab === "vulnerabilities"
                   ? [["vulnerabilities", t("Lỗ hổng ATTT", "Vulnerabilities"), vulnerabilityIssues.length] as [string, string, number]]
                   : []),
-                ...(changes.data?.length || tab === "changes"
+                ...(canViewHistory
                   ? [["changes", t("Lịch sử thay đổi", "Change history"), changes.data?.length] as [string, string, number?]]
                   : []),
               ]}

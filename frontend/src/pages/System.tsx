@@ -1,4 +1,5 @@
 import { MailSettings } from "../components/MailSettings";
+import { WikiHubSettingsTab } from "../components/WikiHubSettings";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Link } from "react-router";
@@ -18,7 +19,7 @@ import { Select } from "./Servers";
 
 export function System() {
   const t = useT();
-  const [tab, setTab] = useState<"audit" | "backups" | "appearance" | "alerts" | "mail" | "sla">("audit");
+  const [tab, setTab] = useState<"audit" | "backups" | "appearance" | "alerts" | "mail" | "sla" | "wikihub">("audit");
   const subtitle = {
     audit: t("Theo dõi mọi thao tác thay đổi trên toàn hệ thống theo thời gian thực.", "Track every administrative and infrastructure change across the platform."),
     backups: t("Quản lý lịch sao lưu mã hóa tự động, sao lưu thủ công và trạng thái bản sao dự phòng.", "Manage encrypted automated backups, manual snapshots, and offsite redundancy."),
@@ -26,6 +27,7 @@ export function System() {
     mail: t("Quản lý hộp thư SMTP theo quản trị viên và theo dõi thư đã gửi.", "Manage administrator SMTP accounts and delivery logs."),
     alerts: t("Cấu hình ngưỡng cảnh báo hết hạn và kênh gửi thông báo nội bộ qua LAN.", "Configure expiry thresholds and internal LAN notification channels."),
     sla: t("Đặt thời hạn khắc phục theo mức độ lỗ hổng và thời điểm cảnh báo.", "Set remediation deadlines by severity and choose when to warn about upcoming deadlines."),
+    wikihub: t("Kết nối WikiHub bằng Integration API Token để đồng bộ và xem tài liệu vận hành theo từng dự án.", "Connect WikiHub via Integration API Token to browse and link operational documentation per project."),
   }[tab];
 
   return (
@@ -47,6 +49,7 @@ export function System() {
           ["mail", "Email"],
           ["alerts", t("Cảnh báo", "Alerts")],
           ["sla", t("SLA Lỗ hổng ATTT", "Vulnerability SLA")],
+          ["wikihub", "WikiHub"],
         ]}
       />
       <div key={tab} className={`swap flex min-h-0 flex-1 flex-col gap-4 ${tab === "audit" || tab === "backups" || tab === "mail" ? "" : "scroll-hover overflow-y-auto pr-1"}`}>
@@ -56,6 +59,7 @@ export function System() {
         {tab === "mail" && <MailSettings />}
         {tab === "alerts" && <AlertSettingsTab />}
         {tab === "sla" && <VulnerabilitySlaTab />}
+        {tab === "wikihub" && <WikiHubSettingsTab />}
       </div>
     </Panel>
   );
@@ -807,8 +811,10 @@ function Audit() {
   const entities = entityLabels(lang);
   const actions = actionLabels(lang);
   const entityLabel = (entity: string) => {
+    if (entity === "report") return t("Báo cáo", "Report");
+    if (entity === "system") return t("Hệ thống", "System");
     const name = entities[entity];
-    return name ? name.charAt(0).toUpperCase() + name.slice(1) : entity;
+    return name ? name.charAt(0).toUpperCase() + name.slice(1) : entity.replaceAll("_", " ");
   };
   const actorName = (entry: AuditEntry) => (entry.actor_email === "system" ? t("Hệ thống", "System") : entry.actor_email.split("@")[0]);
   const [entity, setEntity] = useState("");
@@ -914,13 +920,13 @@ function Audit() {
           return (
             <>
               <div className="table-scroll scroll-hover">
-                <table className="table table--wrap min-w-[780px]">
+                <table className="table table--wrap min-w-[1040px]">
                   <thead>
                     <tr>
                       <SortTh col="at" sort={sort} onSort={toggleSort} className="w-[168px]">{t("Thời điểm", "Time")}</SortTh>
-                      <SortTh col="actor" sort={sort} onSort={toggleSort} className="w-[170px]">{t("Người thực hiện", "Actor")}</SortTh>
-                      <SortTh col="action" sort={sort} onSort={toggleSort} className="w-[126px]">{t("Hành động", "Action")}</SortTh>
-                      <SortTh col="entity" sort={sort} onSort={toggleSort} className="w-[128px]">{t("Đối tượng", "Entity")}</SortTh>
+                      <SortTh col="actor" sort={sort} onSort={toggleSort} className="w-[210px]">{t("Người thực hiện", "Actor")}</SortTh>
+                      <SortTh col="action" sort={sort} onSort={toggleSort} className="w-[196px]">{t("Hành động", "Action")}</SortTh>
+                      <SortTh col="entity" sort={sort} onSort={toggleSort} className="w-[168px]">{t("Đối tượng", "Entity")}</SortTh>
                       <SortTh col="detail" sort={sort} onSort={toggleSort}>{t("Chi tiết", "Details")}</SortTh>
                     </tr>
                   </thead>
@@ -932,16 +938,16 @@ function Audit() {
                           <td className="mono whitespace-nowrap text-[12px] text-muted tabular-nums">
                             <time dateTime={entry.at}>{dateTimeFull(entry.at)}</time>
                           </td>
-                          <td title={entry.actor_email}>
-                            <span className="inline-flex items-center gap-2 font-medium text-text">
+                          <td className="!overflow-visible ![text-overflow:clip]" title={entry.actor_email}>
+                            <span className="flex min-w-0 items-center gap-2 font-medium text-text">
                               <ActorAvatar email={entry.actor_email} />
-                              <span className="truncate">{actorName(entry)}</span>
+                              <span className="break-all whitespace-normal">{actorName(entry)}</span>
                             </span>
                           </td>
-                          <td>
+                          <td className="!overflow-visible ![text-overflow:clip] !whitespace-normal">
                             <ActionBadge action={entry.action} lang={lang} />
                           </td>
-                          <td>
+                          <td className="!overflow-visible ![text-overflow:clip] !whitespace-normal">
                             <span className="tag !text-[11px]">{entityLabel(entry.entity)}</span>
                           </td>
                           <td>

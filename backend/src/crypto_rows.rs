@@ -335,6 +335,41 @@ pub(crate) const TABLES: &[Layout] = &[
         json: &[],
         indexes: &["account", "ip"],
     },
+    Layout {
+        table: "project_docs",
+        keys: &["id"],
+        text: &["title", "category", "content", "created_by", "updated_by"],
+        json: &["tags"],
+        indexes: &[],
+    },
+    Layout {
+        table: "project_doc_revisions",
+        keys: &["id"],
+        text: &["title", "category", "content", "summary", "edited_by"],
+        json: &["tags"],
+        indexes: &[],
+    },
+    Layout {
+        table: "project_doc_files",
+        keys: &["id"],
+        text: &["name", "mime", "uploaded_by"],
+        json: &[],
+        indexes: &[],
+    },
+    Layout {
+        table: "wikihub_settings",
+        keys: &["id"],
+        text: &["public_url", "api_url", "api_token", "site_name"],
+        json: &[],
+        indexes: &[],
+    },
+    Layout {
+        table: "project_wikihub_links",
+        keys: &["project_id"],
+        text: &["space_key", "space_name", "root_page_id", "root_page_title", "updated_by"],
+        json: &["pinned_pages"],
+        indexes: &[],
+    },
 ];
 
 fn string(v: &Value) -> ApiResult<&str> {

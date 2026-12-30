@@ -813,6 +813,8 @@ export function PendingStep({ step }: { step: NextStep }) {
   const [sendingEmail, setSendingEmail] = useState(false);
   const [verifyError, setVerifyError] = useState<unknown>(null);
   const [seconds, setSeconds] = useState(0);
+  const lastAutoSubmitted = useRef<string | null>(null);
+  const verifyingRef = useRef(false);
   const available = useQuery({
     queryKey: ["login-email-otp"],
     queryFn: () => api<boolean>("GET", "/auth/2fa/email"),
@@ -827,10 +829,40 @@ export function PendingStep({ step }: { step: NextStep }) {
   }, [seconds]);
   const [recentPassword, setRecentPassword] = useState<string | null>(null);
 
+  const verifyCode = async (submittedCode: string, isEmail: boolean) => {
+    if (verifyingRef.current) return;
+    verifyingRef.current = true;
+    setVerifyError(null);
+    setVerifying(true);
+    try {
+      await api("POST", "/auth/2fa/verify", { code: submittedCode, email: isEmail });
+      await reload();
+    } catch (err) {
+      setVerifyError(err);
+    } finally {
+      verifyingRef.current = false;
+      setVerifying(false);
+    }
+  };
+
+  useEffect(() => {
+    if (step !== "enter_code" || mode === "recovery") return;
+    if (code.length < 6) {
+      lastAutoSubmitted.current = null;
+      return;
+    }
+    const key = `${mode}:${code}`;
+    if (code.length === 6 && !verifyingRef.current && lastAutoSubmitted.current !== key) {
+      lastAutoSubmitted.current = key;
+      void verifyCode(code, mode === "email");
+    }
+  }, [step, mode, code]);
+
   const triggerEmailOtp = async () => {
     setMode("email");
     setCode("");
     setVerifyError(null);
+    lastAutoSubmitted.current = null;
     if (seconds > 0) return;
     setSendingEmail(true);
     try {
@@ -908,16 +940,7 @@ export function PendingStep({ step }: { step: NextStep }) {
             className="flex flex-col gap-3.5"
             onSubmit={async (e) => {
               e.preventDefault();
-              setVerifyError(null);
-              setVerifying(true);
-              try {
-                await api("POST", "/auth/2fa/verify", { code, email: mode === "email" });
-                await reload();
-              } catch (err) {
-                setVerifyError(err);
-              } finally {
-                setVerifying(false);
-              }
+              await verifyCode(code, mode === "email");
             }}
           >
             <ErrorMessage error={verifyError} />
@@ -990,6 +1013,7 @@ export function PendingStep({ step }: { step: NextStep }) {
                   setMode("app");
                   setCode("");
                   setVerifyError(null);
+                  lastAutoSubmitted.current = null;
                 }}
               >
                 <Smartphone size={15} />
@@ -1012,6 +1036,7 @@ export function PendingStep({ step }: { step: NextStep }) {
                   setMode("recovery");
                   setCode("");
                   setVerifyError(null);
+                  lastAutoSubmitted.current = null;
                 }}
               >
                 <KeyRound size={15} />

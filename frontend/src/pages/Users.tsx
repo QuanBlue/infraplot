@@ -4,7 +4,7 @@ import { ProfileHover } from "../components/ProfileCard";
 import { Bell, BellOff, KeyRound, Lock, ShieldOff, Trash2, Unlock } from "lucide-react";
 import { useRef, useState } from "react";
 import { api } from "../api/client";
-import { type Saved, useAccounts, useContacts, useGroups, useProjects, useRefresh } from "../api/queries";
+import { type Saved, useAccounts, useContacts, useGroups, useProfileDetail, useProjects, useRefresh } from "../api/queries";
 import type { AccountRow, AccountWithPassword, Contact, Group, Permission, Role } from "../api/types";
 import { Icon } from "../components/Icon";
 import { Picker } from "../components/Picker";
@@ -19,6 +19,7 @@ import { Select } from "./Servers";
 type GroupRow = Saved<Group> & { user_ids: string[] };
 const roles = Object.keys(ROLE_PERMISSIONS) as Role[];
 const seesAll = (role: Role) => ROLE_PERMISSIONS[role]("projects.view");
+const canGrantThroughGroup = (permission: Permission) => permission !== "secrets.view" && permission !== "secrets.edit";
 
 type UsersTab = "users" | "groups" | "inbox" | "sent";
 
@@ -414,7 +415,7 @@ function AccountPanel({
 }) {
   const { lang, t } = useI18n();
   const roleMap = roleLabels(lang);
-  const { user, isSuperAdmin, can } = useMe();
+  const { user, isSuperAdmin, can, canAssignProjectOwner, canAssignProjectBo } = useMe();
   const refresh = useRefresh();
   const projects = useProjects();
   const groups = useGroups();
@@ -424,7 +425,17 @@ function AccountPanel({
   const [username, setUsername] = useState(account.username);
   const [role, setRole] = useState(account.role);
   const [receiveEmails, setReceiveEmails] = useState(account.receive_emails);
-  const [chosen, setChosen] = useState(account.project_ids);
+  const [selection, setSelection] = useState(account.project_ids);
+  // Account rows only contain IDs. Use membership roles, not the project's suggested contacts.
+  const checkRoles = editing && can("projects.edit") && !seesAll(role) && !canAssignProjectOwner && account.project_ids.length > 0;
+  const profile = useProfileDetail({ userId: checkRoles ? account.id : undefined });
+  const membership = new Map(profile.data?.projects.map((project) => [project.id, project.member_role]));
+  const lockedProjects = new Set(checkRoles ? account.project_ids.filter((id) => {
+    const memberRole = membership.get(id);
+    if (!memberRole || memberRole === "owner") return true;
+    return memberRole !== "member" && !canAssignProjectBo(id);
+  }) : []);
+  const chosen = [...new Set([...selection, ...lockedProjects])];
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [confirmAction, setConfirmAction] = useState<"reset-password" | "lock" | "delete" | "reset-2fa" | null>(null);
@@ -472,7 +483,7 @@ function AccountPanel({
     setUsername(account.username);
     setRole(account.role);
     setReceiveEmails(account.receive_emails);
-    setChosen(account.project_ids);
+    setSelection(account.project_ids);
     setError(null);
     setEditing(false);
   };
@@ -584,16 +595,19 @@ function AccountPanel({
             ) : can("projects.edit") && (
               <fieldset>
                 <legend className="pb-1 font-semibold">{t("Dự án được xem", "Visible projects")}</legend>
+                {checkRoles && <ErrorMessage error={profile.error} />}
                 <div className="scroll-hover max-h-52 overflow-auto rounded-[7px] border border-border px-2.5 py-1">
                   {projects.data?.map((project) => (
                     <label key={project.id} className="flex cursor-pointer items-center gap-2 py-1">
                       <input
                         type="checkbox"
                         className="checkbox"
+                        disabled={lockedProjects.has(project.id)}
                         checked={chosen.includes(project.id)}
-                        onChange={() => setChosen(chosen.includes(project.id) ? chosen.filter((id) => id !== project.id) : [...chosen, project.id])}
+                        onChange={() => setSelection(chosen.includes(project.id) ? selection.filter((id) => id !== project.id) : [...selection, project.id])}
                       />
                       <span className="truncate">{project.name}</span>
+                      {lockedProjects.has(project.id) && <Icon name="lock" size={13} />}
                     </label>
                   ))}
                   {!projects.data?.length && <p className="text-muted">{t("Chưa có dự án nào.", "No projects yet.")}</p>}
@@ -866,7 +880,7 @@ function Groups({ tabs }: { tabs: React.ReactNode }) {
                       ))}
                       {list.map((group) => (
                         <td key={group.id}>
-                          <Allowed yes={group.permissions.includes(key)} />
+                          <Allowed yes={canGrantThroughGroup(key) && group.permissions.includes(key)} />
                         </td>
                       ))}
                     </tr>
@@ -879,8 +893,8 @@ function Groups({ tabs }: { tabs: React.ReactNode }) {
       </Loaded>
       <p className="max-w-[720px] text-muted">
         {t(
-          "Người chỉ xem được một số dự án thì các quyền trong nhóm cũng chỉ áp dụng cho những dự án đó. Super Admin, Owner và BO có quyền xem mật khẩu server trong phạm vi quản lý. Mỗi lần xem đều được ghi lại.",
-          "If a user only has access to specific projects, group permissions apply only to those projects. Super Admins, Owners and BOs can access secrets within their scope. Every view is logged.",
+          "Quyền của nhóm chỉ áp dụng cho các dự án mà người dùng được xem. Chỉ Super Admin và Admin Dự án được truy cập thông tin đăng nhập server, hướng dẫn truy cập và tệp khóa, chứng chỉ SSL trên toàn hệ thống. Owner và BO chỉ được truy cập trong dự án mình quản lý. Nhóm quyền không thể cấp quyền truy cập này.",
+          "Group permissions apply only to projects the user can see. Only Super Admins and Project Admins can access server credentials, access instructions and SSL key and certificate files across all projects. Owners and BOs have access only in their own projects. Permission groups cannot grant this access.",
         )}
       </p>
       {editing && <GroupDialog key={editing === "new" ? "new" : editing.id} group={editing === "new" ? null : editing} onClose={() => setEditing(null)} />}
@@ -896,10 +910,12 @@ function Allowed({ yes, own }: { yes: boolean; own?: boolean }) {
 
 function GroupDialog({ group, onClose }: { group: GroupRow | null; onClose: () => void }) {
   const { lang, t } = useI18n();
-  const perms = permissionGroups(lang);
+  const perms = permissionGroups(lang)
+    .map(([title, items]) => [title, items.filter(([key]) => canGrantThroughGroup(key))] as const)
+    .filter(([, items]) => items.length > 0);
   const refresh = useRefresh();
   const accounts = useAccounts();
-  const [permissions, setPermissions] = useState<Permission[]>(group?.permissions ?? []);
+  const [permissions, setPermissions] = useState<Permission[]>(() => group?.permissions.filter(canGrantThroughGroup) ?? []);
   const [members, setMembers] = useState(group?.user_ids ?? []);
   const toggle = <T,>(list: T[], item: T) => (list.includes(item) ? list.filter((other) => other !== item) : [...list, item]);
   const done = async (text: string) => {

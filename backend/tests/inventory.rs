@@ -535,14 +535,24 @@ async fn writes_need_the_matching_permission(db: PgPool) {
         ("PUT", format!("/groups/{none}/members"), json!({ "user_ids": [] }), &["superadmin"]),
         ("GET", "/backups".into(), Value::Null, &["superadmin"]),
         ("POST", "/backups".into(), Value::Null, &["superadmin"]),
-        ("GET", format!("/servers/{server}/secrets"), Value::Null, &["superadmin"]),
-        ("GET", format!("/servers/{server}/secret-log"), Value::Null, &["superadmin"]),
-        ("POST", format!("/servers/{server}/secrets"), secret, &["superadmin"]),
+        (
+            "GET",
+            format!("/servers/{server}/secrets"),
+            Value::Null,
+            &["superadmin", "project_admin"],
+        ),
+        (
+            "GET",
+            format!("/servers/{server}/secret-log"),
+            Value::Null,
+            &["superadmin", "project_admin"],
+        ),
+        ("POST", format!("/servers/{server}/secrets"), secret, &["superadmin", "project_admin"]),
         (
             "POST",
             format!("/secrets/{secret_id}/reveal"),
             json!({ "code": "000000" }),
-            &["superadmin"],
+            &["superadmin", "project_admin"],
         ),
     ];
     for (method, path, body, allowed) in routes {
@@ -976,7 +986,7 @@ async fn credentials_need_permission_and_a_fresh_code(db: PgPool) {
     assert_eq!(shown["value"], VALUE);
     assert_eq!(field(s.post(&reveal, code).await), "code");
 
-    // IT does not see credentials unless someone grants it.
+    // Editing every server through a group does not grant access to credentials.
     let (_, it) = s.app.account(&s.admin, "it@example.com", "it").await;
     s.app.get(&it, &path).await.expect(StatusCode::FORBIDDEN);
     s.app
@@ -1418,9 +1428,8 @@ async fn project_roles_separate_ownership_from_resource_edits(db: PgPool) {
         app.get(&bo, &secrets).await.expect(StatusCode::OK);
     }
     app.call(&owner, "PUT", &members, team("member")).await.expect(StatusCode::NO_CONTENT);
-    for cookie in [&bo, &admin] {
-        app.get(cookie, &secrets).await.expect(StatusCode::FORBIDDEN);
-    }
+    app.get(&bo, &secrets).await.expect(StatusCode::FORBIDDEN);
+    app.get(&admin, &secrets).await.expect(StatusCode::OK);
 }
 
 #[sqlx::test]
@@ -1550,4 +1559,1173 @@ async fn profiles_scope_related_resources(db: PgPool) {
     let p = get(&own, &format!("/profiles/contact/{}", fallback["id"].as_str().unwrap())).await;
     assert_eq!(p["user_id"], id);
     assert_eq!(p["email"], "an@example.com");
+}
+
+#[sqlx::test]
+async fn credential_permissions_cannot_be_assigned_to_groups(db: PgPool) {
+    let s = Setup::new(db).await;
+    let group = s
+        .post("/groups", json!({"name":"Ops","permissions":["servers.edit"]}))
+        .await
+        .expect(StatusCode::CREATED);
+    let path = format!("/groups/{}", id(&group));
+    for permission in ["secrets.view", "secrets.edit"] {
+        for (method, url) in [("POST", "/groups"), ("PATCH", path.as_str())] {
+            let body = json!({"name":"New","permissions":["servers.edit", permission],"version":1});
+            assert_eq!(field(s.app.call(&s.admin, method, url, body).await), "permissions");
+        }
+    }
+}
+
+async fn upload_cert(s: &Setup, cookie: &str, domain: &str) -> common::Reply {
+    let request = Request::post(format!("/api/v1/domains/{domain}/files?name=cert.pem"))
+        .header(header::COOKIE, cookie)
+        .body(Body::from("certificate"))
+        .unwrap();
+    s.app.send(request).await
+}
+
+async fn check_domain_files(s: &Setup, cookie: &str, domain: &str, allowed: bool) {
+    use calamine::{Reader, Xlsx};
+    let app = &s.app;
+    let path = format!("/domains/{domain}/files");
+    let actor = if allowed { cookie } else { &s.admin };
+    let file = upload_cert(s, actor, domain).await.expect(StatusCode::CREATED);
+    let download = format!("/domain-files/{}", id(&file));
+    let domains = app.get(cookie, "/domains").await.expect(StatusCode::OK);
+    let row = domains.as_array().unwrap().iter().find(|r| id(r) == domain).unwrap();
+    assert_eq!(row["file_count"], i32::from(allowed));
+    let request = Request::get("/api/v1/domains/export")
+        .header(header::COOKIE, cookie)
+        .body(Body::empty())
+        .unwrap();
+    let response = app.router.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let mut book = Xlsx::new(std::io::Cursor::new(bytes)).unwrap();
+    let sheet = book.worksheet_range_at(0).unwrap().unwrap();
+    let entry = sheet.rows().skip(1).find(|r| r[2] == row["name"].as_str().unwrap()).unwrap();
+    assert_eq!(entry[13].to_string(), i32::from(allowed).to_string());
+    if allowed {
+        let files = app.get(cookie, &path).await.expect(StatusCode::OK);
+        assert_eq!(id(&files[0]), id(&file));
+        let request = Request::get(format!("/api/v1{download}"))
+            .header(header::COOKIE, cookie)
+            .body(Body::empty())
+            .unwrap();
+        let response = app.router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.into_body().collect().await.unwrap().to_bytes(), "certificate");
+    } else {
+        app.get(cookie, &path).await.expect(StatusCode::FORBIDDEN);
+        upload_cert(s, cookie, domain).await.expect(StatusCode::FORBIDDEN);
+        app.get(cookie, &download).await.expect(StatusCode::FORBIDDEN);
+        app.call(cookie, "DELETE", &download, Value::Null).await.expect(StatusCode::FORBIDDEN);
+    }
+    app.call(actor, "DELETE", &download, Value::Null).await.expect(StatusCode::NO_CONTENT);
+}
+
+async fn check_vault(s: &Setup, cookie: &str, server: &str, allowed: bool) {
+    let app = &s.app;
+    let path = format!("/servers/{server}/secrets");
+    let log = format!("/servers/{server}/secret-log");
+    let create = json!({"kind":"password","label":"root","username":"test","value":"private"});
+    let update = json!({"label":"new","username":"test","value":"changed","version":1});
+    let actor = if allowed { cookie } else { &s.admin };
+    let code = if allowed {
+        let (key, step) = s.enable_two_factor_for(cookie).await;
+        code_at(&key, step + 1)
+    } else {
+        "000000".into()
+    };
+    app.call(actor, "POST", &path, create.clone()).await.expect(StatusCode::CREATED);
+    let list = app.get(actor, &path).await.expect(StatusCode::OK);
+    let secret = format!("/secrets/{}", id(&list[0]));
+    let reveal = format!("{secret}/reveal");
+    if allowed {
+        app.call(cookie, "PATCH", &secret, update).await.expect(StatusCode::NO_CONTENT);
+        let shown =
+            app.call(cookie, "POST", &reveal, json!({"code":code})).await.expect(StatusCode::OK);
+        assert_eq!(shown["value"], "changed");
+        let entries = app.get(cookie, &log).await.expect(StatusCode::OK);
+        assert_eq!(entries[0]["label"], "new");
+    } else {
+        for (method, url, body) in [
+            ("GET", path.clone(), Value::Null),
+            ("GET", log, Value::Null),
+            ("POST", path, create),
+            ("PATCH", secret.clone(), update),
+            ("POST", reveal, json!({"code":code})),
+            ("DELETE", format!("{secret}?version=1"), Value::Null),
+        ] {
+            app.call(cookie, method, &url, body)
+                .await
+                .expect_error(StatusCode::FORBIDDEN, "forbidden");
+        }
+    }
+    let version = if allowed { 2 } else { 1 };
+    app.call(actor, "DELETE", &format!("{secret}?version={version}"), Value::Null)
+        .await
+        .expect(StatusCode::NO_CONTENT);
+}
+
+fn access_report() -> Value {
+    json!({"format":"csv","definition":{"dataset":"servers","filters":[],"columns":[
+        {"field":"name","title":"Name"},{"field":"access","title":"Access"}
+    ]}})
+}
+
+#[sqlx::test]
+async fn credentials_follow_global_and_project_roles_only(db: PgPool) {
+    let s = Setup::new(db).await;
+    let app = &s.app;
+    let mut data = s.server("web", "10.0.0.5");
+    data["access"] = json!("first");
+    let created = s.post("/servers", data.clone()).await.expect(StatusCode::CREATED);
+    let server = id(&created["server"]);
+    let url = format!("/servers/{server}");
+    data["version"] = json!(1);
+    data["access"] = json!("restricted");
+    app.call(&s.admin, "PATCH", &url, data).await.expect(StatusCode::OK);
+    let domain = s
+        .post("/domains", json!({"kind":"ssl","name":"cert","project_id":s.project}))
+        .await
+        .expect(StatusCode::CREATED);
+    let shared =
+        s.post("/domains", json!({"kind":"ssl","name":"shared"})).await.expect(StatusCode::CREATED);
+    let members = format!("/projects/{}/members", s.project);
+    for role in [
+        "superadmin",
+        "project_admin",
+        "owner",
+        "infra_bo",
+        "app_bo",
+        "office_bo",
+        "member",
+        "office_admin",
+        "legacy",
+    ] {
+        let global = matches!(role, "superadmin" | "project_admin");
+        let allowed = global || matches!(role, "owner" | "infra_bo" | "app_bo" | "office_bo");
+        let (uid, cookie) = if role == "superadmin" {
+            (String::new(), s.admin.clone())
+        } else {
+            let account = match role {
+                "project_admin" => "project_admin",
+                "office_admin" | "office_bo" => "office_admin",
+                _ => "user",
+            };
+            app.account(&s.admin, &format!("{role}@example.com"), account).await
+        };
+        if !global {
+            let membership = match role {
+                "owner" | "infra_bo" | "app_bo" => role,
+                "office_bo" => "app_bo",
+                _ => "member",
+            };
+            let team = json!({"members":[{"user_id":uid,"role":membership}]});
+            app.call(&s.admin, "PUT", &members, team).await.expect(StatusCode::NO_CONTENT);
+        }
+        if role == "legacy" {
+            let group = s
+                .post(
+                    "/groups",
+                    json!({"name":"Legacy","permissions":["servers.edit","projects.edit"]}),
+                )
+                .await
+                .expect(StatusCode::CREATED);
+            sqlx::query("UPDATE permission_groups SET permissions = permissions || ARRAY['secrets.view','secrets.edit'] WHERE id=$1")
+                .bind(id(&group).parse::<uuid::Uuid>().unwrap()).execute(&app.db).await.unwrap();
+            let path = format!("/groups/{}/members", id(&group));
+            app.call(&s.admin, "PUT", &path, json!({"user_ids":[uid]}))
+                .await
+                .expect(StatusCode::NO_CONTENT);
+            let groups = app.get(&s.admin, "/groups").await.expect(StatusCode::OK);
+            assert!(groups[0]["permissions"].as_array().unwrap().contains(&json!("secrets.edit")));
+            for bo in ["infra_bo", "app_bo"] {
+                let team = json!({"members":[{"user_id":uid,"role":bo}]});
+                app.call(&cookie, "PUT", &members, team).await.expect(StatusCode::FORBIDDEN);
+            }
+        }
+        let me = app.get(&cookie, "/auth/me").await.expect(StatusCode::OK);
+        for permission in ["secrets.view", "secrets.edit"] {
+            assert_eq!(
+                me["permissions"].as_array().unwrap().contains(&json!(permission)),
+                global,
+                "{role}"
+            );
+        }
+        check_vault(&s, &cookie, server, allowed).await;
+        check_domain_files(&s, &cookie, id(&domain), allowed).await;
+        check_domain_files(&s, &cookie, id(&shared), global).await;
+        let expected = if allowed { "restricted" } else { "" };
+        let list = app.get(&cookie, "/servers").await.expect(StatusCode::OK);
+        assert_eq!(list[0]["access"], expected, "{role}");
+        let detail = app.get(&cookie, &url).await.expect(StatusCode::OK);
+        assert_eq!(detail["server"]["access"], expected, "{role}");
+        let fields = app.get(&cookie, "/reports/fields").await.expect(StatusCode::OK);
+        assert_eq!(
+            fields["servers"].as_array().unwrap().iter().any(|f| f["field"] == "access"),
+            allowed,
+            "{role}"
+        );
+        let (status, csv) = s.download(&cookie, access_report()).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            String::from_utf8(csv).unwrap(),
+            format!("\u{feff}Name,Access\nweb,{expected}\n"),
+            "{role}"
+        );
+        let history = app.get(&cookie, "/changes").await;
+        if allowed || role == "legacy" {
+            let changes = history.expect(StatusCode::OK);
+            assert_eq!(changes.as_array().unwrap().len(), 2);
+            for (snapshot, value) in [
+                (&changes[0]["detail"]["before"], "first"),
+                (&changes[0]["detail"]["after"], "restricted"),
+                (&changes[1]["detail"], "first"),
+            ] {
+                assert_eq!(
+                    snapshot.get("access").and_then(Value::as_str),
+                    allowed.then_some(value),
+                    "{role}"
+                );
+            }
+        } else {
+            history.expect(StatusCode::FORBIDDEN);
+        }
+    }
+}
+
+#[sqlx::test]
+async fn server_editors_cannot_copy_or_replace_hidden_credentials(db: PgPool) {
+    let s = Setup::new(db).await;
+    let app = &s.app;
+    let (uid, editor) = app.account(&s.admin, "editor@example.com", "it").await;
+    let other = app.project(&s.admin, "P2").await;
+    for (pid, role) in [(&s.project[..], "member"), (id(&other), "owner")] {
+        let team = json!({"members":[{"user_id":uid,"role":role}]});
+        app.call(&s.admin, "PUT", &format!("/projects/{pid}/members"), team)
+            .await
+            .expect(StatusCode::NO_CONTENT);
+    }
+    let mut web = s.server("web", "10.0.0.1");
+    web["access"] = json!("hidden");
+    let created = s.post("/servers", web.clone()).await.expect(StatusCode::CREATED);
+    let path = format!("/servers/{}", id(&created["server"]));
+    web["version"] = json!(1);
+    web["note"] = json!("updated");
+    web["access"] = json!("injected");
+    let saved = app.call(&editor, "PATCH", &path, web.clone()).await.expect(StatusCode::OK);
+    assert_eq!(saved["server"]["access"], "");
+    let actual = app.get(&s.admin, &path).await.expect(StatusCode::OK);
+    assert_eq!(actual["server"]["note"], "updated");
+    assert_eq!(actual["server"]["access"], "hidden");
+    web["version"] = saved["server"]["version"].clone();
+    web["project_id"] = other["id"].clone();
+    app.call(&editor, "PATCH", &path, web.clone()).await.expect(StatusCode::FORBIDDEN);
+
+    let mut mine = s.server("mine", "10.0.0.2");
+    mine["project_id"] = other["id"].clone();
+    mine["access"] = json!("visible");
+    let created =
+        app.call(&editor, "POST", "/servers", mine.clone()).await.expect(StatusCode::CREATED);
+    let mine_path = format!("/servers/{}", id(&created["server"]));
+    let (status, csv) = s.download(&editor, access_report()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(String::from_utf8(csv).unwrap(), "\u{feff}Name,Access\nweb,\nmine,visible\n");
+    let mut filtered = access_report();
+    filtered["definition"]["filters"] =
+        json!([{"field":"access","operator":"contains","value":"hidden"}]);
+    let (_, csv) = s.download(&editor, filtered).await;
+    assert_eq!(String::from_utf8(csv).unwrap(), "\u{feff}Name,Access\n");
+
+    // Server editing alone cannot transfer access instructions to another project.
+    mine["version"] = json!(1);
+    mine["project_id"] = json!(s.project);
+    mine["access"] = json!("injected");
+    app.call(&editor, "PATCH", &mine_path, mine.clone()).await.expect(StatusCode::FORBIDDEN);
+    let unchanged = app.get(&s.admin, &mine_path).await.expect(StatusCode::OK);
+    assert_eq!(unchanged["server"]["project_id"], other["id"]);
+    assert_eq!(unchanged["server"]["access"], "visible");
+    mine["access"] = json!("visible");
+    app.call(&s.admin, "PATCH", &mine_path, mine).await.expect(StatusCode::OK);
+
+    // Historical access remains scoped to its original project after an admin moves the server.
+    web["access"] = json!("replacement");
+    app.call(&s.admin, "PATCH", &path, web).await.expect(StatusCode::OK);
+    let changes = app.get(&editor, "/changes").await.expect(StatusCode::OK);
+    assert!(changes.to_string().contains("replacement"));
+    assert!(!changes.to_string().contains("hidden"));
+    assert!(!changes.to_string().contains("visible"));
+
+    // A missing server cannot establish a project for legacy audit entries.
+    let missing = uuid::Uuid::now_v7();
+    infraplot::audit::record(
+        &app.cipher,
+        &mut app.db.acquire().await.unwrap(),
+        None,
+        "update",
+        "server",
+        missing,
+        json!({"access":"orphan","before":{"access":"orphan"},"after":{"access":"orphan"}}),
+    )
+    .await
+    .unwrap();
+    let history = format!("/changes?server_id={missing}");
+    let redacted = app.get(&editor, &history).await.expect(StatusCode::OK);
+    assert_eq!(redacted[0]["detail"], json!({"before":{},"after":{}}));
+    let full = app.get(&s.admin, &history).await.expect(StatusCode::OK);
+    assert_eq!(full[0]["detail"]["before"]["access"], "orphan");
+
+    let mut new = s.server("new", "10.0.0.3");
+    new["access"] = json!("injected");
+    app.call(&editor, "POST", "/servers", new).await.expect(StatusCode::CREATED);
+    let csv = "name,vmid,source,project,owner,bo,role,network,ips,access\nimport,vm-import,Cloud,P1,An,An,Web,LAN,10.0.0.4,injected";
+    let import = json!({"csv":csv,"create_missing":false,"commit":true});
+    let result = app.call(&editor, "POST", "/import/servers", import).await.expect(StatusCode::OK);
+    assert_eq!(result["saved"], true, "{result}");
+    let list = app.get(&s.admin, "/servers").await.expect(StatusCode::OK);
+    for name in ["new", "import"] {
+        let row = list.as_array().unwrap().iter().find(|r| r["name"] == name).unwrap();
+        assert_eq!(row["access"], "");
+    }
+
+    let mut cert = json!({"kind":"ssl","name":"cert","project_id":s.project});
+    let domain = s.post("/domains", cert.clone()).await.expect(StatusCode::CREATED);
+    let domain_path = format!("/domains/{}", id(&domain));
+    upload_cert(&s, &s.admin, id(&domain)).await.expect(StatusCode::CREATED);
+    cert["version"] = domain["version"].clone();
+    let edited =
+        app.call(&editor, "PATCH", &domain_path, cert.clone()).await.expect(StatusCode::OK);
+    assert_eq!(edited["file_count"], 0);
+    cert["version"] = edited["version"].clone();
+    cert["project_id"] = other["id"].clone();
+    app.call(&editor, "PATCH", &domain_path, cert).await.expect(StatusCode::FORBIDDEN);
+    app.call(&editor, "DELETE", &domain_path, Value::Null).await.expect(StatusCode::FORBIDDEN);
+}
+
+#[sqlx::test]
+async fn moving_server_credentials_requires_access_in_both_projects(db: PgPool) {
+    let s = Setup::new(db).await;
+    let app = &s.app;
+    let (uid, editor) = app.account(&s.admin, "editor@example.com", "user").await;
+    let group = s
+        .post("/groups", json!({"name":"Editors","permissions":["servers.edit"]}))
+        .await
+        .expect(StatusCode::CREATED);
+    app.call(
+        &s.admin,
+        "PUT",
+        &format!("/groups/{}/members", id(&group)),
+        json!({"user_ids":[uid]}),
+    )
+    .await
+    .expect(StatusCode::NO_CONTENT);
+    let destination = app.project(&s.admin, "P2").await;
+    let set_role = async |project: &str, role: &str| {
+        let team = json!({"members":[{"user_id":uid,"role":role}]});
+        app.call(&s.admin, "PUT", &format!("/projects/{project}/members"), team)
+            .await
+            .expect(StatusCode::NO_CONTENT);
+    };
+    // The reveal log survives deletion of the last secret.
+    let logged = s.add_server("logged", "10.0.0.1").await;
+    check_vault(&s, &s.admin, &logged, true).await;
+    let vault = s.add_server("vault", "10.0.0.2").await;
+    let secret = json!({"kind":"password","label":"root","username":"root","value":"private"});
+    s.post(&format!("/servers/{vault}/secrets"), secret).await.expect(StatusCode::CREATED);
+    let mut access = s.server("access", "10.0.0.3");
+    access["access"] = json!("SSH via VPN");
+    let created = s.post("/servers", access.clone()).await.expect(StatusCode::CREATED);
+
+    for (server, mut input, role) in [
+        (logged.as_str(), s.server("logged", "10.0.0.1"), "app_bo"),
+        (vault.as_str(), s.server("vault", "10.0.0.2"), "infra_bo"),
+        (id(&created["server"]), access, "owner"),
+    ] {
+        let path = format!("/servers/{server}");
+        input["version"] = json!(1);
+        input["project_id"] = destination["id"].clone();
+        set_role(&s.project, role).await;
+        set_role(id(&destination), "member").await;
+        app.call(&editor, "PATCH", &path, input.clone()).await.expect(StatusCode::FORBIDDEN);
+        set_role(&s.project, "member").await;
+        set_role(id(&destination), "app_bo").await;
+        app.call(&editor, "PATCH", &path, input.clone()).await.expect(StatusCode::FORBIDDEN);
+        set_role(&s.project, role).await;
+        let moved = app.call(&editor, "PATCH", &path, input.clone()).await.expect(StatusCode::OK);
+        assert_eq!(moved["server"]["project_id"], destination["id"]);
+        assert_eq!(moved["server"]["access"], input["access"]);
+    }
+
+    // Omitting `access` on PATCH preserves stored access even for authorized callers (e.g. stale restricted form).
+    let mut omit_access = s.server("access", "10.0.0.3");
+    omit_access.as_object_mut().unwrap().remove("access");
+    omit_access["project_id"] = destination["id"].clone();
+    omit_access["version"] = json!(2);
+    let preserved = app
+        .call(&editor, "PATCH", &format!("/servers/{}", id(&created["server"])), omit_access)
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(preserved["server"]["access"], "SSH via VPN");
+
+    // A server with no credential data can still be moved by a server editor.
+    set_role(&s.project, "member").await;
+    set_role(id(&destination), "member").await;
+    let server = s.add_server("empty", "10.0.0.4").await;
+    let mut input = s.server("empty", "10.0.0.4");
+    input["version"] = json!(1);
+    input["project_id"] = destination["id"].clone();
+    app.call(&editor, "PATCH", &format!("/servers/{server}"), input).await.expect(StatusCode::OK);
+}
+
+#[sqlx::test]
+async fn server_template_shows_access_only_to_credential_editors(db: PgPool) {
+    use calamine::{Reader, Xlsx};
+
+    let s = Setup::new(db).await;
+    let app = &s.app;
+    let (uid, office) = app.account(&s.admin, "office@example.com", "office_admin").await;
+    let (_, admin) = app.account(&s.admin, "admin@example.com", "project_admin").await;
+    let group = s
+        .post("/groups", json!({"name":"Editors","permissions":["servers.edit"]}))
+        .await
+        .expect(StatusCode::CREATED);
+    app.call(
+        &s.admin,
+        "PUT",
+        &format!("/groups/{}/members", id(&group)),
+        json!({"user_ids":[uid]}),
+    )
+    .await
+    .expect(StatusCode::NO_CONTENT);
+    let check = async |cookie: &str, allowed: bool| {
+        let request = Request::get("/api/v1/import/servers/template")
+            .header(header::COOKIE, cookie)
+            .body(Body::empty())
+            .unwrap();
+        let response = app.router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let mut book = Xlsx::new(std::io::Cursor::new(bytes)).unwrap();
+        let data = book.worksheet_range("Data").unwrap();
+        let guide = book.worksheet_range("Guide").unwrap();
+        let headers = data.rows().next().unwrap();
+        assert!(headers.iter().eq(guide.rows().skip(1).map(|row| &row[0])));
+        assert!(headers.iter().any(|cell| cell == "note"));
+        assert_eq!(headers.iter().any(|cell| cell == "access"), allowed);
+        for sheet in [&data, &guide] {
+            assert_eq!(sheet.rows().flatten().any(|cell| cell == "SSH qua VPN"), allowed);
+        }
+    };
+    check(&admin, true).await;
+    check(&s.member().await, false).await;
+    for role in ["member", "owner", "infra_bo", "app_bo"] {
+        let team = json!({"members":[{"user_id":uid,"role":role}]});
+        app.call(&s.admin, "PUT", &format!("/projects/{}/members", s.project), team)
+            .await
+            .expect(StatusCode::NO_CONTENT);
+        check(&office, role != "member").await;
+    }
+}
+
+#[sqlx::test]
+async fn project_soft_delete_trash_restore_and_30_day_purge(db: PgPool) {
+    let s = Setup::new(db).await;
+    let app = &s.app;
+    let (owner_id, owner) = app.account(&s.admin, "owner@example.com", "user").await;
+    let (bo_id, bo) = app.account(&s.admin, "bo@example.com", "user").await;
+    let (member_id, member) = app.account(&s.admin, "member@example.com", "user").await;
+    let (_, proj_admin) = app.account(&s.admin, "padmin@example.com", "project_admin").await;
+    let (office_id, office) = app.account(&s.admin, "office@example.com", "office_admin").await;
+
+    // Even a permission group with projects.edit cannot delete a project.
+    let group = s
+        .post("/groups", json!({"name": "ProjEdit", "permissions": ["projects.edit"]}))
+        .await
+        .expect(StatusCode::CREATED);
+    app.call(
+        &s.admin,
+        "PUT",
+        &format!("/groups/{}/members", id(&group)),
+        json!({"user_ids": [office_id]}),
+    )
+    .await
+    .expect(StatusCode::NO_CONTENT);
+
+    let team = json!({
+        "members": [
+            {"user_id": owner_id, "role": "owner"},
+            {"user_id": bo_id, "role": "infra_bo"},
+            {"user_id": member_id, "role": "member"}
+        ]
+    });
+    app.call(&s.admin, "PUT", &format!("/projects/{}/members", s.project), team)
+        .await
+        .expect(StatusCode::NO_CONTENT);
+
+    let server_id = s.add_server("web-01", "10.0.0.50").await;
+    s.enable_two_factor_for(&s.admin).await;
+    s.post(
+        &format!("/servers/{server_id}/secrets"),
+        json!({"kind": "password", "label": "root", "username": "root", "value": "topsecret"}),
+    )
+    .await
+    .expect(StatusCode::CREATED);
+    let domain = s
+        .post(
+            "/domains",
+            json!({"kind": "domain", "name": "trash.example.com", "project_id": s.project}),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+    upload_cert(&s, &s.admin, id(&domain)).await.expect(StatusCode::CREATED);
+    s.post(&format!("/projects/{}/maps", s.project), json!({"name": "Main"}))
+        .await
+        .expect(StatusCode::CREATED);
+
+    let project_path = format!("/projects/{}", s.project);
+    let restore_path = format!("{project_path}/restore");
+    let permanent_path = format!("{project_path}/permanent");
+
+    // Non-owner / non-project-admin cannot delete.
+    for denied in [&member, &bo, &office] {
+        app.call(denied, "DELETE", &project_path, Value::Null).await.expect(StatusCode::FORBIDDEN);
+    }
+
+    // Owner moves the project to Trash.
+    app.call(&owner, "DELETE", &project_path, Value::Null).await.expect(StatusCode::NO_CONTENT);
+
+    // Hidden from normal APIs while in Trash.
+    assert!(
+        app.get(&s.admin, "/projects").await.expect(StatusCode::OK).as_array().unwrap().is_empty()
+    );
+    app.get(&s.admin, &project_path).await.expect(StatusCode::NOT_FOUND);
+    assert!(
+        app.get(&s.admin, "/servers").await.expect(StatusCode::OK).as_array().unwrap().is_empty()
+    );
+    app.get(&s.admin, &format!("/servers/{server_id}")).await.expect(StatusCode::NOT_FOUND);
+    assert!(
+        app.get(&s.admin, "/domains").await.expect(StatusCode::OK).as_array().unwrap().is_empty()
+    );
+    assert!(
+        app.get(&s.admin, "/search?q=P1")
+            .await
+            .expect(StatusCode::OK)
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    // Visible in Trash for SuperAdmin, ProjectAdmin, and the project's Owner — not BO/Member/Office.
+    for allowed in [&s.admin, &proj_admin, &owner] {
+        let trash = app.get(allowed, "/projects/trash").await.expect(StatusCode::OK);
+        let rows = trash.as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["id"], s.project);
+        assert_eq!(rows[0]["servers"], 1);
+        assert_eq!(rows[0]["domains"], 1);
+        assert_eq!(rows[0]["maps"], 1);
+    }
+    for denied in [&bo, &member, &office] {
+        let trash = app.get(denied, "/projects/trash").await.expect(StatusCode::OK);
+        assert!(trash.as_array().unwrap().is_empty());
+        app.call(denied, "POST", &restore_path, Value::Null).await.expect(StatusCode::FORBIDDEN);
+    }
+
+    // Code can be reused while the project is in Trash; restoring fails with 422 on duplicate code.
+    let dup = app.project(&s.admin, "P1").await;
+    app.call(&owner, "POST", &restore_path, Value::Null)
+        .await
+        .expect_error(StatusCode::UNPROCESSABLE_ENTITY, "invalid");
+    // Delete the duplicate so P1 can be restored.
+    app.call(&s.admin, "DELETE", &format!("/projects/{}", id(&dup)), Value::Null)
+        .await
+        .expect(StatusCode::NO_CONTENT);
+
+    // Owner cannot permanently delete early, but CAN restore.
+    app.call(&owner, "DELETE", &permanent_path, Value::Null).await.expect(StatusCode::FORBIDDEN);
+    let restored =
+        app.call(&owner, "POST", &restore_path, Value::Null).await.expect(StatusCode::OK);
+    assert_eq!(restored["id"], s.project);
+    assert_eq!(
+        app.get(&s.admin, "/projects").await.expect(StatusCode::OK).as_array().unwrap().len(),
+        1
+    );
+    app.get(&s.admin, &format!("/servers/{server_id}")).await.expect(StatusCode::OK);
+    assert_eq!(
+        app.get(&s.admin, &format!("/servers/{server_id}/secrets"))
+            .await
+            .expect(StatusCode::OK)
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // Move to Trash again, then test ProjectAdmin permanent delete releases IPs and removes records.
+    app.call(&proj_admin, "DELETE", &project_path, Value::Null)
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    app.call(&proj_admin, "DELETE", &permanent_path, Value::Null)
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    let ip_count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM ip_addresses WHERE address = '10.0.0.50'::inet")
+            .fetch_one(&app.db)
+            .await
+            .unwrap();
+    assert_eq!(ip_count, 0);
+
+    // Expired project (>30 days in Trash) is not restorable and gets purged by purge_expired().
+    let dup_id: uuid::Uuid = id(&dup).parse().unwrap();
+    sqlx::query("UPDATE projects SET deleted_at = now() - interval '31 days' WHERE id = $1")
+        .bind(dup_id)
+        .execute(&app.db)
+        .await
+        .unwrap();
+    assert!(
+        app.get(&s.admin, "/projects/trash")
+            .await
+            .expect(StatusCode::OK)
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    app.call(&s.admin, "POST", &format!("/projects/{dup_id}/restore"), Value::Null)
+        .await
+        .expect(StatusCode::NOT_FOUND);
+    let purged = infraplot::projects::purge_expired(&app.db, &app.cipher).await.unwrap();
+    assert_eq!(purged, 1);
+    let remaining: i64 = sqlx::query_scalar("SELECT count(*) FROM projects WHERE id = $1")
+        .bind(dup_id)
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(remaining, 0);
+}
+
+#[sqlx::test]
+async fn project_docs_crud_revisions_files_and_restricted_rbac(db: PgPool) {
+    let s = Setup::new(db).await;
+    let app = &s.app;
+
+    let (_, proj_admin) = app.account(&s.admin, "padmin@example.com", "project_admin").await;
+    let (owner_id, owner) = app.account(&s.admin, "owner@example.com", "user").await;
+    let (infra_bo_id, infra_bo) = app.account(&s.admin, "ibo@example.com", "user").await;
+    let (app_bo_id, app_bo) = app.account(&s.admin, "abo@example.com", "user").await;
+    let (member_id, member) = app.account(&s.admin, "member@example.com", "user").await;
+    let (group_member_id, group_member) = app.account(&s.admin, "groupm@example.com", "user").await;
+
+    // Permission group granting projects.edit + servers.edit must NOT grant doc edit or restricted view.
+    let grp = app
+        .call(
+            &s.admin,
+            "POST",
+            "/groups",
+            json!({
+                "name": "Ops Helpers",
+                "permissions": ["projects.view", "projects.edit", "servers.edit"]
+            }),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+    app.call(
+        &s.admin,
+        "PUT",
+        &format!("/groups/{}/members", id(&grp)),
+        json!({"user_ids": [group_member_id]}),
+    )
+    .await
+    .expect(StatusCode::NO_CONTENT);
+
+    app.call(
+        &s.admin,
+        "PUT",
+        &format!("/projects/{}/members", s.project),
+        json!({
+            "members": [
+                {"user_id": owner_id, "role": "owner"},
+                {"user_id": infra_bo_id, "role": "infra_bo"},
+                {"user_id": app_bo_id, "role": "app_bo"},
+                {"user_id": member_id, "role": "member"},
+                {"user_id": group_member_id, "role": "member"}
+            ]
+        }),
+    )
+    .await
+    .expect(StatusCode::NO_CONTENT);
+
+    let docs_url = format!("/projects/{}/docs", s.project);
+
+    // Member and permission-group Member cannot create docs.
+    for denied in [&member, &group_member] {
+        app.call(
+            denied,
+            "POST",
+            &docs_url,
+            json!({
+                "title": "Blocked Runbook",
+                "category": "runbook",
+                "tags": [],
+                "kind": "markdown",
+                "content": "# nope",
+                "status": "published",
+                "pinned": false,
+                "restricted": false,
+                "summary": ""
+            }),
+        )
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    }
+
+    // Owner creates a standard public-to-project runbook.
+    let public_doc = app
+        .call(
+            &owner,
+            "POST",
+            &docs_url,
+            json!({
+                "title": "Deploy Runbook Alpha",
+                "category": "deployment",
+                "tags": ["k8s", "deploy"],
+                "kind": "markdown",
+                "content": "# Step 1\nRun kubectl apply",
+                "status": "published",
+                "pinned": true,
+                "restricted": false,
+                "summary": "Initial release"
+            }),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+    let public_id = public_doc["doc"]["id"].as_str().unwrap().to_string();
+    assert_eq!(public_doc["doc"]["version"], 1);
+
+    // Infra BO updates the doc -> v2, and stale version gets 409 Conflict.
+    app.call(
+        &infra_bo,
+        "PATCH",
+        &format!("/docs/{public_id}"),
+        json!({
+            "title": "Deploy Runbook Alpha",
+            "category": "deployment",
+            "tags": ["k8s", "deploy"],
+            "kind": "markdown",
+            "content": "# Step 1\nRun helm upgrade",
+            "status": "published",
+            "pinned": true,
+            "restricted": false,
+            "summary": "Switch to Helm",
+            "version": 1
+        }),
+    )
+    .await
+    .expect(StatusCode::OK);
+
+    app.call(
+        &app_bo,
+        "PATCH",
+        &format!("/docs/{public_id}"),
+        json!({
+            "title": "Stale Edit",
+            "category": "deployment",
+            "tags": [],
+            "kind": "markdown",
+            "content": "stale",
+            "status": "published",
+            "pinned": false,
+            "restricted": false,
+            "summary": "",
+            "version": 1
+        }),
+    )
+    .await
+    .expect(StatusCode::CONFLICT);
+
+    // Revision history has v2 and v1; restore v1 -> creates v3 with v1 content.
+    let revs =
+        app.get(&member, &format!("/docs/{public_id}/revisions")).await.expect(StatusCode::OK);
+    assert_eq!(revs.as_array().unwrap().len(), 2);
+    app.call(&member, "POST", &format!("/docs/{public_id}/revisions/1/restore"), Value::Null)
+        .await
+        .expect(StatusCode::FORBIDDEN);
+
+    let restored = app
+        .call(&app_bo, "POST", &format!("/docs/{public_id}/revisions/1/restore"), Value::Null)
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(restored["doc"]["version"], 3);
+    assert!(restored["doc"]["content"].as_str().unwrap().contains("kubectl apply"));
+
+    // File upload: valid PDF succeeds, disallowed extension (.exe) is rejected with 422.
+    let bad_req = Request::post(format!("/api/v1/docs/{public_id}/files?name=payload.exe"))
+        .header(header::COOKIE, &owner)
+        .body(Body::from("MZfake"))
+        .unwrap();
+    app.send(bad_req).await.expect(StatusCode::UNPROCESSABLE_ENTITY);
+
+    let pdf_req = Request::post(format!("/api/v1/docs/{public_id}/files?name=diagram.pdf"))
+        .header(header::COOKIE, &owner)
+        .body(Body::from("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n"))
+        .unwrap();
+    let pdf_file = app.send(pdf_req).await.expect(StatusCode::CREATED);
+    let pdf_id = id(&pdf_file);
+
+    // Inline preview vs download Content-Disposition for member.
+    let inline_req = Request::get(format!("/api/v1/doc-files/{pdf_id}?inline=true"))
+        .header(header::COOKIE, &member)
+        .body(Body::empty())
+        .unwrap();
+    let inline_res = app.router.clone().oneshot(inline_req).await.unwrap();
+    assert_eq!(inline_res.status(), StatusCode::OK);
+    assert!(
+        inline_res.headers()[header::CONTENT_DISPOSITION].to_str().unwrap().starts_with("inline;")
+    );
+
+    let dl_req = Request::get(format!("/api/v1/doc-files/{pdf_id}"))
+        .header(header::COOKIE, &member)
+        .body(Body::empty())
+        .unwrap();
+    let dl_res = app.router.clone().oneshot(dl_req).await.unwrap();
+    assert_eq!(dl_res.status(), StatusCode::OK);
+    assert!(
+        dl_res.headers()[header::CONTENT_DISPOSITION].to_str().unwrap().starts_with("attachment;")
+    );
+
+    // Create a RESTRICTED doc + attach file: only SuperAdmin, ProjectAdmin, Owner, Infra BO, App BO can see it.
+    let secret_doc = app
+        .call(
+            &owner,
+            "POST",
+            &docs_url,
+            json!({
+                "title": "DR Breakglass Vault Procedure",
+                "category": "backup_dr",
+                "tags": ["breakglass"],
+                "kind": "markdown",
+                "content": "Unlock hardware key safe",
+                "status": "published",
+                "pinned": false,
+                "restricted": true,
+                "summary": "Confidential"
+            }),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+    let secret_id = secret_doc["doc"]["id"].as_str().unwrap().to_string();
+    let secret_pdf = app
+        .send(
+            Request::post(format!("/api/v1/docs/{secret_id}/files?name=vault.pdf"))
+                .header(header::COOKIE, &owner)
+                .body(Body::from("%PDF-1.4\nsecret"))
+                .unwrap(),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+    let secret_file_id = id(&secret_pdf);
+
+    // Authorized roles see both docs & search hits.
+    for allowed in [&s.admin, &proj_admin, &owner, &infra_bo, &app_bo] {
+        let rows = app.get(allowed, &docs_url).await.expect(StatusCode::OK);
+        assert_eq!(rows.as_array().unwrap().len(), 2);
+        app.get(allowed, &format!("/docs/{secret_id}")).await.expect(StatusCode::OK);
+        let hits = app.get(allowed, "/search?q=Breakglass").await.expect(StatusCode::OK);
+        assert!(hits.as_array().unwrap().iter().any(|h| h["id"] == secret_id));
+    }
+
+    // Member and permission-group Member NEVER see the restricted doc, its revisions, files, or search hit.
+    for denied in [&member, &group_member] {
+        let rows = app.get(denied, &docs_url).await.expect(StatusCode::OK);
+        assert_eq!(rows.as_array().unwrap().len(), 1);
+        assert_eq!(rows[0]["id"], public_id);
+        app.get(denied, &format!("/docs/{secret_id}")).await.expect(StatusCode::FORBIDDEN);
+        app.get(denied, &format!("/docs/{secret_id}/revisions"))
+            .await
+            .expect(StatusCode::FORBIDDEN);
+        let f_res = app
+            .send(
+                Request::get(format!("/api/v1/doc-files/{secret_file_id}"))
+                    .header(header::COOKIE, denied.as_str())
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(f_res.status, StatusCode::FORBIDDEN);
+        let hits = app.get(denied, "/search?q=Breakglass").await.expect(StatusCode::OK);
+        assert!(hits.as_array().unwrap().is_empty());
+        // Standard doc IS searchable for members.
+        let ok_hits = app.get(denied, "/search?q=Deploy").await.expect(StatusCode::OK);
+        assert!(
+            ok_hits
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|h| h["id"] == public_id && h["entity"] == "doc")
+        );
+    }
+
+    // Soft-deleting the project hides docs; restoring brings them back.
+    app.call(&owner, "DELETE", &format!("/projects/{}", s.project), Value::Null)
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    app.get(&owner, &docs_url).await.expect(StatusCode::NOT_FOUND);
+    app.get(&owner, &format!("/docs/{public_id}")).await.expect(StatusCode::NOT_FOUND);
+
+    app.call(&owner, "POST", &format!("/projects/{}/restore", s.project), Value::Null)
+        .await
+        .expect(StatusCode::OK);
+    let restored_rows = app.get(&owner, &docs_url).await.expect(StatusCode::OK);
+    assert_eq!(restored_rows.as_array().unwrap().len(), 2);
+}
+
+#[sqlx::test]
+async fn wikihub_settings_and_project_binding_proxy(db: PgPool) {
+    use axum::{Json, Router, extract::Query, http::HeaderMap, routing::get};
+
+    const MOCK_TOKEN: &str = "whk_mock_integration_token_123456";
+    const ROOT_ID: &str = "11111111-1111-4111-8111-111111111111";
+    const CHILD_ID: &str = "22222222-2222-4222-8222-222222222222";
+    const OUTSIDE_ID: &str = "33333333-3333-4333-8333-333333333333";
+
+    fn check_bearer(headers: &HeaderMap) -> Result<(), StatusCode> {
+        let auth = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok());
+        if auth == Some(&format!("Bearer {MOCK_TOKEN}")) {
+            Ok(())
+        } else {
+            Err(StatusCode::UNAUTHORIZED)
+        }
+    }
+
+    let mock_app = Router::new()
+        .route(
+            "/api/v1/integration/me",
+            get(|headers: HeaderMap| async move {
+                check_bearer(&headers)?;
+                Ok::<_, StatusCode>(Json(json!({
+                    "token_id": "tok-1",
+                    "name": "InfraPlot Test",
+                    "scope": "write",
+                    "site_name": "Mock WikiHub",
+                    "spaces": [
+                        {"id": "sp-1", "key": "OPS", "name": "Operations", "description": "Ops space", "icon": null}
+                    ]
+                })))
+            }),
+        )
+        .route(
+            "/api/v1/integration/spaces/{key}/pages",
+            get(
+                |headers: HeaderMap,
+                 axum::extract::Path(key): axum::extract::Path<String>,
+                 Query(params): Query<std::collections::HashMap<String, String>>| async move {
+                    check_bearer(&headers)?;
+                    assert_eq!(key, "OPS");
+                    let mut pages = vec![
+                        json!({
+                            "id": ROOT_ID,
+                            "space_key": "OPS",
+                            "parent_id": null,
+                            "slug": "runbooks-root",
+                            "title": "Runbooks Root",
+                            "status": "published",
+                            "updated_at": "2026-12-30T00:00:00Z",
+                            "updated_by_name": "Admin",
+                            "position": 0,
+                            "excerpt": "Root overview"
+                        }),
+                        json!({
+                            "id": CHILD_ID,
+                            "space_key": "OPS",
+                            "parent_id": ROOT_ID,
+                            "slug": "db-failover",
+                            "title": "DB Failover",
+                            "status": "published",
+                            "updated_at": "2026-12-30T00:00:00Z",
+                            "updated_by_name": "Admin",
+                            "position": 1,
+                            "excerpt": "Failover steps"
+                        }),
+                    ];
+                    if params.get("root_page_id").map(String::as_str).unwrap_or("").is_empty() {
+                        pages.push(json!({
+                            "id": OUTSIDE_ID,
+                            "space_key": "OPS",
+                            "parent_id": null,
+                            "slug": "other-project-doc",
+                            "title": "Other Project Doc",
+                            "status": "published",
+                            "updated_at": "2026-12-30T00:00:00Z",
+                            "updated_by_name": "Admin",
+                            "position": 2,
+                            "excerpt": "Outside subtree"
+                        }));
+                    }
+                    Ok::<_, StatusCode>(Json(json!({
+                        "space": {"id": "sp-1", "key": "OPS", "name": "Operations", "description": "Ops space", "icon": null},
+                        "pages": pages
+                    })))
+                },
+            )
+            .post(
+                |headers: HeaderMap,
+                 axum::extract::Path(key): axum::extract::Path<String>,
+                 Json(body): Json<Value>| async move {
+                    check_bearer(&headers)?;
+                    assert_eq!(key, "OPS");
+                    Ok::<_, StatusCode>((
+                        StatusCode::CREATED,
+                        Json(json!({
+                            "id": "44444444-4444-4444-8444-444444444444",
+                            "space_key": "OPS",
+                            "slug": "new-runbook",
+                            "title": body["title"],
+                            "url_path": "/spaces/OPS/pages/new-runbook"
+                        })),
+                    ))
+                },
+            ),
+        )
+        .route(
+            "/api/v1/integration/pages/{page_id}",
+            get(
+                |headers: HeaderMap, axum::extract::Path(page_id): axum::extract::Path<String>| async move {
+                    check_bearer(&headers)?;
+                    Ok::<_, StatusCode>(Json(json!({
+                        "id": page_id,
+                        "space_key": "OPS",
+                        "space_name": "Operations",
+                        "parent_id": ROOT_ID,
+                        "slug": "db-failover",
+                        "title": "DB Failover",
+                        "status": "published",
+                        "content_html": "<h1>DB Failover</h1><p>Promote standby</p>",
+                        "content_text": "DB Failover Promote standby",
+                        "updated_at": "2026-12-30T00:00:00Z",
+                        "updated_by_name": "Admin",
+                        "url_path": "/spaces/OPS/pages/db-failover"
+                    })))
+                },
+            ),
+        );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server_handle = tokio::spawn(async move {
+        let _ = axum::serve(listener, mock_app).await;
+    });
+    let mock_url = format!("http://{addr}");
+
+    let s = Setup::new(db).await;
+    let app = &s.app;
+    let (owner_id, owner) = app.account(&s.admin, "wh-owner@example.com", "user").await;
+    let (member_id, member) = app.account(&s.admin, "wh-member@example.com", "user").await;
+    app.call(
+        &s.admin,
+        "PUT",
+        &format!("/projects/{}/members", s.project),
+        json!({
+            "members": [
+                {"user_id": owner_id, "role": "owner"},
+                {"user_id": member_id, "role": "member"}
+            ]
+        }),
+    )
+    .await
+    .expect(StatusCode::NO_CONTENT);
+
+    // Non-superadmin cannot read or update global WikiHub settings.
+    app.get(&owner, "/settings/wikihub").await.expect(StatusCode::FORBIDDEN);
+
+    // Super admin saves WikiHub settings; token is never echoed back.
+    let saved = app
+        .call(
+            &s.admin,
+            "PUT",
+            "/settings/wikihub",
+            json!({
+                "enabled": true,
+                "public_url": "https://wiki.company.local",
+                "api_url": mock_url,
+                "api_token": MOCK_TOKEN,
+                "clear_token": false
+            }),
+        )
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(saved["enabled"], true);
+    assert_eq!(saved["has_token"], true);
+    assert!(saved.get("api_token").is_none());
+
+    // Connection test detects write scope & lists spaces.
+    let test_res = app
+        .call(&s.admin, "POST", "/settings/wikihub/test", json!({}))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(test_res["ok"], true);
+    assert_eq!(test_res["can_write"], true);
+    assert_eq!(test_res["site_name"], "Mock WikiHub");
+    assert_eq!(test_res["spaces"][0]["key"], "OPS");
+
+    // Member cannot bind WikiHub space; Owner can.
+    let bind_body = json!({
+        "space_key": "OPS",
+        "space_name": "Operations",
+        "root_page_id": ROOT_ID,
+        "root_page_title": "Runbooks Root",
+        "pinned_pages": []
+    });
+    app.call(&member, "PUT", &format!("/projects/{}/wikihub", s.project), bind_body.clone())
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    let bound = app
+        .call(&owner, "PUT", &format!("/projects/{}/wikihub", s.project), bind_body)
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(bound["space_key"], "OPS");
+    assert_eq!(bound["can_write"], true);
+
+    // Member can list bound subtree and preview pages inside it.
+    let pages = app
+        .get(&member, &format!("/projects/{}/wikihub/pages", s.project))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(pages["pages"].as_array().unwrap().len(), 2);
+
+    let detail = app
+        .get(&member, &format!("/projects/{}/wikihub/page?page_id={CHILD_ID}", s.project))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(detail["external_url"], "https://wiki.company.local/spaces/OPS/pages/db-failover");
+    assert!(detail["content_html"].as_str().unwrap().contains("Promote standby"));
+
+    // Boundary check: requesting a page outside the project's bound subtree is forbidden (403).
+    app.get(&member, &format!("/projects/{}/wikihub/page?page_id={OUTSIDE_ID}", s.project))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+
+    // Member cannot create WikiHub pages; Owner can.
+    app.call(
+        &member,
+        "POST",
+        &format!("/projects/{}/wikihub/pages", s.project),
+        json!({"title": "Blocked", "parent_id": null, "content_markdown": "# No"}),
+    )
+    .await
+    .expect(StatusCode::FORBIDDEN);
+
+    let created = app
+        .call(
+            &owner,
+            "POST",
+            &format!("/projects/{}/wikihub/pages", s.project),
+            json!({"title": "New Runbook", "parent_id": ROOT_ID, "content_markdown": "# Steps"}),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+    assert_eq!(created["external_url"], "https://wiki.company.local/spaces/OPS/pages/new-runbook");
+
+    server_handle.abort();
 }

@@ -90,17 +90,25 @@ export type Contact = { kind: ContactKind, employee_code?: string, username?: st
 
 export type ContactKind = "person" | "team";
 
+export type CreateWikiHubPageInput = { title: string, parent_id: string | null, content_markdown: string, };
+
 export type CreatedToken = { 
 /**
  * Shown once; only its hash is stored.
  */
 token: string, };
 
+export type CreatedWikiHubPage = { id: string, space_key: string, slug: string, title: string, url_path: string, external_url: string, };
+
 export type Dataset = "projects" | "servers" | "server_services" | "domains" | "firewall" | "ips" | "assets" | "contacts" | "issues" | "vulnerabilities";
 
 export type Dependency = { server_id: string, note: string, };
 
 export type DiskKind = "local" | "hdd" | "ssd" | "san" | "ceph" | "nas" | "nvme" | "other";
+
+export type DocKind = "markdown" | "file";
+
+export type DocStatus = "draft" | "published" | "deprecated";
 
 export type DomainFile = { id: string, domain_id: string, name: string, kind: string, size: number, uploaded_by: string, created_at: string, };
 
@@ -295,6 +303,20 @@ owner_id: string | null, bo_id: string | null, pm_id: string | null, app_bo_id: 
 
 export type ProjectDependency = { server_id: string, depends_on_id: string, note: string, };
 
+export type ProjectDoc = { id: string, project_id: string, title: string, category: string, tags: Array<string>, kind: DocKind, content: string, status: DocStatus, pinned: boolean, restricted: boolean, version: number, created_by: string, updated_by: string, created_at: string, updated_at: string, };
+
+export type ProjectDocDetail = { doc: ProjectDoc, files: Array<ProjectDocFile>, revision_count: number, };
+
+export type ProjectDocFile = { id: string, doc_id: string, name: string, mime: string, size: number, uploaded_by: string, created_at: string, };
+
+export type ProjectDocInput = { title: string, category: string, tags: Array<string>, kind: DocKind, content: string, status: DocStatus, pinned: boolean, restricted: boolean, summary: string, };
+
+export type ProjectDocRevision = { id: string, doc_id: string, version: number, title: string, category: string, tags: Array<string>, content: string, status: DocStatus, restricted: boolean, summary: string, edited_by: string, created_at: string, };
+
+export type ProjectDocRow = { id: string, project_id: string, title: string, category: string, tags: Array<string>, kind: DocKind, status: DocStatus, pinned: boolean, restricted: boolean, version: number, created_by: string, updated_by: string, created_at: string, updated_at: string, file_count: number, revision_count: number, excerpt: string, };
+
+export type ProjectDocUpdate = { title: string, category: string, tags: Array<string>, kind: DocKind, content: string, status: DocStatus, pinned: boolean, restricted: boolean, summary: string, version: number, };
+
 export type ProjectLink = { kind: string, label: string, url: string, };
 
 export type ProjectList = { project_ids: Array<string>, };
@@ -324,6 +346,10 @@ export type ProjectSubnet = { id: string, vpc_id: string, vpc_name: string, netw
 export type ProjectUpdate = { code: string, name: string, category: string, summary: string, description: string, icon_name: string | null, icon_color: string | null, icon_data: string | null, links: Array<ProjectLink>, owner_id: string | null, bo_id: string | null, pm_id: string | null, app_bo_id: string | null, deploy_dev_id: string | null, archived: boolean, version: number, };
 
 export type ProjectVpc = { id: string, project_id: string, name: string, provider: string, region: string, vpc_id: string, cidr: string, subnets: string, note: string, version: number, created_at: string, updated_at: string, };
+
+export type ProjectWikiHubBinding = { project_id: string, configured: boolean, public_url: string, can_write: boolean, site_name: string, space_key: string, space_name: string, root_page_id: string, root_page_title: string, pinned_pages: Array<WikiHubPinnedPage>, updated_by: string, updated_at: string | null, };
+
+export type ProjectWikiHubBindingInput = { space_key: string, space_name: string, root_page_id: string, root_page_title: string, pinned_pages: Array<WikiHubPinnedPage>, };
 
 export type Protocol = "tcp" | "udp";
 
@@ -363,9 +389,9 @@ export type SavedAsset = { id: string, };
 
 export type SearchHit = { 
 /**
- * `server`, `project` or `asset`.
+ * `server`, `project`, `asset` or `doc`.
  */
-entity: string, id: string, name: string, detail: string, };
+entity: string, id: string, name: string, detail: string, project_id?: string, };
 
 export type SecretAccess = { id: number, at: string, label: string, user_email: string, ip: string, };
 
@@ -394,7 +420,7 @@ elastic_ip: string,
 /**
  * The provider's IDs of those addresses.
  */
-elastic_ip_id: string, vpc_id: string | null, security_group_ids: Array<string>, server_group_id: string | null, access: string, note: string, review_months: number, ips: Array<AssignedIp>, ports: Array<Port>, disks?: Array<ServerDisk>, running_services?: Array<ServerService>, depends_on: Array<Dependency>, };
+elastic_ip_id: string, vpc_id: string | null, security_group_ids: Array<string>, server_group_id: string | null, access?: string, note: string, review_months: number, ips: Array<AssignedIp>, ports: Array<Port>, disks?: Array<ServerDisk>, running_services?: Array<ServerService>, depends_on: Array<Dependency>, };
 
 /**
  * A server with every name resolved, as in the `server_rows` view.
@@ -435,6 +461,12 @@ export type Session = { id: string, ip: string, user_agent: string, created_at: 
 export type SgRule = { direction: string, protocol: string, port: string, cidr_or_sg: string, note: string, rule_id: string, };
 
 export type SubnetInput = { vpc_id: string, name: string, external_id: string, cidr: string, note: string, };
+
+export type TrashedProjectRow = { owner: string | null, bo: string | null, pm: string | null, app_bo: string | null, deploy_dev: string | null, servers: number, domains: number, maps: number, deleted_at: string, purge_at: string, deleted_by: string | null, deleted_by_name: string | null, deleted_by_email: string | null, id: string, code: string, name: string, category: string, summary: string, description: string, icon_name: string | null, icon_color: string | null, icon_data: string | null, links: Array<ProjectLink>, archived: boolean, 
+/**
+ * Suggested owner, PM, infra BO, application BO, and deployment dev contacts for the project.
+ */
+owner_id: string | null, bo_id: string | null, pm_id: string | null, app_bo_id: string | null, deploy_dev_id: string | null, version: number, updated_at: string, };
 
 export type TwoFactorSetup = { 
 /**
@@ -521,3 +553,21 @@ export type VulnerabilityVersion = { version?: number, };
 export type VulnerabilityWatcher = { id: string, name: string, user_id?: string | null, contact_id?: string | null, };
 
 export type VulnerabilityWatcherInput = { user_id?: string | null, contact_id?: string | null, };
+
+export type WikiHubPageDetail = { id: string, space_key: string, space_name: string, parent_id: string | null, slug: string, title: string, status: string, content_html: string, content_text: string, updated_at: string, updated_by_name: string | null, url_path: string, external_url: string, };
+
+export type WikiHubPageList = { space_key: string, space_name: string, public_url: string, pages: Array<WikiHubPageSummary>, };
+
+export type WikiHubPageSummary = { id: string, space_key: string, parent_id: string | null, slug: string, title: string, status: string, updated_at: string, updated_by_name: string | null, position: number, excerpt: string, };
+
+export type WikiHubPinnedPage = { id: string, space_key: string, slug: string, title: string, };
+
+export type WikiHubSettings = { enabled: boolean, public_url: string, api_url: string, has_token: boolean, can_write: boolean, site_name: string, updated_at: string, };
+
+export type WikiHubSettingsInput = { enabled: boolean, public_url: string, api_url: string, api_token: string | null, clear_token: boolean, };
+
+export type WikiHubSpace = { id: string, key: string, name: string, description: string, icon: string | null, };
+
+export type WikiHubStatus = { enabled: boolean, public_url: string, can_write: boolean, site_name: string, };
+
+export type WikiHubTestResult = { ok: boolean, site_name: string, scope: string, can_write: boolean, spaces: Array<WikiHubSpace>, message: string, };

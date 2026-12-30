@@ -1,6 +1,6 @@
 import { ProfileHover } from "./ProfileCard";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import { api } from "../api/client";
 import { type Saved, useContacts, useIps, useNetworks, usePrefixes, useProjects, useRefresh } from "../api/queries";
 import type { Contact, IpRow, Prefix, Project, ProjectLink, ProjectMember, ProjectRow, ProjectUpdate } from "../api/types";
@@ -33,7 +33,8 @@ export function ProjectSettings({
   onManageMembers: () => void;
 }) {
   const { lang, t } = useI18n();
-  const { can } = useMe();
+  const { can, canDeleteProject } = useMe();
+  const navigate = useNavigate();
   const projectRoles = projectRoleLabels(lang);
   const refresh = useRefresh();
   const contacts = useContacts();
@@ -108,6 +109,13 @@ export function ProjectSettings({
   const [links, setLinks] = useState<ProjectLink[]>(() => project.links ?? []);
   const [savingLinks, setSavingLinks] = useState(false);
   const [linksError, setLinksError] = useState<unknown>(null);
+
+  // Delete (move to Trash) dialog state
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [deleteConfirmCode, setDeleteConfirmCode] = useState("");
+  const [deletingProject, setDeletingProject] = useState(false);
+  const [deleteError, setDeleteError] = useState<unknown>(null);
+  const canDelete = canDeleteProject(project.id);
 
   const generalDirty =
     name.trim() !== project.name ||
@@ -569,37 +577,145 @@ export function ProjectSettings({
 
       {/* 4. Danger Zone */}
       {section === "danger" && canArchive && (
-        <section className="profile-card">
-          <div className="profile-card__head">
-            <div>
-              <h2>{t("Vùng nguy hiểm", "Danger zone")}</h2>
-              <p>
-                {project.archived
-                  ? t("Dự án đang ở trạng thái lưu trữ. Mở lại để tiếp tục thêm server và hiện trong danh sách chọn.", "This project is archived. Restore it to accept new servers and appear in pickers.")
-                  : t("Dự án lưu trữ sẽ không nhận server mới và ẩn khỏi danh sách chọn. Có thể mở lại bất cứ lúc nào.", "Archived projects cannot receive new servers and are hidden from pickers. You can restore it anytime.")}
-              </p>
+        <div className="flex flex-col gap-3">
+          <section className="profile-card">
+            <div className="profile-card__head">
+              <div>
+                <h2>{t("Lưu trữ dự án", "Archive project")}</h2>
+                <p>
+                  {project.archived
+                    ? t("Dự án đang ở trạng thái lưu trữ. Mở lại để tiếp tục thêm server và hiện trong danh sách chọn.", "This project is archived. Restore it to accept new servers and appear in pickers.")
+                    : t("Dự án lưu trữ sẽ không nhận server mới và ẩn khỏi danh sách chọn. Có thể mở lại bất cứ lúc nào.", "Archived projects cannot receive new servers and are hidden from pickers. You can restore it anytime.")}
+                </p>
+              </div>
+              <ActionButton
+                variant={project.archived ? "primary" : "danger"}
+                ask={
+                  project.archived
+                    ? undefined
+                    : t(
+                        "Dự án lưu trữ không nhận server mới và không hiện trong danh sách chọn. Mở lại được bất cứ lúc nào.",
+                        "Archived projects cannot receive new servers and are hidden from pickers. You can restore it anytime.",
+                      )
+                }
+                action={async () => {
+                  await api("PATCH", `/projects/${project.id}`, buildPayload({ archived: !project.archived }));
+                  await refresh();
+                  toast(project.archived ? t("Đã mở lại dự án", "Project restored") : t("Đã lưu trữ dự án", "Project archived"));
+                }}
+              >
+                <Icon name={project.archived ? "restore" : "archive"} size={14} />
+                {project.archived ? t("Mở lại dự án", "Restore project") : t("Lưu trữ dự án", "Archive project")}
+              </ActionButton>
             </div>
-            <ActionButton
-              variant={project.archived ? "primary" : "danger"}
-              ask={
-                project.archived
-                  ? undefined
-                  : t(
-                      "Dự án lưu trữ không nhận server mới và không hiện trong danh sách chọn. Mở lại được bất cứ lúc nào.",
-                      "Archived projects cannot receive new servers and are hidden from pickers. You can restore it anytime.",
-                    )
-              }
-              action={async () => {
-                await api("PATCH", `/projects/${project.id}`, buildPayload({ archived: !project.archived }));
-                await refresh();
-                toast(project.archived ? t("Đã mở lại dự án", "Project restored") : t("Đã lưu trữ dự án", "Project archived"));
-              }}
+          </section>
+
+          {canDelete && (
+            <section className="profile-card border-error/35">
+              <div className="profile-card__head">
+                <div>
+                  <h2 className="text-error">{t("Xóa dự án", "Delete project")}</h2>
+                  <p>
+                    {t(
+                      "Chuyển dự án cùng toàn bộ server, sơ đồ, tên miền và lỗ hổng bên trong vào Thùng rác. Bạn có thể khôi phục trong vòng 30 ngày trước khi hệ thống tự xóa vĩnh viễn.",
+                      "Move this project and all of its servers, maps, domains, and vulnerabilities to Trash. You can restore it within 30 days before it is permanently deleted.",
+                    )}
+                  </p>
+                </div>
+                <Button
+                  variant="danger"
+                  onClick={() => {
+                    setDeleteConfirmCode("");
+                    setDeleteError(null);
+                    setDeleteDialogOpen(true);
+                  }}
+                >
+                  <Icon name="trash" size={14} />
+                  {t("Xóa dự án", "Delete project")}
+                </Button>
+              </div>
+            </section>
+          )}
+
+          {deleteDialogOpen && (
+            <Dialog
+              title={t(`Xóa dự án ${project.name}?`, `Delete project ${project.name}?`)}
+              onClose={() => !deletingProject && setDeleteDialogOpen(false)}
             >
-              <Icon name={project.archived ? "restore" : "archive"} size={14} />
-              {project.archived ? t("Mở lại dự án", "Restore project") : t("Lưu trữ dự án", "Archive project")}
-            </ActionButton>
-          </div>
-        </section>
+              <form
+                className="flex flex-col gap-3.5"
+                onSubmit={async (event) => {
+                  event.preventDefault();
+                  if (deleteConfirmCode.trim() !== project.code) return;
+                  setDeletingProject(true);
+                  setDeleteError(null);
+                  try {
+                    await api("DELETE", `/projects/${project.id}`);
+                    await refresh();
+                    toast(
+                      t(
+                        `Đã chuyển ${project.name} vào Thùng rác (có thể khôi phục trong 30 ngày).`,
+                        `Moved ${project.name} to Trash (recoverable for 30 days).`,
+                      ),
+                    );
+                    setDeleteDialogOpen(false);
+                    void navigate("/projects?view=trash");
+                  } catch (err) {
+                    setDeleteError(err);
+                  } finally {
+                    setDeletingProject(false);
+                  }
+                }}
+              >
+                <ErrorMessage error={deleteError} />
+                <p className="text-[13px] text-muted">
+                  {t(
+                    <>
+                      Dự án <b className="text-text">{project.name}</b> sẽ bị ẩn ngay lập tức khỏi danh sách dự án, server, tên miền, sơ đồ và báo cáo. Dự án sẽ nằm trong <b>Thùng rác 30 ngày</b> để bạn khôi phục nếu xóa nhầm.
+                    </>,
+                    <>
+                      Project <b className="text-text">{project.name}</b> will be hidden immediately from projects, servers, domains, maps, and reports. It stays in <b>Trash for 30 days</b> so you can restore it if needed.
+                    </>,
+                  )}
+                </p>
+                <div className="form-field">
+                  <label htmlFor="confirm-delete-project-code">
+                    {t(
+                      <>
+                        Nhập mã dự án <span className="mono font-semibold text-text">{project.code}</span> để xác nhận
+                      </>,
+                      <>
+                        Type project code <span className="mono font-semibold text-text">{project.code}</span> to confirm
+                      </>,
+                    )}
+                  </label>
+                  <input
+                    id="confirm-delete-project-code"
+                    className="input mono"
+                    autoFocus
+                    autoComplete="off"
+                    value={deleteConfirmCode}
+                    onChange={(event) => setDeleteConfirmCode(event.target.value)}
+                    placeholder={project.code}
+                  />
+                </div>
+                <div className="cluster pt-1">
+                  <Button
+                    type="submit"
+                    variant="danger"
+                    disabled={deletingProject || deleteConfirmCode.trim() !== project.code}
+                  >
+                    <Icon name="trash" size={14} />
+                    {deletingProject ? t("Đang chuyển vào thùng rác…", "Moving to Trash…") : t("Chuyển vào thùng rác", "Move to Trash")}
+                  </Button>
+                  <Button disabled={deletingProject} onClick={() => setDeleteDialogOpen(false)}>
+                    {t("Hủy", "Cancel")}
+                  </Button>
+                </div>
+              </form>
+            </Dialog>
+          )}
+        </div>
       )}
 
       {/* 5. Project IP & Prefix Management */}

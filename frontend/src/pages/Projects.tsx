@@ -2,32 +2,60 @@ import { ProfileHover } from "../components/ProfileCard";
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { api } from "../api/client";
-import { type Saved, useContacts, useProjects, useRefresh } from "../api/queries";
-import type { Contact, NewProject, Project, ProjectRow } from "../api/types";
+import { type Saved, useContacts, useProjects, useRefresh, useTrashedProjects } from "../api/queries";
+import type { Contact, NewProject, Project, ProjectRow, TrashedProjectRow } from "../api/types";
 import { Icon } from "../components/Icon";
 import { Picker } from "../components/Picker";
 import { ProjectIcon } from "../components/ProjectIcon";
 import { toast } from "../components/toast";
-import { Button, Dialog, Dropdown, Empty, Field, Form, IconButton, Loaded, Pagination, Panel, SortTh, Status, TextField, usePagination, useSort } from "../components/ui";
-import { date, matches } from "../lib/format";
+import { Button, Dialog, Dropdown, Empty, ErrorMessage, Field, Form, IconButton, Loaded, Pagination, Panel, SortTh, Status, TextField, usePagination, useSort } from "../components/ui";
+import { date, dateTime, matches } from "../lib/format";
 import { useI18n, useT } from "../lib/i18n";
 import { useMe } from "../me";
 
+type ProjectView = "active" | "archived" | "trash";
+
+function daysRemaining(purgeAt: string): number {
+  const diffMs = new Date(purgeAt).getTime() - Date.now();
+  return Math.max(0, Math.ceil(diffMs / (24 * 60 * 60 * 1000)));
+}
+
 export function Projects() {
   const { lang, t } = useI18n();
-  const { can, canManageProject } = useMe();
+  const { can, canManageProject, canPurgeProject, hasProjectOwner } = useMe();
   const navigate = useNavigate();
   const projects = useProjects();
+  const trashed = useTrashedProjects();
   const refresh = useRefresh();
   const [params, setParams] = useSearchParams();
   const [query, setQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("");
   const [groupByCategory, setGroupByCategory] = useState(true);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
-  const [archived, setArchived] = useState(false);
   const [editingCategoryProject, setEditingCategoryProject] = useState<ProjectRow | null>(null);
   const [renamingGroup, setRenamingGroup] = useState<string | null>(null);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
+  const [restoreError, setRestoreError] = useState<unknown>(null);
+  const [purgingProject, setPurgingProject] = useState<TrashedProjectRow | null>(null);
+  const [purgeConfirmCode, setPurgeConfirmCode] = useState("");
+  const [purgingBusy, setPurgingBusy] = useState(false);
+  const [purgeError, setPurgeError] = useState<unknown>(null);
   const editable = can("projects.edit");
+  const trashList = trashed.data ?? [];
+  const trashCount = trashList.length;
+  const showTrash = canPurgeProject || hasProjectOwner || trashCount > 0;
+  const viewParam = params.get("view");
+  const view: ProjectView =
+    viewParam === "trash" && showTrash ? "trash" : viewParam === "archived" ? "archived" : "active";
+  const archived = view === "archived";
+  const setView = (next: ProjectView) => {
+    const updated = new URLSearchParams(params);
+    if (next === "active") updated.delete("view");
+    else updated.set("view", next);
+    setParams(updated, { replace: true });
+    setRestoreError(null);
+    paged.setPage(0);
+  };
 
   const allInMode = (projects.data ?? []).filter((project) => project.archived === archived);
   const categories = useMemo(
@@ -80,7 +108,11 @@ export function Projects() {
       return next;
     });
 
-  const useGroups = groupByCategory && categories.length > 0 && !categoryFilter;
+  const foundTrashed = trashList.filter((project) =>
+    matches(query, project.name, project.code, project.category, project.owner, project.bo, project.deleted_by_name, project.deleted_by_email),
+  );
+
+  const useGroups = view !== "trash" && groupByCategory && categories.length > 0 && !categoryFilter;
 
   const renderProjectRow = (project: ProjectRow, showCategoryCol: boolean) => (
     <tr
@@ -212,7 +244,7 @@ export function Projects() {
             paged.setPage(0);
           }}
         />
-        {categories.length > 0 && (
+        {view !== "trash" && categories.length > 0 && (
           <div className="w-[180px]">
             <Dropdown
               aria-label={t("Lọc theo nhóm dự án", "Filter by project group")}
@@ -229,7 +261,7 @@ export function Projects() {
             />
           </div>
         )}
-        {categories.length > 0 && !categoryFilter && (
+        {view !== "trash" && categories.length > 0 && !categoryFilter && (
           <div
             role="group"
             aria-label={t("Chế độ hiển thị", "View mode")}
@@ -256,15 +288,16 @@ export function Projects() {
             </button>
           </div>
         )}
-        <Button
-          active={archived}
-          onClick={() => {
-            setArchived(!archived);
-            paged.setPage(0);
-          }}
-        >
+        <Button active={archived} onClick={() => setView(archived ? "active" : "archived")}>
           {t("Đã lưu trữ", "Archived")}
         </Button>
+        {showTrash && (
+          <Button active={view === "trash"} onClick={() => setView(view === "trash" ? "active" : "trash")}>
+            <Icon name="trash" size={14} />
+            {t("Thùng rác", "Trash")}
+            {trashCount > 0 && <span className="proj-count-pill ml-1">{trashCount}</span>}
+          </Button>
+        )}
         {editable && (
           <Button variant="primary" onClick={() => setParams({ new: "" })}>
             <Icon name="plus" size={14} />
@@ -273,6 +306,128 @@ export function Projects() {
         )}
       </div>
 
+      {view === "trash" ? (
+        <Loaded query={trashed}>
+          {() => (
+            <div className="flex min-h-0 flex-1 flex-col gap-3">
+              <div className="notice">
+                <Icon name="info" size={16} />
+                <span>
+                  {t(
+                    "Các dự án trong thùng rác được giữ trong 30 ngày để bạn khôi phục nếu lỡ xóa nhầm, sau đó hệ thống sẽ tự động xóa vĩnh viễn cùng toàn bộ server, sơ đồ và tên miền thuộc dự án.",
+                    "Deleted projects stay in Trash for 30 days so you can recover them if removed by mistake, then they are permanently deleted along with their servers, maps, and domains.",
+                  )}
+                </span>
+              </div>
+              <ErrorMessage error={restoreError} />
+              {!foundTrashed.length ? (
+                query ? (
+                  <Empty title={t("Không có dự án nào trong thùng rác khớp bộ lọc", "No matching projects in Trash")}>
+                    <Button onClick={() => setQuery("")}>{t("Xóa bộ lọc", "Clear filter")}</Button>
+                  </Empty>
+                ) : (
+                  <Empty title={t("Thùng rác đang trống", "Trash is empty")}>
+                    {t("Các dự án đã xóa sẽ hiện ở đây và có thể khôi phục trong vòng 30 ngày.", "Deleted projects appear here and can be restored within 30 days.")}
+                  </Empty>
+                )
+              ) : (
+                <div className="table-scroll scroll-hover">
+                  <table className="table min-w-[960px]">
+                    <thead>
+                      <tr>
+                        <th className="w-[24%]">{t("Dự án", "Project")}</th>
+                        <th className="w-[12%]">{t("Mã", "Code")}</th>
+                        <th className="w-[16%]">{t("Tài nguyên", "Resources")}</th>
+                        <th className="w-[16%]">{t("Người xóa", "Deleted by")}</th>
+                        <th className="w-[12%]">{t("Ngày xóa", "Deleted")}</th>
+                        <th className="w-[10%]">{t("Còn lại", "Remaining")}</th>
+                        <th className="w-[190px] text-right">{t("Thao tác", "Actions")}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {foundTrashed.map((project) => {
+                        const left = daysRemaining(project.purge_at);
+                        return (
+                          <tr key={project.id} className="bg-surface">
+                            <th title={project.name} className="!py-2.5">
+                              <div className="flex items-center gap-2.5">
+                                <ProjectIcon project={project} size="md" />
+                                <span className="min-w-0 flex-1">
+                                  <span className="block truncate font-medium text-text">{project.name}</span>
+                                  {project.summary && (
+                                    <span className="block truncate text-[12px] font-normal text-muted">{project.summary}</span>
+                                  )}
+                                </span>
+                              </div>
+                            </th>
+                            <td className="mono">{project.code}</td>
+                            <td className="text-[12.5px] text-muted">
+                              {t(
+                                `${project.servers} server · ${project.domains} tên miền · ${project.maps} sơ đồ`,
+                                `${project.servers} ${project.servers === 1 ? "server" : "servers"} · ${project.domains} ${project.domains === 1 ? "domain" : "domains"} · ${project.maps} ${project.maps === 1 ? "map" : "maps"}`,
+                              )}
+                            </td>
+                            <td className="text-[12.5px]" title={project.deleted_by_email ?? undefined}>
+                              {project.deleted_by_name || project.deleted_by_email || <span className="text-muted">—</span>}
+                            </td>
+                            <td title={dateTime(project.deleted_at)}>{date(project.deleted_at)}</td>
+                            <td title={t(`Tự xóa lúc ${dateTime(project.purge_at)}`, `Purges at ${dateTime(project.purge_at)}`)}>
+                              <Status tone={left <= 7 ? "warn" : "off"}>
+                                {left > 0
+                                  ? t(`Còn ${left} ngày`, `${left}d left`)
+                                  : t("< 1 ngày", "< 1d left")}
+                              </Status>
+                            </td>
+                            <td className="text-right">
+                              <div className="inline-flex items-center gap-1.5">
+                                <Button
+                                  small
+                                  variant="primary"
+                                  disabled={restoringId === project.id}
+                                  onClick={async () => {
+                                    setRestoringId(project.id);
+                                    setRestoreError(null);
+                                    try {
+                                      await api<Project>("POST", `/projects/${project.id}/restore`);
+                                      await refresh();
+                                      toast(t(`Đã khôi phục dự án ${project.name}`, `Restored project ${project.name}`));
+                                    } catch (err) {
+                                      setRestoreError(err);
+                                    } finally {
+                                      setRestoringId(null);
+                                    }
+                                  }}
+                                >
+                                  <Icon name="restore" size={13} />
+                                  {restoringId === project.id ? t("Đang khôi phục…", "Restoring…") : t("Khôi phục", "Restore")}
+                                </Button>
+                                {canPurgeProject && (
+                                  <Button
+                                    small
+                                    variant="danger"
+                                    onClick={() => {
+                                      setPurgingProject(project);
+                                      setPurgeConfirmCode("");
+                                      setPurgeError(null);
+                                    }}
+                                  >
+                                    <Icon name="trash" size={13} />
+                                    {t("Xóa hẳn", "Purge")}
+                                  </Button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+        </Loaded>
+      ) : (
       <Loaded query={projects}>
         {() => {
           if (!found.length) {
@@ -404,6 +559,76 @@ export function Projects() {
           );
         }}
       </Loaded>
+      )}
+
+      {purgingProject && (
+        <Dialog
+          title={t(`Xóa vĩnh viễn ${purgingProject.name}?`, `Permanently delete ${purgingProject.name}?`)}
+          onClose={() => !purgingBusy && setPurgingProject(null)}
+        >
+          <form
+            className="flex flex-col gap-3.5"
+            onSubmit={async (event) => {
+              event.preventDefault();
+              if (purgeConfirmCode.trim() !== purgingProject.code) return;
+              setPurgingBusy(true);
+              setPurgeError(null);
+              try {
+                await api("DELETE", `/projects/${purgingProject.id}/permanent`);
+                await refresh();
+                toast(t(`Đã xóa vĩnh viễn dự án ${purgingProject.name}`, `Permanently deleted ${purgingProject.name}`));
+                setPurgingProject(null);
+              } catch (err) {
+                setPurgeError(err);
+              } finally {
+                setPurgingBusy(false);
+              }
+            }}
+          >
+            <ErrorMessage error={purgeError} />
+            <p className="text-[13px] text-muted">
+              {t(
+                "Hành động này không thể hoàn tác. Toàn bộ server, credentials, sơ đồ, tên miền, lỗ hổng và quy tắc tường lửa thuộc dự án này sẽ bị xóa vĩnh viễn; các IP đã cấp sẽ được thu hồi về IPAM.",
+                "This action cannot be undone. All servers, credentials, maps, domains, vulnerabilities, and firewall rules in this project will be permanently deleted, and assigned IPs will be released back to IPAM.",
+              )}
+            </p>
+            <div className="form-field">
+              <label htmlFor="confirm-purge-project-code">
+                {t(
+                  <>
+                    Nhập mã dự án <span className="mono font-semibold text-text">{purgingProject.code}</span> để xác nhận xóa vĩnh viễn
+                  </>,
+                  <>
+                    Type project code <span className="mono font-semibold text-text">{purgingProject.code}</span> to confirm permanent deletion
+                  </>,
+                )}
+              </label>
+              <input
+                id="confirm-purge-project-code"
+                className="input mono"
+                autoFocus
+                autoComplete="off"
+                value={purgeConfirmCode}
+                onChange={(event) => setPurgeConfirmCode(event.target.value)}
+                placeholder={purgingProject.code}
+              />
+            </div>
+            <div className="cluster pt-1">
+              <Button
+                type="submit"
+                variant="danger"
+                disabled={purgingBusy || purgeConfirmCode.trim() !== purgingProject.code}
+              >
+                <Icon name="trash" size={14} />
+                {purgingBusy ? t("Đang xóa vĩnh viễn…", "Deleting permanently…") : t("Xóa vĩnh viễn", "Delete permanently")}
+              </Button>
+              <Button disabled={purgingBusy} onClick={() => setPurgingProject(null)}>
+                {t("Hủy", "Cancel")}
+              </Button>
+            </div>
+          </form>
+        </Dialog>
+      )}
 
       {params.has("new") && editable && (
         <ProjectDialog categories={categories} onClose={() => setParams({})} onSaved={(project) => navigate(`/projects/${project.id}`)} />

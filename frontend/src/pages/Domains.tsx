@@ -237,11 +237,12 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
   const paged = usePagination(sorted, 25, state.pagination);
   const targetLabel = isDomainTab ? t("Trỏ tới / Giá trị", "Target / Value") : t("Server / Trỏ tới", "Target / Server");
   const options = useTableOptions(embedded ? "project-domains" : "domains", {
+    expires_on: t("Hết hạn", "Expires"),
     ...(embedded ? {} : { project: t("Dự án", "Project") }),
     ...(isDomainTab ? { record_type: t("Bản ghi", "Record") } : {}),
     target: targetLabel, provider: t("Nhà cung cấp", "Provider"),
     ...(isDomainTab ? { proxied: "Proxy", zero_trust: "Zero Trust" } : {}),
-    note: t("Ghi chú", "Note"), expires_on: t("Hết hạn", "Expires"),
+    note: t("Ghi chú", "Note"),
   }, state);
 
   const content = (
@@ -312,13 +313,14 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
                 <div className="table-scroll scroll-hover max-[860px]:max-h-[65dvh] max-[860px]:flex-auto max-[860px]:overflow-auto">
                   <table
                     style={options.style}
-                    className={`table ${isDomainTab ? (embedded ? "min-w-[960px]" : "min-w-[1060px]") : (embedded ? "min-w-[780px]" : "min-w-[890px]")}${options.className}`}
+                    className={`table ${isDomainTab ? (embedded ? "min-w-[1024px]" : "min-w-[1124px]") : (embedded ? "min-w-[844px]" : "min-w-[954px]")}${options.className}`}
                   >
                     <thead>
                       <tr>
                         <SortTh col="name" sort={sort} onSort={toggleSort} className={`col-flex ${isDomainTab ? (embedded ? "w-[29%]" : "w-[26%]") : "w-[28%]"}`}>
                           {isDomainTab ? t("Tên miền", "Domain") : t("Tên chứng chỉ / Bản quyền", "Name")}
                         </SortTh>
+                        {options.show("expires_on") && <SortTh col="expires_on" sort={sort} onSort={toggleSort} className="w-[164px]">{t("Hết hạn", "Expires")}</SortTh>}
                         {options.show("project") && (
                           <SortTh col="project" sort={sort} onSort={toggleSort} className="w-[106px]">{t("Dự án", "Project")}</SortTh>
                         )}
@@ -336,7 +338,6 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
                         {options.show("note") && <SortTh col="note" sort={sort} onSort={toggleSort} className="col-flex">
                           {t("Ghi chú", "Note")}
                         </SortTh>}
-                        {options.show("expires_on") && <SortTh col="expires_on" sort={sort} onSort={toggleSort} className="w-[104px]">{t("Hết hạn", "Expires")}</SortTh>}
                       </tr>
                     </thead>
                     <tbody>
@@ -355,6 +356,9 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
                               TLS {item.monitoring && (item.paused ? t("Tạm dừng", "Paused") : item.healthy == null ? t("Chờ", "Pending") : item.healthy ? "↑ OK" : t("↓ Lỗi", "↓ Down"))} {item.cert_until && <CertExpiry until={item.cert_until} />}
                             </small>}
                           </th>
+                          {options.show("expires_on") && <td>
+                            <ExpiryBadge expiresOn={item.expires_on} />
+                          </td>}
                           {options.show("project") && (
                             <td>
                               {item.project_id ? (
@@ -401,9 +405,6 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
                           )}
                           {options.show("note") && <td className="text-muted" title={item.note || undefined}>
                             <span className="block truncate">{item.note || "—"}</span>
-                          </td>}
-                          {options.show("expires_on") && <td>
-                            <ExpiryBadge expiresOn={item.expires_on} />
                           </td>}
                         </tr>
                       ))}

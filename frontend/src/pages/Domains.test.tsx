@@ -267,11 +267,11 @@ test("inside a project the page keeps its own parameters, columns and saved filt
 test("hidden columns leave no gaps, stay hidden per tab, and the name always shows", async () => {
   const { box, click, column, head, open, widths } = page();
   await open(["/domains"]);
-  expect(head()).toEqual(["Domain", "Project", "Record", "Target / Value", "Provider", "Proxy", "Zero Trust", "Note", "Expires"]);
+  expect(head()).toEqual(["Domain", "Expires", "Project", "Record", "Target / Value", "Provider", "Proxy", "Zero Trust", "Note"]);
   await click("Table options");
   expect(Array.from(box.querySelectorAll("dialog label"), (l) => l.textContent?.trim())).not.toContain("Domain");
   for (const name of ["Record", "Provider", "Proxy", "Note"]) await column(name);
-  expect(head()).toEqual(["Domain", "Project", "Target / Value", "Zero Trust", "Expires"]);
+  expect(head()).toEqual(["Domain", "Expires", "Project", "Target / Value", "Zero Trust"]);
   expect(widths()).toEqual([5]);
   const table = box.querySelector("table")!;
   expect(table.classList).toContain("fewer-columns");
@@ -280,7 +280,7 @@ test("hidden columns leave no gaps, stay hidden per tab, and the name always sho
   await click("Compact");
   expect(table.classList).toContain("dense-rows");
   await open(["/domains?domains.tab=ssl"]);
-  expect(head()).toEqual(["Name", "Project", "Target / Server", "Expires"]);
+  expect(head()).toEqual(["Name", "Expires", "Project", "Target / Server"]);
   await click("Table options");
   for (const name of ["Project", "Target / Server", "Expires"]) await column(name);
   expect(head()).toEqual(["Name"]);

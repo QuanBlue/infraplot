@@ -21,30 +21,21 @@ export const useCompletenessScores = () =>
   });
 
 /**
- * A small score with a bar. It keeps its width while loading.
- * `summary` is undefined while loading and for archived projects, which have no score.
+ * How much of a project is still to be filled in, in words. A bare percentage says nothing on its own.
+ * `summary` is undefined while loading and for archived projects, which are not checked.
  */
-export function CompletenessScore({ summary }: { summary: CompletenessSummary | undefined }) {
+export function CompletenessLabel({ summary }: { summary: CompletenessSummary | undefined }) {
   const t = useT();
-  const score = summary?.score ?? null;
-  const text = !summary
-    ? undefined
-    : score === null
-      ? t("Dữ liệu: không có mục nào áp dụng", "Data: nothing applies")
-      : summary.missing
-        ? t(`Dữ liệu đầy đủ ${score}%, còn thiếu ${summary.missing} mục`, `Data ${score}% complete, ${summary.missing} missing`)
-        : t("Dữ liệu đã đầy đủ", "Data is complete");
+  if (!summary) return null;
+  const { score, missing } = summary;
+  if (score === null) return <span className="text-[12.5px] font-normal text-muted">—<span className="sr-only">{t("Không có mục nào áp dụng", "Nothing applies")}</span></span>;
+  if (!missing) return <span className="text-[12.5px] font-normal whitespace-nowrap text-muted">{t("Đủ thông tin", "Complete")}</span>;
   return (
-    <span className="inline-flex w-[82px] flex-none items-center gap-2" title={text}>
-      {summary && (
-        <>
-          <Bar score={score} />
-          <span aria-hidden="true" className="w-[34px] flex-none text-right text-[12px] font-semibold tabular-nums text-text">
-            {score === null ? "—" : `${score}%`}
-          </span>
-          <span className="sr-only">{text}</span>
-        </>
-      )}
+    <span
+      className="text-[12.5px] font-normal whitespace-nowrap tabular-nums text-text underline decoration-border-strong decoration-dotted underline-offset-4 hover:text-accent"
+      title={t(`Đã khai báo ${score}% thông tin cần có. Bấm để xem còn thiếu gì.`, `${score}% of the expected details are filled in. Click to see what is missing.`)}
+    >
+      {t(`Thiếu ${number(missing)} thông tin`, `${number(missing)} ${missing === 1 ? "detail" : "details"} missing`)}
     </span>
   );
 }

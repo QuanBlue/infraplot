@@ -136,3 +136,26 @@ export function workGroups(
       items: group.items.sort((a, b) => (a.days ?? Infinity) - (b.days ?? Infinity) || a.issue.name.localeCompare(b.issue.name, lang)),
     }));
 }
+
+export type WorkStage = "overdue" | "soon" | "update";
+export interface WorkRow extends WorkItem {
+  /** What is wrong, in words. */
+  what: string;
+}
+
+/** One list per stage: past its date, due soon, and records that only need an update. */
+export function workStages(groups: WorkGroup[]): Record<WorkStage, WorkRow[]> {
+  const stages: Record<WorkStage, WorkRow[]> = { overdue: [], soon: [], update: [] };
+  for (const group of groups) {
+    for (const item of group.items) {
+      const { days, issue: { issue: kind } } = item;
+      // A retest counts how long it has waited, which is not a missed deadline.
+      const stage = kind === "vuln_pending_retest" ? "update"
+        : group.tone === "error" || kind === "not_reviewed" || (days !== null && days < 0) ? "overdue"
+          : days === null ? "update" : "soon";
+      stages[stage].push({ ...item, what: group.label });
+    }
+  }
+  stages.soon.sort((a, b) => a.days! - b.days!);
+  return stages;
+}

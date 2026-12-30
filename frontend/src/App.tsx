@@ -3,7 +3,7 @@ import { type ComponentType, Suspense, lazy, useEffect } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router";
 import { ApiError, api } from "./api/client";
 import type { AppAppearance, Me, Permission } from "./api/types";
-import { Shell, useMenu } from "./components/Shell";
+import { Shell, useHomePath } from "./components/Shell";
 import { Button, Empty, Loading } from "./components/ui";
 import { applyAppearance } from "./lib/appearance";
 import { useT } from "./lib/i18n";
@@ -172,9 +172,11 @@ function Screen({ of: Page, need }: { of: ComponentType; need?: "admin" | "super
 
 function Home() {
   const t = useT();
-  const [first] = useMenu();
+  const home = useHomePath();
   const { pathname } = useLocation();
-  if (pathname === "/" || pathname === "/login") return <Navigate to={first?.[0] ?? "/profile"} replace />;
+  if (pathname === "/" || pathname === "/login") {
+    return home ? <Navigate to={home} replace /> : <section className="panel flex-1 p-4"><Loading /></section>;
+  }
   return (
     <section className="panel flex-1">
       <Empty title={t("Không tìm thấy trang này", "Page not found")}>

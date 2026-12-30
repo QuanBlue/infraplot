@@ -5,7 +5,7 @@ import { Link, useNavigate } from "react-router";
 import { api } from "../api/client";
 import { useIssues, useProjects, useServers } from "../api/queries";
 import type { AuditEntry, ServerRow } from "../api/types";
-import { CompletenessScore, useCompletenessScores } from "../components/Completeness";
+import { CompletenessLabel, useCompletenessScores } from "../components/Completeness";
 import { History } from "../components/History";
 import { Icon } from "../components/Icon";
 import { ProjectIcon } from "../components/ProjectIcon";
@@ -47,7 +47,7 @@ export function Overview() {
   const [query, setQuery] = useState("");
   const [opened, setOpened] = useState<Record<string, boolean>>({});
   const [selected, setSelected] = useState("");
-  const [byScore, setByScore] = useState(false);
+  const [byMissing, setByMissing] = useState(false);
 
   const byServer = useMemo(() => {
     const map = new Map<string, NonNullable<typeof issues.data>>();
@@ -74,13 +74,9 @@ export function Overview() {
     .filter((project) => !scope || project.id === scope)
     .map((project) => ({ project, servers: shown.filter((server) => server.project_id === project.id) }))
     .filter((group) => group.servers.length || (!filtering && !group.project.archived));
-  if (byScore) {
-    // Projects without a score have nothing to fill in, so they go last.
-    const scoreOf = (id: string) => scores.data?.[id]?.score ?? Infinity;
-    groups.sort((a, b) => {
-      const [left, right] = [scoreOf(a.project.id), scoreOf(b.project.id)];
-      return left === right ? 0 : left - right;
-    });
+  if (byMissing) {
+    const missing = (id: string) => scores.data?.[id]?.missing ?? 0;
+    groups.sort((a, b) => missing(b.project.id) - missing(a.project.id));
   }
   const isOpen = (id: string) => opened[id] ?? (!!query || !!scope);
   const setAll = (value: boolean) => setOpened(Object.fromEntries(groups.map((group) => [group.project.id, value])));
@@ -183,8 +179,8 @@ export function Overview() {
                 </button>
               )}
               <div className="flex-1" />
-              <Button small active={byScore} onClick={() => setByScore(!byScore)}>
-                {t("Dữ liệu thiếu nhiều trước", "Least complete first")}
+              <Button small active={byMissing} onClick={() => setByMissing(!byMissing)}>
+                {t("Thiếu nhiều thông tin trước", "Most missing first")}
               </Button>
               <Button small variant="quiet" onClick={() => setAll(true)}>
                 {t("Mở hết", "Expand all")}
@@ -253,7 +249,7 @@ export function Overview() {
                                     onClick={(event) => event.stopPropagation()}
                                     onKeyDown={(event) => event.stopPropagation()}
                                   >
-                                    <CompletenessScore summary={scores.data?.[project.id]} />
+                                    <CompletenessLabel summary={scores.data?.[project.id]} />
                                   </Link>
                                 </div>
                               </th>

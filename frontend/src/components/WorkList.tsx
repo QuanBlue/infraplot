@@ -2,26 +2,43 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { number } from "../lib/format";
 import { useT } from "../lib/i18n";
-import type { WorkGroup, WorkItem } from "../lib/worklist";
-import { Icon, type IconName } from "./Icon";
-import { Status } from "./ui";
+import { workStages, type WorkGroup, type WorkRow, type WorkStage } from "../lib/worklist";
+import { Icon } from "./Icon";
+import { Tabs } from "./ui";
 
-/** How many items a group shows before "show all". */
-const SHORT = 3;
+/** How many items show before "show all". */
+const SHORT = 5;
+/** A deadline this close stands out. */
+const CLOSE_DAYS = 7;
 
-const ICONS: Record<string, IconName> = { server: "server", vulnerability: "shield", domain: "key", asset: "package" };
-
-/** What needs doing, most urgent first. */
+/** What needs doing: one line each, most urgent first. */
 export function WorkList({ groups }: { groups: WorkGroup[] }) {
   const t = useT();
-  const total = groups.reduce((sum, group) => sum + group.items.length, 0);
+  const [picked, setPicked] = useState<WorkStage | null>(null);
+  const [all, setAll] = useState(false);
+  const stages = workStages(groups);
+  const names: [WorkStage, string][] = [
+    ["overdue", t("Quá hạn", "Overdue")],
+    ["soon", t("Sắp đến hạn", "Due soon")],
+    ["update", t("Cần cập nhật", "Needs an update")],
+  ];
+  const tabs = names.filter(([key]) => stages[key].length);
+  const stage = picked && stages[picked].length ? picked : tabs[0]?.[0];
+  const rows = stage ? stages[stage] : [];
   return (
-    <section className="panel flex flex-none flex-col gap-3 px-5 py-4 max-sm:px-3" aria-labelledby="work-list">
-      <h2 id="work-list" className="flex items-center gap-2 text-[15px] font-semibold">
-        {t("Việc cần làm", "To do")}
-        {total > 0 && <span className="proj-count-pill">{number(total)}</span>}
-      </h2>
-      {total === 0 ? (
+    <section className="panel flex flex-none flex-col gap-2 px-5 py-4 max-sm:px-3" aria-labelledby="work-list">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+        <h2 id="work-list" className="text-[15px] font-semibold">{t("Việc cần làm", "To do")}</h2>
+        {stage && (
+          <Tabs
+            label={t("Nhóm việc cần làm", "To-do stage")}
+            value={stage}
+            onChange={(key) => { setPicked(key); setAll(false); }}
+            items={tabs.map(([key, name]) => [key, name, stages[key].length])}
+          />
+        )}
+      </div>
+      {!stage ? (
         <div className="flex items-center gap-3 py-2">
           <Icon name="check" size={20} className="flex-none text-ok" />
           <div>
@@ -32,63 +49,37 @@ export function WorkList({ groups }: { groups: WorkGroup[] }) {
           </div>
         </div>
       ) : (
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(380px,100%),1fr))] items-start gap-x-6 gap-y-4">
-          {groups.map((group) => <Group key={group.key} group={group} />)}
+        <div>
+          <ul className={`work-list ${all ? "scroll-hover max-h-[440px] overflow-y-auto" : ""}`}>
+            {(all ? rows : rows.slice(0, SHORT)).map((row) => <li key={row.key}><Row row={row} stage={stage} /></li>)}
+          </ul>
+          {rows.length > SHORT && (
+            <button type="button" className="link mt-2 px-2.5 text-[12.5px]" aria-expanded={all} onClick={() => setAll(!all)}>
+              {all ? t("Thu gọn", "Show fewer") : t(`Xem tất cả ${number(rows.length)}`, `Show all ${number(rows.length)}`)}
+            </button>
+          )}
         </div>
       )}
     </section>
   );
 }
 
-function Group({ group }: { group: WorkGroup }) {
-  const t = useT();
-  const [all, setAll] = useState(false);
-  const { items } = group;
-  return (
-    <section className="min-w-0" aria-label={group.label}>
-      <h3 className="flex items-center gap-2 border-b border-border pb-1.5 text-[13px] font-semibold">
-        <Status tone={group.tone}>{group.label}</Status>
-        <span className="proj-count-pill">{number(items.length)}</span>
-      </h3>
-      <ul className={`m-0 list-none p-0 ${all ? "scroll-hover max-h-[440px] overflow-y-auto" : ""}`}>
-        {(all ? items : items.slice(0, SHORT)).map((item) => (
-          <li key={item.key}><Item item={item} entity={group.entity} /></li>
-        ))}
-      </ul>
-      {items.length > SHORT && (
-        <button type="button" className="link mt-1 px-2.5 text-[12.5px]" aria-expanded={all} onClick={() => setAll(!all)}>
-          {all ? t("Thu gọn", "Show fewer") : t(`Xem tất cả ${number(items.length)}`, `Show all ${number(items.length)}`)}
-        </button>
-      )}
-    </section>
-  );
-}
-
-function Item({ item, entity }: { item: WorkItem; entity: string }) {
-  const t = useT();
-  const { issue, project, owner, note, days } = item;
+function Row({ row, stage }: { row: WorkRow; stage: WorkStage }) {
+  const { issue, project, owner, note, days, what, to } = row;
+  const who = [project, owner].filter(Boolean).join(" · ");
+  const tone = stage === "overdue" ? "font-medium text-error" : stage === "soon" && days! <= CLOSE_DAYS ? "font-medium text-warn" : "text-muted";
   const body = (
     <>
-      <Icon name={ICONS[entity] ?? "warning"} size={14} className="mt-0.5 flex-none text-muted" />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate font-medium" title={issue.name}>{issue.name}</span>
-        <span className="block truncate text-[12px] text-muted">
-          {[project, owner || t("chưa có người phụ trách", "no owner")].filter(Boolean).join(" · ")}
-        </span>
-      </span>
-      {note && (
-        <span
-          title={note}
-          className={`max-w-[45%] flex-none truncate text-right text-[12px] tabular-nums ${days !== null && days < 0 ? "font-semibold text-text" : "text-muted"}`}
-        >
-          {note}
-        </span>
-      )}
+      <span className="work-row__name truncate font-medium" title={issue.name}>{issue.name}</span>
+      <span className="work-row__what truncate" title={what}>{what}</span>
+      {/* An inactive contact is already named as the owner. */}
+      <span className={`work-row__when truncate tabular-nums ${tone}`} title={note}>{note === owner ? "" : note}</span>
+      <span className="work-row__who truncate text-muted" title={who}>{who}</span>
     </>
   );
-  return item.to
-    ? <Link to={item.to} className="list-item !items-start text-inherit no-underline">{body}</Link>
-    : <div className="list-item !cursor-default !items-start">{body}</div>;
+  return to
+    ? <Link to={to} className="work-row text-inherit no-underline hover:bg-hover">{body}</Link>
+    : <div className="work-row">{body}</div>;
 }
 
 /** Stands in for the whole page, so nothing below the list moves once it is filled. */

@@ -6,7 +6,7 @@ import { Link, useNavigate, useSearchParams } from "react-router";
 import { api } from "../api/client";
 import { type Saved, useContacts, useProjects, useRefresh, useTrashedProjects } from "../api/queries";
 import type { Contact, NewProject, Project, ProjectRow, TrashedProjectRow } from "../api/types";
-import { CompletenessScore, useCompletenessScores } from "../components/Completeness";
+import { CompletenessLabel, useCompletenessScores } from "../components/Completeness";
 import { Icon } from "../components/Icon";
 import { Picker } from "../components/Picker";
 import { ProjectIcon } from "../components/ProjectIcon";
@@ -83,7 +83,7 @@ export function Projects() {
   const { sorted, sort, toggle: toggleSort } = useSort(
     found,
     (project, key: "name" | "code" | "category" | "servers" | "domains" | "owner" | "bo" | "maps" | "completeness" | "updated_at") =>
-      key === "completeness" ? scores.data?.[project.id]?.score : project[key],
+      key === "completeness" ? (scores.data?.[project.id]?.score == null ? null : scores.data[project.id]!.missing) : project[key],
     { key: "name", dir: "asc" },
     state.control,
   );
@@ -128,8 +128,8 @@ export function Projects() {
     code: t("Mã", "Code"), ...(!useGroups ? { category: t("Nhóm", "Group") } : {}),
     servers: "Servers", domains: t("Tên miền", "Domains"), owner: "Owner", bo: "BO",
     maps: t("Server map", "Server maps"),
-    // Archived projects have no score.
-    ...(!archived ? { completeness: t("Dữ liệu", "Data") } : {}),
+    // Archived projects are not checked.
+    ...(!archived ? { completeness: t("Thông tin", "Details") } : {}),
     updated_at: t("Cập nhật", "Updated"),
   }, state);
   const renderProjectRow = (project: ProjectRow, showCategoryCol: boolean) => (
@@ -155,7 +155,7 @@ export function Projects() {
       {options.show("completeness") && <td onClick={(event) => event.stopPropagation()}>
         {scores.data?.[project.id] && (
           <Link to={`/projects/${project.id}?missing=1`} className="!no-underline">
-            <CompletenessScore summary={scores.data[project.id]} />
+            <CompletenessLabel summary={scores.data[project.id]} />
           </Link>
         )}
       </td>}
@@ -479,17 +479,17 @@ export function Projects() {
           if (useGroups) {
             return (
               <div className="table-scroll scroll-hover">
-                <table style={options.style} className={`table [--column-room:122px] min-w-[1180px] ${options.className}`}>
+                <table style={options.style} className={`table [--column-room:122px] min-w-[1260px] ${options.className}`}>
                   <thead>
                     <tr>
                       <SortTh col="name" sort={sort} onSort={toggleSort} className="w-[19%]">{t("Dự án", "Project")}</SortTh>
                       {options.show("code") && <SortTh col="code" sort={sort} onSort={toggleSort} className="w-[9%]">{t("Mã", "Code")}</SortTh>}
-                      {options.show("completeness") && <SortTh col="completeness" sort={sort} onSort={toggleSort} className="w-[104px]">{t("Dữ liệu", "Data")}</SortTh>}
-                      {options.show("servers") && <SortTh col="servers" sort={sort} onSort={toggleSort} className="w-[76px]">{t("Server", "Servers")}</SortTh>}
+                      {options.show("completeness") && <SortTh col="completeness" sort={sort} onSort={toggleSort} className="w-[148px]">{t("Thông tin", "Details")}</SortTh>}
+                      {options.show("servers") && <SortTh col="servers" sort={sort} onSort={toggleSort} className="w-[92px]">{t("Server", "Servers")}</SortTh>}
                       {options.show("domains") && <SortTh col="domains" sort={sort} onSort={toggleSort} className="w-[96px]">{t("Tên miền", "Domains")}</SortTh>}
                       {options.show("owner") && <SortTh col="owner" sort={sort} onSort={toggleSort} className="col-flex w-[11%]">Owner</SortTh>}
                       {options.show("bo") && <SortTh col="bo" sort={sort} onSort={toggleSort} className="col-flex">BO</SortTh>}
-                      {options.show("maps") && <SortTh col="maps" sort={sort} onSort={toggleSort} className="w-[104px]">{t("Server map", "Server maps")}</SortTh>}
+                      {options.show("maps") && <SortTh col="maps" sort={sort} onSort={toggleSort} className="w-[124px]">{t("Server map", "Server maps")}</SortTh>}
                       {options.show("updated_at") && <SortTh col="updated_at" sort={sort} onSort={toggleSort} className="w-[98px]">{t("Cập nhật", "Updated")}</SortTh>}
                       <th className="w-[72px]" aria-label={t("Thao tác", "Actions")} />
                     </tr>
@@ -558,18 +558,18 @@ export function Projects() {
           return (
             <>
               <div className="table-scroll scroll-hover">
-                <table style={options.style} className={`table [--column-room:122px] min-w-[1300px] ${options.className}`}>
+                <table style={options.style} className={`table [--column-room:122px] min-w-[1380px] ${options.className}`}>
                   <thead>
                     <tr>
                       <SortTh col="name" sort={sort} onSort={toggleSort} className="w-[18%]">{t("Dự án", "Project")}</SortTh>
                       {options.show("code") && <SortTh col="code" sort={sort} onSort={toggleSort} className="w-[9%]">{t("Mã", "Code")}</SortTh>}
-                      {options.show("completeness") && <SortTh col="completeness" sort={sort} onSort={toggleSort} className="w-[104px]">{t("Dữ liệu", "Data")}</SortTh>}
+                      {options.show("completeness") && <SortTh col="completeness" sort={sort} onSort={toggleSort} className="w-[148px]">{t("Thông tin", "Details")}</SortTh>}
                       {options.show("category") && <SortTh col="category" sort={sort} onSort={toggleSort} className="w-[10%]">{t("Nhóm", "Group")}</SortTh>}
-                      {options.show("servers") && <SortTh col="servers" sort={sort} onSort={toggleSort} className="w-[76px]">{t("Server", "Servers")}</SortTh>}
+                      {options.show("servers") && <SortTh col="servers" sort={sort} onSort={toggleSort} className="w-[92px]">{t("Server", "Servers")}</SortTh>}
                       {options.show("domains") && <SortTh col="domains" sort={sort} onSort={toggleSort} className="w-[96px]">{t("Tên miền", "Domains")}</SortTh>}
                       {options.show("owner") && <SortTh col="owner" sort={sort} onSort={toggleSort} className="col-flex w-[11%]">Owner</SortTh>}
                       {options.show("bo") && <SortTh col="bo" sort={sort} onSort={toggleSort} className="col-flex">BO</SortTh>}
-                      {options.show("maps") && <SortTh col="maps" sort={sort} onSort={toggleSort} className="w-[104px]">{t("Server map", "Server maps")}</SortTh>}
+                      {options.show("maps") && <SortTh col="maps" sort={sort} onSort={toggleSort} className="w-[124px]">{t("Server map", "Server maps")}</SortTh>}
                       {options.show("updated_at") && <SortTh col="updated_at" sort={sort} onSort={toggleSort} className="w-[98px]">{t("Cập nhật", "Updated")}</SortTh>}
                       <th className="w-[44px]" aria-label={t("Cài đặt", "Settings")} />
                     </tr>

@@ -6,7 +6,7 @@ import { expect, onTestFinished, test, vi } from "vitest";
 import type { Issue } from "../api/queries";
 import type { Me, ProjectRow, ServerRow } from "../api/types";
 import { setLang } from "../lib/i18n";
-import { daysUntil, workGroups } from "../lib/worklist";
+import { daysUntil, workGroups, workStages } from "../lib/worklist";
 import { MeContext } from "../me";
 import { Overview } from "./Overview";
 
@@ -100,14 +100,33 @@ function mount(data: Record<string, unknown>, cached = true) {
 
 const projects = [project("p1", "Alpha"), project("p2", "Beta"), project("p3", "Gamma")];
 
-test("the work list comes first and a long group opens with show all", () => {
-  const issues = Array.from({ length: 5 }, (_, n) => issue("no_ports", "server", `web-${n}`));
+test("work falls into overdue, due soon and needs an update", () => {
+  const stages = workStages(groups([
+    issue("no_ports", "server", "s1"),
+    issue("vuln_pending_retest", "vulnerability", "retest", "2026-12-01"),
+    issue("cert_expiring", "domain", "cert", "2027-01-02"),
+    issue("domain_expiring", "domain", "later", "2027-01-20"),
+    issue("domain_expiring", "domain", "gone", "2026-12-28"),
+    issue("not_reviewed", "server", "s1"),
+  ]));
+  const names = (key: keyof typeof stages) => stages[key].map((row) => `${row.issue.name}: ${row.what}`);
+  expect(names("overdue")).toEqual(["gone: Domain / SSL expired", "s1: Review overdue"]);
+  // Nearest date first, whatever the kind.
+  expect(stages.soon.map((row) => row.issue.id)).toEqual(["cert", "later"]);
+  expect(stages.update.map((row) => row.issue.id)).toEqual(["retest", "s1"]);
+});
+
+test("the work list comes first, opens on the most urgent tab, and a long list opens with show all", () => {
+  const issues = [...Array.from({ length: 7 }, (_, n) => issue("no_ports", "server", `web-${n}`)), issue("domain_expiring", "domain", "gone", "2020-01-01")];
   const { box, button, click } = mount({ projects, servers: [server("web-0", "p1")], issues });
   const list = box.querySelector(".overview")!.firstElementChild!;
-  expect(list.querySelector("h2")!.textContent).toBe("To do5");
-  expect(list.querySelectorAll("li")).toHaveLength(3);
-  click(button("Show all 5"));
+  expect(list.querySelector("h2")!.textContent).toBe("To do");
+  expect([...list.querySelectorAll("li")].map((li) => li.textContent)).toEqual([expect.stringContaining("goneDomain / SSL expired")]);
+  expect(button("Due soon")).toBeUndefined();
+  click(button("Needs an update"));
   expect(list.querySelectorAll("li")).toHaveLength(5);
+  click(button("Show all 7"));
+  expect(list.querySelectorAll("li")).toHaveLength(7);
   expect(list.querySelector("li a")!.getAttribute("href")).toBe("/servers/web-0/edit?section=network");
   expect(list.querySelector("li")!.textContent).toContain("Alpha · An");
 });
@@ -123,15 +142,15 @@ test("nothing shows until the list can, so the page does not jump", () => {
   expect(box.querySelector("table")).toBeNull();
 });
 
-test("the tree shows scores, sorts by the lowest, and lists every address", () => {
+test("the tree says what is missing, sorts by the most missing, and lists every address", () => {
   const completeness = { p1: { score: 90, missing: 2 }, p2: { score: null, missing: 0 }, p3: { score: 40, missing: 9 } };
   const { box, button, click } = mount({ projects, servers: [server("web", "p1")], completeness });
   const order = () => [...box.querySelectorAll('tbody tr[role="button"] .font-semibold.truncate')].map((el) => el.textContent);
   expect(order()).toEqual(["Alpha", "Beta", "Gamma"]);
   const row = (name: string) => [...box.querySelectorAll('tbody tr[role="button"]')].find((el) => el.textContent!.includes(name))!;
   expect(row("Beta").textContent).toContain("—");
-  expect(row("Gamma").querySelector('a[href="/projects/p3?missing=1"]')!.textContent).toContain("40%");
-  click(button("Least complete first"));
+  expect(row("Gamma").querySelector('a[href="/projects/p3?missing=1"]')!.textContent).toBe("9 details missing");
+  click(button("Most missing first"));
   expect(order()).toEqual(["Gamma", "Alpha", "Beta"]);
   click(button("Expand all"));
   expect(box.querySelector("tbody td.mono")!.textContent).toBe("10.0.0.110.0.0.2VIP10.0.0.3");

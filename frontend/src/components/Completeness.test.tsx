@@ -6,7 +6,7 @@ import { expect, onTestFinished, test, vi } from "vitest";
 import type { CompletenessReport, Me } from "../api/types";
 import { setLang } from "../lib/i18n";
 import { MeContext } from "../me";
-import { CompletenessCard, CompletenessScore } from "./Completeness";
+import { CompletenessCard, CompletenessLabel } from "./Completeness";
 
 const report: CompletenessReport = {
   score: 44,
@@ -46,11 +46,11 @@ const card = (more = {}) => (
   <CompletenessCard projectId="p1" servers={[{ id: "s1", name: "web" }]} domains={[{ id: "d1", name: "shop.vn" }]} defaultOpen {...more} />
 );
 
-test("a score says its number in words, and nothing applicable is a dash", () => {
+test("a project says in words how much is missing, and nothing applicable is a dash", () => {
   const scores = [{ score: 72, missing: 5 }, { score: null, missing: 0 }, { score: 100, missing: 0 }, undefined];
-  const { box } = mount(scores.map((summary, index) => <p key={index}><CompletenessScore summary={summary} /></p>));
+  const { box } = mount(scores.map((summary, index) => <p key={index}><CompletenessLabel summary={summary} /></p>));
   expect([...box.querySelectorAll("p")].map((p) => p.textContent)).toEqual([
-    "72%Data 72% complete, 5 missing", "—Data: nothing applies", "100%Data is complete", "",
+    "5 details missing", "—Nothing applies", "Complete", "",
   ]);
 });
 

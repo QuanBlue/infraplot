@@ -59,11 +59,14 @@ function useMenuGroups(): MenuGroup[] {
   return groups.filter((group) => group.items.length > 0);
 }
 
-/** Home uses the first entry. Keep the existing landing page while project membership loads. */
-export function useMenu(): Item[] {
-  const items = useMenuGroups().flatMap((group) => group.items);
-  const first = items[0];
-  return first?.[0] === "/vulnerabilities" ? [...items.slice(1), first] : items;
+/** The page to open after signing in, or null until it is known whether this person has projects. */
+export function useHomePath(): string | null {
+  const { can } = useMe();
+  const projects = useProjects();
+  const paths = useMenuGroups().flatMap((group) => group.items.map(([path]) => path));
+  if (!can("projects.view") && projects.isPending) return null;
+  // These two are always offered, but are empty for someone without projects.
+  return paths.find((path) => path !== "/vulnerabilities" && path !== "/rule-review") ?? "/profile";
 }
 
 /** Every page the menu offers, and the ones reached from inside a project. */

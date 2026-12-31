@@ -1,18 +1,29 @@
 import { expiryIcon, healthIcon } from "../lib/monitor";
-import { useState } from "react";
+import { memo, useState } from "react";
 import { Link } from "react-router";
 import { number } from "../lib/format";
-import { useT } from "../lib/i18n";
-import { workStages, type WorkGroup, type WorkRow, type WorkStage } from "../lib/worklist";
+import { ApiError } from "../api/client";
+import { useIssueSources } from "../api/queries";
+import type { ProjectRow, ServerRow } from "../api/types";
+import { useI18n, type useT } from "../lib/i18n";
+import { useMe } from "../me";
+import { workGroups, workStages, type WorkRow, type WorkStage } from "../lib/worklist";
 import { Icon } from "./Icon";
-import { Dialog, Tabs } from "./ui";
+import { Button, Dialog, Tabs } from "./ui";
 
 /** A deadline this close stands out. */
 const CLOSE_DAYS = 14;
 
 /** What needs doing: one line each, most urgent first. */
-export function WorkList({ groups }: { groups: WorkGroup[] }) {
-  const t = useT();
+export const WorkList = memo(function WorkList({ scope, servers, projects }: { scope: string; servers?: ServerRow[]; projects?: ProjectRow[] }) {
+  const { lang, t } = useI18n();
+  const { canEditServers, canManageProject } = useMe();
+  const { issues, domains, data } = useIssueSources(true, scope);
+  const failed = [issues, domains].filter((query) => query.error);
+  const unavailable = failed.length === 2;
+  const pending = issues.isPending || domains.isPending;
+  const retrying = failed.some((query) => query.isFetching);
+  const groups = workGroups(data, { servers: servers ?? [], projects: projects ?? [], access: { canEditServers, canManageProject }, lang });
   const [picked, setPicked] = useState<WorkStage | null>(null);
   const title = t("Tên miền & SSL cần xử lý", "Domains & SSL to do");
   const stages = workStages(groups);
@@ -37,18 +48,13 @@ export function WorkList({ groups }: { groups: WorkGroup[] }) {
   const rows = filter ? stageRows.filter((row) => typeKey(row) === filter) : stageRows;
   return (
     <>
-      <div className="proj-stat">
+      <div className="proj-stat work-card">
         <div className="proj-stat__head">
           <span>{title}</span>
           <span className="proj-stat__icon"><Icon name="list" size={12} /></span>
         </div>
-        {!stage ? (
-          <div className="flex min-h-11 items-center gap-2">
-            <Icon name="check" size={18} className="flex-none text-ok" />
-            {t("Tên miền & SSL đều ổn", "All domains & SSL are fine")}
-          </div>
-        ) : (
-          <div className="proj-stat__metrics">
+        {stage ? (
+          <div className="proj-stat__metrics work-card__body">
             {names.map(([key, name]) => {
               const count = stages[key].length;
               const tone = !count ? "text-muted" : key === "overdue" || key === "down" ? "text-error" : key === "soon" ? "text-warn" : "";
@@ -74,7 +80,40 @@ export function WorkList({ groups }: { groups: WorkGroup[] }) {
               ) : <div key={key}>{metric}</div>;
             })}
           </div>
+        ) : (
+          <div className="work-card__body flex flex-col justify-center gap-1">
+            {unavailable ? (
+              <>
+                <b className="text-[13px]">{t("Chưa tải được dữ liệu", "Could not load data")}</b>
+                <span className="proj-stat__sub">{loadError(issues.error, domains.error, t)}</span>
+              </>
+            ) : pending ? (
+              <div role="status" className="flex flex-col gap-2">
+                <span className="sr-only">{t("Đang tải…", "Loading…")}</span>
+                <span className="skeleton w-3/4" aria-hidden="true" />
+                <span className="skeleton w-1/2" aria-hidden="true" />
+              </div>
+            ) : failed.length ? null : (
+              <div className="flex items-center gap-2">
+                <Icon name="check" size={18} className="flex-none text-ok" />
+                {t("Tên miền & SSL đều ổn", "All domains & SSL are fine")}
+              </div>
+            )}
+          </div>
         )}
+        <div className="work-card__notice">
+          <span className="proj-stat__sub" role="status">
+            {unavailable ? t("Thiếu hạn SSL và trạng thái", "SSL dates and status unavailable")
+              : issues.error ? t("Thiếu hạn SSL", "SSL dates unavailable")
+              : domains.error ? t("Thiếu trạng thái và một phần hạn SSL", "Domain status and some SSL dates unavailable")
+              : stage && pending ? t("Đang tải thêm…", "Loading more…") : null}
+          </span>
+          {!!failed.length && (
+            <Button small variant="quiet" disabled={retrying} onClick={() => void Promise.all(failed.map((query) => query.refetch()))}>
+              {t("Thử lại", "Retry")}
+            </Button>
+          )}
+        </div>
       </div>
       {picked && stage && (
         <Dialog title={title} className="work-dialog" wide dirty={false} onClose={close}>
@@ -104,7 +143,7 @@ export function WorkList({ groups }: { groups: WorkGroup[] }) {
       )}
     </>
   );
-}
+});
 
 function Row({ row, stage, onNavigate }: { row: WorkRow; stage: WorkStage; onNavigate: () => void }) {
   const { issue, project, owner, note, days, what, to } = row;
@@ -128,26 +167,10 @@ function Row({ row, stage, onNavigate }: { row: WorkRow; stage: WorkStage; onNav
     : <div className="work-row">{body}</div>;
 }
 
-/** Stands in for the whole page, so nothing below the list moves once it is filled. */
-export function WorkListSkeleton() {
-  const t = useT();
-  return (
-    <div role="status" className="flex flex-col gap-3">
-      <span className="sr-only">{t("Đang tải…", "Loading…")}</span>
-      <div className="proj-stats" aria-hidden="true">
-        {Array.from({ length: 4 }, (_, i) => (
-          <div key={i} className="proj-stat">
-            <div className="proj-stat__head h-6"><span className="skeleton w-1/2" /></div>
-            <div className="flex min-h-11 flex-col justify-around">
-              <span className="skeleton w-3/4" />
-              <span className="skeleton w-1/2" />
-            </div>
-          </div>
-        ))}
-      </div>
-      <div aria-hidden="true" className="panel flex flex-col gap-4 px-5 py-4">
-        {Array.from({ length: 8 }, (_, row) => <span key={row} className="skeleton" style={{ width: `${88 - ((row * 17) % 40)}%` }} />)}
-      </div>
-    </div>
-  );
+function loadError(issuesError: Error | null, domainsError: Error | null, t: ReturnType<typeof useT>) {
+  const codes = [issuesError, domainsError].map((error) => error instanceof ApiError ? error.code : "");
+  if (codes.every((code) => code === "network")) return t("Không kết nối được tới máy chủ.", "Unable to reach the server.");
+  if (codes.every((code) => code === "forbidden")) return t("Bạn không có quyền xem dữ liệu này.", "You don't have permission to view this data.");
+  if (codes.includes("internal")) return t("Hệ thống gặp lỗi. Hãy thử lại sau.", "The system encountered an error. Please try again later.");
+  return t("Hãy thử lại sau.", "Please try again later.");
 }

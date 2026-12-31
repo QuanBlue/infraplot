@@ -5,7 +5,7 @@ import { MemoryRouter } from "react-router";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { attentionIssues, type Issue } from "../api/queries";
 import type { DomainRow, Me, ProjectRow, ServerRow } from "../api/types";
-import { setLang } from "../lib/i18n";
+import { getLang, setLang } from "../lib/i18n";
 import { daysUntil, workGroups, workStages } from "../lib/worklist";
 import { MeContext } from "../me";
 import { Overview } from "./Overview";
@@ -80,25 +80,33 @@ test("each item links to where it is fixed, or to its record for people who cann
   expect(links(viewer)).toMatchObject({ no_ports: "/servers/s1", inactive_contact: "/servers/s1" });
 });
 
-function mount(data: Record<string, unknown>, cached = true) {
+function mount(data: Record<string, unknown>, responses: Record<string, () => Response | Promise<Response>> = {}) {
+  const previousLang = getLang();
   setLang("en");
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const showModal = HTMLDialogElement.prototype.showModal;
   HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   onTestFinished(() => { HTMLDialogElement.prototype.showModal = showModal; });
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
-  vi.stubGlobal("fetch", () => new Promise(() => {}));
-  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
-  if (cached) for (const key of ["issues", "projects", "servers", "completeness", "domains"]) client.setQueryData([key], data[key] ?? []);
+  const fetch = vi.fn(async (url: string, _init?: RequestInit) => {
+    const respond = responses[url.replace("/api/v1/", "")];
+    return respond ? respond() : Response.json([]);
+  });
+  vi.stubGlobal("fetch", fetch);
+  // Use the app's retry budget so the error tests exercise the query-level override.
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: 2 } } });
+  for (const key of ["issues", "projects", "servers", "completeness", "domains"]) {
+    if (!responses[key]) client.setQueryData([key], data[key] ?? []);
+  }
   const box = document.body.appendChild(document.createElement("div"));
   const root = createRoot(box);
   const me = { user: { role: "user" }, permissions: ["projects.view"], owner_projects: ["p1"], bo_projects: [] } as unknown as Me;
   act(() => root.render(
     <QueryClientProvider client={client}><MeContext value={me}><MemoryRouter><Overview /></MemoryRouter></MeContext></QueryClientProvider>,
   ));
-  onTestFinished(() => { act(() => root.unmount()); client.clear(); box.remove(); vi.unstubAllGlobals(); });
+  onTestFinished(() => { act(() => root.unmount()); client.clear(); box.remove(); vi.unstubAllGlobals(); setLang(previousLang); });
   const button = (text: string) => [...box.querySelectorAll("button")].find((el) => el.textContent?.includes(text))!;
-  return { box, button, client, click: (el: HTMLElement) => act(() => el.click()) };
+  return { box, button, fetch, click: (el: HTMLElement) => act(() => el.click()) };
 }
 
 const projects = [project("p1", "Alpha"), project("p2", "Beta"), project("p3", "Gamma")];
@@ -157,21 +165,74 @@ test("paused, disabled and pending checks, registration dates and server issues 
   expect(box.querySelector(".proj-stat button")).toBeNull();
 });
 
-test.each(["domains", "issues"])("%s failure shows retry instead of all clear", async (key) => {
-  const { box, client } = mount({ projects });
-  const query = client.getQueryCache().find({ queryKey: [key] })!;
-  await act(async () => {
-    query.setState({ error: new Error("Unavailable"), status: "error" });
-    await new Promise(resolve => setTimeout(resolve, 10));
-  });
-  expect(box.textContent).toContain("Retry");
-  expect(box.textContent).not.toContain("All domains & SSL are fine");
+const internalError = () => Response.json({
+  code: "internal", message: "Hệ thống gặp lỗi. Hãy thử lại sau.", field: null,
+}, { status: 500 });
+
+test("slow issues leave the server tree and stats usable while the card loads", async () => {
+  let finishIssues!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => { finishIssues = resolve; });
+  const { box, button, click } = mount({ projects, servers: [server("web", "p1")] }, { issues: () => pending });
+  const card = box.querySelector(".work-card")!;
+  expect(card.textContent).toContain("Loading…");
+  expect(card.textContent).not.toContain("All domains & SSL are fine");
+  expect(box.textContent).toContain("Servers in use1");
+  expect(box.textContent).toContain("Projects3");
+  click(button("Expand all"));
+  expect(box.querySelector("table")!.textContent).toContain("web");
+
+  await act(async () => { finishIssues(Response.json([])); });
+  await vi.waitFor(() => expect(card.textContent).toContain("All domains & SSL are fine"));
+  expect(box.querySelector(".work-card")).toBe(card);
 });
 
-test("nothing shows until the list can, so the page does not jump", () => {
-  const { box } = mount({}, false);
-  expect(box.querySelector('[role="status"]')).not.toBeNull();
-  expect(box.querySelector("table")).toBeNull();
+test.each([
+  { source: "issues", notice: "SSL dates unavailable", metric: "Down: 1 item" },
+  { source: "domains", notice: "Domain status", metric: "Cert expired: 1 item" },
+])("keeps available work and retries only $source", async ({ source, notice, metric }) => {
+  let recovered = false;
+  const { box, button, fetch } = mount({
+    projects, domains: [domain("web")], issues: [
+      issue("cert_expiring", "domain", "web", "2020-01-01"),
+      issue("domain_expiring", "domain", "ambiguous", "2020-01-01"),
+    ],
+  }, { [source]: () => recovered ? Response.json([]) : internalError() });
+  const card = box.querySelector(".work-card")!;
+  await act(async () => { await vi.waitFor(() => expect(card.textContent).toContain(notice)); });
+  expect(card.querySelector(`button[aria-label="${metric}"]`)).not.toBeNull();
+  expect(card.textContent).not.toContain("All domains & SSL are fine");
+  expect(fetch.mock.calls).toEqual([[`/api/v1/${source}`, expect.anything()]]);
+
+  recovered = true;
+  await act(async () => { button("Retry").click(); });
+  await vi.waitFor(() => expect(button("Retry")).toBeUndefined());
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([`/api/v1/${source}`, `/api/v1/${source}`]);
+});
+
+test("both failures stay in the to-do card, follow the selected language and recover on retry", async () => {
+  let recovered = false;
+  const respond = () => recovered ? Response.json([]) : internalError();
+  const { box, button, fetch } = mount({ projects }, { issues: respond, domains: respond });
+  const card = box.querySelector(".proj-stats > .proj-stat")!;
+  await act(async () => { await vi.waitFor(() => expect(card.textContent).toContain("Could not load data")); });
+  expect(card.textContent).toContain("The system encountered an error");
+  expect(card.textContent).toContain("SSL dates and status unavailable");
+  expect(card.textContent).not.toContain("Hệ thống gặp lỗi");
+  expect(card.textContent).not.toContain("All domains & SSL are fine");
+  expect(card.contains(button("Retry"))).toBe(true);
+  expect(box.querySelector("table")!.textContent).toContain("Alpha");
+
+  act(() => setLang("vi"));
+  expect(card.textContent).toContain("Chưa tải được dữ liệu");
+  expect(card.textContent).toContain("Hệ thống gặp lỗi");
+  expect(card.textContent).not.toContain("Could not load data");
+
+  recovered = true;
+  await act(async () => { button("Thử lại").click(); });
+  await vi.waitFor(() => expect(card.textContent).toContain("Tên miền & SSL đều ổn"));
+  expect(fetch.mock.calls.map(([url]) => url).sort()).toEqual([
+    "/api/v1/domains", "/api/v1/domains", "/api/v1/issues", "/api/v1/issues",
+  ]);
 });
 
 test("the tree says what is missing, sorts by the most missing, and lists every address", () => {

@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { api } from "../api/client";
-import { useIssues, useProjects, useServers } from "../api/queries";
+import { useProjects, useServers } from "../api/queries";
 import type { AuditEntry, ServerRow } from "../api/types";
 import { CompletenessLabel, useCompletenessScores } from "../components/Completeness";
 import { History } from "../components/History";
@@ -11,37 +11,37 @@ import { Icon } from "../components/Icon";
 import { ProjectIcon } from "../components/ProjectIcon";
 import { ServerAddressCell } from "../components/ServerAddresses";
 import { ServerPanel, ServerStatusLabel, formatStorage, serverRoleIcon } from "../components/ServerPanel";
-import { WorkList, WorkListSkeleton } from "../components/WorkList";
+import { WorkList } from "../components/WorkList";
 import "../components/overview.css";
 import { Button, Empty, Loaded, Tabs } from "../components/ui";
 import { formatBandwidthMbps, sumBandwidthMbps } from "../lib/bandwidth";
 import { matches, number } from "../lib/format";
-import { useI18n, useT } from "../lib/i18n";
+import { useT } from "../lib/i18n";
 import { ENVIRONMENTS } from "../lib/labels";
 import { useProjectScope } from "../lib/store";
-import { workGroups } from "../lib/worklist";
 import { useMe } from "../me";
 
 /** How many servers a project shows before linking to the full list. */
 const PER_PROJECT = 30;
 
 export function Overview() {
-  const { lang, t } = useI18n();
+  const t = useT();
   const navigate = useNavigate();
-  const { canEditServers, canManageProject } = useMe();
+  const { canEditServers } = useMe();
   const canViewHistory = canEditServers();
   const [scope] = useProjectScope();
   const servers = useServers();
   const projects = useProjects();
-  const issues = useIssues(true, scope);
   const scores = useCompletenessScores();
+  const [selectedTab, setTab] = useState("all");
+  const tab = selectedTab === "changes" && !canViewHistory ? "all" : selectedTab;
   const changes = useQuery({
     queryKey: ["changes"],
     queryFn: () => api<AuditEntry[]>("GET", "/changes"),
-    enabled: canViewHistory,
+    // Once fetched, keep the tab count current through the normal invalidation path.
+    enabled: (query) => canViewHistory && (tab === "changes" || query.state.data !== undefined),
+    staleTime: 15_000,
   });
-  const [selectedTab, setTab] = useState("all");
-  const tab = selectedTab === "changes" && !canViewHistory ? "all" : selectedTab;
   const [query, setQuery] = useState("");
   const [opened, setOpened] = useState<Record<string, boolean>>({});
   const [selected, setSelected] = useState("");
@@ -57,13 +57,17 @@ export function Overview() {
   const [storage, storageUnit] = totalDisk > 0 ? formatStorage(totalDisk).split(" ") : ["0", "GB"];
   const [bandwidth, bandwidthUnit] = formatBandwidthMbps(totalBandwidthMbps).split(" ");
   const activeProjectCount = scope ? 1 : (projects.data ?? []).filter((project) => !project.archived).length;
-  const shown = live.filter((server) =>
-    matches(query, server.name, server.ips, server.elastic_ip, server.vmid, server.owner, server.project, server.project_name),
-  );
+  const serversByProject = new Map<string, ServerRow[]>();
+  for (const server of live) {
+    if (!matches(query, server.name, server.ips, server.elastic_ip, server.vmid, server.owner, server.project, server.project_name)) continue;
+    const rows = serversByProject.get(server.project_id);
+    if (rows) rows.push(server);
+    else serversByProject.set(server.project_id, [server]);
+  }
   const filtering = !!query || tab !== "all";
   const groups = (projects.data ?? [])
     .filter((project) => !scope || project.id === scope)
-    .map((project) => ({ project, servers: shown.filter((server) => server.project_id === project.id) }))
+    .map((project) => ({ project, servers: serversByProject.get(project.id) ?? [] }))
     .filter((group) => group.servers.length || (!filtering && !group.project.archived));
   if (byMissing) {
     const missing = (id: string) => scores.data?.[id]?.missing ?? 0;
@@ -72,71 +76,64 @@ export function Overview() {
   const isOpen = (id: string) => opened[id] ?? (!!query || !!scope);
   const setAll = (value: boolean) => setOpened(Object.fromEntries(groups.map((group) => [group.project.id, value])));
   const current = inScope.find((server) => server.id === selected);
-  const work = workGroups(
-    issues.data ?? [],
-    { servers: servers.data ?? [], projects: projects.data ?? [], access: { canEditServers, canManageProject }, lang },
-  );
-
-  // Show everything at once, so the list on top does not push the rest down when it arrives.
-  if (issues.isPending || servers.isPending || projects.isPending) {
-    return <div className="overview min-w-0 flex-[1_1_0]"><WorkListSkeleton /></div>;
-  }
+  const tree = [servers, projects].find((result) => !result.data && result.error)
+    ?? (projects.data ? servers : projects);
 
   return (
     <>
       <div className="overview flex min-w-0 flex-[1_1_0] flex-col gap-3">
         <section className="proj-stats flex-none" aria-label={t("Tổng quan", "Overview")}>
-          <Loaded query={issues}>{() => <WorkList groups={work} />}</Loaded>
-          {servers.data && projects.data && (
-            <>
-              <div className="proj-stat">
-                <div className="proj-stat__head">
-                  <span>{t("Server đang dùng", "Servers in use")}</span>
-                  <span className="proj-stat__icon"><Icon name="server" size={12} /></span>
-                </div>
+          <WorkList scope={scope} servers={servers.data} projects={projects.data} />
+          <div className="proj-stat">
+            <div className="proj-stat__head">
+              <span>{t("Server đang dùng", "Servers in use")}</span>
+              <span className="proj-stat__icon"><Icon name="server" size={12} /></span>
+            </div>
+            {servers.data ? (
+              <>
                 <div className="proj-stat__val">{number(live.length)}</div>
                 <div className="proj-stat__sub">{t(`${number(activeCount)} đang chạy`, `${number(activeCount)} running`)}</div>
+              </>
+            ) : <StatPlaceholder pending={servers.isPending} />}
+          </div>
+          <div className="proj-stat">
+            <div className="proj-stat__head">
+              <span>{t("Tài nguyên", "Compute footprint")}</span>
+              <span className="proj-stat__icon">
+                <Icon name="cpu" size={12} />
+              </span>
+            </div>
+            {servers.data ? <div className="proj-stat__metrics">
+              <div>
+                <span className="proj-stat__val">{number(totalCpu)}</span>
+                <span className="proj-stat__sub">vCPU</span>
               </div>
-              <div className="proj-stat">
-                <div className="proj-stat__head">
-                  <span>{t("Tài nguyên", "Compute footprint")}</span>
-                  <span className="proj-stat__icon">
-                    <Icon name="cpu" size={12} />
+              <div>
+                <span className="proj-stat__val">{number(totalRam)}</span>
+                <span className="proj-stat__sub">GB RAM</span>
+              </div>
+              <div>
+                <span className="proj-stat__val">{storage}</span>
+                <span className="proj-stat__sub">{storageUnit} {t("lưu trữ", "storage")}</span>
+              </div>
+              {totalBandwidthMbps > 0 && (
+                <div title={t("Tổng băng thông", "Total bandwidth")}>
+                  <span className="proj-stat__val">{bandwidth}</span>
+                  <span className="proj-stat__sub">
+                    <span className="sr-only">{t("Băng thông", "Bandwidth")} </span>
+                    {bandwidthUnit}
                   </span>
                 </div>
-                <div className="proj-stat__metrics">
-                  <div>
-                    <span className="proj-stat__val">{number(totalCpu)}</span>
-                    <span className="proj-stat__sub">vCPU</span>
-                  </div>
-                  <div>
-                    <span className="proj-stat__val">{number(totalRam)}</span>
-                    <span className="proj-stat__sub">GB RAM</span>
-                  </div>
-                  <div>
-                    <span className="proj-stat__val">{storage}</span>
-                    <span className="proj-stat__sub">{storageUnit} {t("lưu trữ", "storage")}</span>
-                  </div>
-                  {totalBandwidthMbps > 0 && (
-                    <div title={t("Tổng băng thông", "Total bandwidth")}>
-                      <span className="proj-stat__val">{bandwidth}</span>
-                      <span className="proj-stat__sub">
-                        <span className="sr-only">{t("Băng thông", "Bandwidth")} </span>
-                        {bandwidthUnit}
-                      </span>
-                    </div>
-                  )}
-                </div>
-              </div>
-              <Link className="proj-stat no-underline" to="/projects">
-                <div className="proj-stat__head">
-                  <span>{t("Dự án", "Projects")}</span>
-                  <span className="proj-stat__icon"><Icon name="folder" size={12} /></span>
-                </div>
-                <div className="proj-stat__val">{number(activeProjectCount)}</div>
-              </Link>
-            </>
-          )}
+              )}
+            </div> : <StatPlaceholder pending={servers.isPending} />}
+          </div>
+          <Link className="proj-stat no-underline" to="/projects">
+            <div className="proj-stat__head">
+              <span>{t("Dự án", "Projects")}</span>
+              <span className="proj-stat__icon"><Icon name="folder" size={12} /></span>
+            </div>
+            {projects.data ? <div className="proj-stat__val">{number(activeProjectCount)}</div> : <StatPlaceholder pending={projects.isPending} />}
+          </Link>
         </section>
 
         <div className="panel flex min-w-0 flex-none flex-col gap-3 px-5 pt-3.5 pb-5 max-sm:px-3">
@@ -197,7 +194,7 @@ export function Overview() {
                 {t("Thu hết", "Collapse all")}
               </Button>
             </div>
-            <Loaded query={servers.data && projects.data ? servers : projects.data ? servers : { ...projects, data: undefined }}>
+            <Loaded query={{ data: servers.data && projects.data, error: tree.error, isPending: tree.isPending, refetch: tree.refetch }} skeleton="table">
               {() =>
                 groups.length ? (
                   <div className="table-scroll">
@@ -324,6 +321,13 @@ export function Overview() {
       {current && <ServerPanel key={current.id} server={current} onClose={() => setSelected("")} />}
     </>
   );
+}
+
+function StatPlaceholder({ pending }: { pending: boolean }) {
+  const t = useT();
+  return pending
+    ? <span role="status" className="skeleton my-2 w-1/2"><span className="sr-only">{t("Đang tải…", "Loading…")}</span></span>
+    : <span className="proj-stat__sub">{t("Không tải được", "Unavailable")}</span>;
 }
 
 function ServerLine(props: {

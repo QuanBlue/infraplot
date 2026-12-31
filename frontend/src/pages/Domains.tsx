@@ -502,27 +502,26 @@ export function DomainDetailPanel({
       }
       actions={
         <>
-        <CopyButton small value={address} />
-        {editable && (
-          <Button small onClick={onEdit}>
-            <Icon name="edit" size={13} />
-            {t("Sửa", "Edit")}
-          </Button>
-        )}
-        {editable && (
-          <ActionButton
-            small
-            variant="danger"
-            aria-label={t(`Xóa ${item.name}`, `Delete ${item.name}`)}
-            ask={item.file_count > 0 ? t(`Xóa "${item.name}" cùng toàn bộ file cert đính kèm?`, `Delete "${item.name}" and all attached cert files?`) : undefined}
-            action={async () => {
-              remove({ id: item.id, path: `/domains/${item.id}`, name: item.name });
-              onClose();
-            }}
-          >
-            <Icon name="trash" size={13} />
-          </ActionButton>
-        )}
+          <CopyButton small value={address} />
+          {editable && (
+            <Button small aria-label={t(`Sửa ${item.name}`, `Edit ${item.name}`)} title={t("Sửa", "Edit")} onClick={onEdit}>
+              <Icon name="edit" size={13} />
+            </Button>
+          )}
+          {editable && (
+            <ActionButton
+              small
+              variant="danger"
+              aria-label={t(`Xóa ${item.name}`, `Delete ${item.name}`)}
+              ask={item.file_count > 0 ? t(`Xóa "${item.name}" cùng toàn bộ file cert đính kèm?`, `Delete "${item.name}" and all attached cert files?`) : undefined}
+              action={async () => {
+                remove({ id: item.id, path: `/domains/${item.id}`, name: item.name });
+                onClose();
+              }}
+            >
+              <Icon name="trash" size={13} />
+            </ActionButton>
+          )}
         </>
       }
       onClose={onClose}

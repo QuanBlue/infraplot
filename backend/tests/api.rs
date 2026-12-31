@@ -60,6 +60,34 @@ async fn expired_and_idle_sessions_are_rejected(db: PgPool) {
 }
 
 #[sqlx::test]
+async fn authenticated_reads_only_refresh_an_old_session(db: PgPool) {
+    let app = App::new(db, TwoFactorPolicy::Optional);
+    let cookie = app.admin().await;
+    let last_seen = || {
+        sqlx::query_scalar::<_, chrono::DateTime<chrono::Utc>>("SELECT last_seen_at FROM sessions")
+            .fetch_one(&app.db)
+    };
+    let fresh = last_seen().await.unwrap();
+    app.get(&cookie, "/projects").await.expect(StatusCode::OK);
+    assert_eq!(last_seen().await.unwrap(), fresh);
+
+    let old: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
+        "UPDATE sessions SET last_seen_at=now()-interval '6 minutes' RETURNING last_seen_at",
+    )
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    let (projects, servers) =
+        tokio::join!(app.get(&cookie, "/projects"), app.get(&cookie, "/servers"));
+    projects.expect(StatusCode::OK);
+    servers.expect(StatusCode::OK);
+    let refreshed = last_seen().await.unwrap();
+    assert!(refreshed > old);
+    app.get(&cookie, "/projects").await.expect(StatusCode::OK);
+    assert_eq!(last_seen().await.unwrap(), refreshed);
+}
+
+#[sqlx::test]
 async fn parallel_password_guesses_are_limited(db: PgPool) {
     let app = App::new(db, TwoFactorPolicy::Optional);
     app.admin().await;

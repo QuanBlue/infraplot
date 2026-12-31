@@ -275,7 +275,9 @@ pub(crate) async fn user_contact_ids(
             .fetch_all(db)
             .await?;
     for (id, email) in matches {
-        let email = cipher.decrypt_text(&format!("contacts.email:{id}"), &email)?;
+        let email = cipher.decrypt_text(&format!("contacts.email:{id}"), &email).inspect_err(|_| {
+            tracing::error!(table = "contacts", record_id = %id, "cannot decrypt contact for assignment lookup");
+        })?;
         if email.to_lowercase() == user.email.to_lowercase() {
             ids.push(id);
         }

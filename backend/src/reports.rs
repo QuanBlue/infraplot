@@ -351,18 +351,19 @@ impl Dataset {
                  ) r"
             }
             Self::Issues => {
-                // Keep the original view and authorization predicate. Inactive contact
-                // names need separate IDs to authenticate before concatenation.
+                // Match server_rows: inherited contacts take precedence over legacy server contacts.
+                // The selected contact IDs authenticate the owner and the inactive-contact names.
                 "SELECT to_jsonb(i) || jsonb_build_object(
-                    'owner_id',coalesce(s.owner_id,a.holder_id,v.assignee_contact_id),'bo_id',s.bo_id,
+                    'owner_id',coalesce(o.id,a.holder_id,v.assignee_contact_id),'bo_id',b.id,
                     'owner_user_id',v.assignee_user_id,
                     'owner_inactive',CASE WHEN NOT o.active THEN o.name END,
                     'bo_inactive',CASE WHEN NOT b.active THEN b.name END,'cert_source',c.cert_source)
                  FROM issue_rows i
                  LEFT JOIN servers s ON i.entity='server' AND s.id=i.id
                  LEFT JOIN assets a ON i.entity='asset' AND a.id=i.id
-                 LEFT JOIN contacts o ON o.id=s.owner_id
-                 LEFT JOIN contacts b ON b.id=s.bo_id
+                 LEFT JOIN projects p ON p.id=s.project_id
+                 LEFT JOIN contacts o ON o.id=coalesce(p.owner_id,s.owner_id)
+                 LEFT JOIN contacts b ON b.id=coalesce(p.bo_id,s.bo_id)
                  LEFT JOIN vulnerabilities v ON i.entity='vulnerability' AND v.id=i.id
                  LEFT JOIN domain_rows c ON i.issue='cert_expiring' AND c.id=i.id
                  WHERE CASE WHEN i.entity='asset' THEN $3
@@ -377,13 +378,17 @@ impl Dataset {
             .bind(user.sees_all_projects())
             .bind(user.id)
             .bind(user.can(Permission::AssetsView));
-        let mut db = state.db.acquire().await?;
         if self == Self::Issues {
-            let ids = vulnerabilities::user_contact_ids(&mut db, &state.cipher, user).await?;
-            query = query.bind(user.can_view_all_vulnerabilities()).bind(ids);
+            let can_view_all = user.can_view_all_vulnerabilities();
+            let ids = if can_view_all {
+                Vec::new()
+            } else {
+                let mut db = state.db.acquire().await?;
+                vulnerabilities::user_contact_ids(&mut db, &state.cipher, user).await?
+            };
+            query = query.bind(can_view_all).bind(ids);
         }
-        let raw_rows: Vec<Value> = query.fetch_all(&mut *db).await?;
-        drop(db);
+        let raw_rows: Vec<Value> = query.fetch_all(&state.db).await?;
 
         let mut out: Vec<Map<String, Value>> = Vec::with_capacity(raw_rows.len());
         match self {
@@ -488,18 +493,16 @@ impl Dataset {
                     let bo_id = map.get("bo_id").and_then(Value::as_str).map(str::to_owned);
 
                     if let Some(name) = map.get("name").and_then(Value::as_str) {
-                        let ctx = match entity.as_str() {
-                            "server" => format!("servers.name:{id}"),
-                            "asset" => format!("assets.tag:{id}"),
-                            "vulnerability" => format!("vulnerabilities.title:{id}"),
-                            "domain" => format!("domains.name:{id}"),
-                            _ => String::new(),
+                        let source = match entity.as_str() {
+                            "server" => Some(("servers", "name")),
+                            "asset" => Some(("assets", "tag")),
+                            "vulnerability" => Some(("vulnerabilities", "title")),
+                            "domain" => Some(("domains", "name")),
+                            _ => None,
                         };
-                        if !ctx.is_empty() {
-                            map.insert(
-                                "name".into(),
-                                Value::String(state.cipher.decrypt_text(&ctx, name)?),
-                            );
+                        if let Some((table, column)) = source {
+                            let name = issue_text(state, table, column, &id, name)?;
+                            map.insert("name".into(), Value::String(name));
                         }
                     }
                     if let (Some(pid), Some(proj)) =
@@ -507,24 +510,19 @@ impl Dataset {
                     {
                         map.insert(
                             "project".into(),
-                            Value::String(
-                                state.cipher.decrypt_text(&format!("projects.code:{pid}"), proj)?,
-                            ),
+                            Value::String(issue_text(state, "projects", "code", pid, proj)?),
                         );
                     }
                     if let Some(owner) = map.get("owner").and_then(Value::as_str) {
                         if entity == "domain" {
                             map.insert(
                                 "owner".into(),
-                                Value::String(
-                                    state
-                                        .cipher
-                                        .decrypt_text(&format!("domains.provider:{id}"), owner)?,
-                                ),
+                                Value::String(issue_text(
+                                    state, "domains", "provider", &id, owner,
+                                )?),
                             );
                         } else if let Some(uid) = map.get("owner_user_id").and_then(Value::as_str) {
-                            let name =
-                                state.cipher.decrypt_text(&format!("users.name:{uid}"), owner)?;
+                            let name = issue_text(state, "users", "name", uid, owner)?;
                             map.insert("owner".into(), Value::String(name));
                         } else if let Some(oid) = owner_id.as_deref() {
                             map.insert(
@@ -544,16 +542,12 @@ impl Dataset {
                         if let (Some(oid), Some(o)) =
                             (owner_id.as_deref(), map.get("owner_inactive").and_then(Value::as_str))
                         {
-                            parts.push(
-                                state.cipher.decrypt_text(&format!("contacts.name:{oid}"), o)?,
-                            );
+                            parts.push(issue_text(state, "contacts", "name", oid, o)?);
                         }
                         if let (Some(bid), Some(b)) =
                             (bo_id.as_deref(), map.get("bo_inactive").and_then(Value::as_str))
                         {
-                            parts.push(
-                                state.cipher.decrypt_text(&format!("contacts.name:{bid}"), b)?,
-                            );
+                            parts.push(issue_text(state, "contacts", "name", bid, b)?);
                         }
                         map.insert("detail".into(), Value::String(parts.join(", ")));
                     }
@@ -564,19 +558,28 @@ impl Dataset {
                     map.remove("bo_inactive");
                     out.push(map);
                 }
-                out.sort_by(|a, b| {
-                    let key = |m: &Map<String, Value>| {
-                        (
-                            m.get("issue").and_then(Value::as_str).unwrap_or("").to_owned(),
-                            m.get("name").and_then(Value::as_str).unwrap_or("").to_lowercase(),
-                        )
-                    };
-                    key(a).cmp(&key(b))
+                out.sort_by_cached_key(|m| {
+                    (
+                        m.get("issue").and_then(Value::as_str).unwrap_or("").to_owned(),
+                        m.get("name").and_then(Value::as_str).unwrap_or("").to_lowercase(),
+                    )
                 });
             }
         }
         Ok(out)
     }
+}
+
+fn issue_text(
+    state: &AppState,
+    table: &'static str,
+    column: &'static str,
+    id: &str,
+    stored: &str,
+) -> ApiResult<String> {
+    state.cipher.decrypt_text(&format!("{table}.{column}:{id}"), stored).inspect_err(|_| {
+        tracing::error!(table, column, record_id = id, "cannot decrypt issue field");
+    })
 }
 
 #[derive(Serialize, TS)]
@@ -604,6 +607,7 @@ async fn fields(user: User) -> Json<BTreeMap<Dataset, Vec<ReportField>>> {
     Json(allowed.map(|dataset| (dataset, list(dataset))).collect())
 }
 
+#[tracing::instrument(skip_all, fields(endpoint = "/issues"))]
 async fn issues(user: User, State(state): State<AppState>) -> ApiResult<Json<Vec<Value>>> {
     let rows = Dataset::Issues.rows(&state, &user).await?;
     Ok(Json(rows.into_iter().map(Value::Object).collect()))

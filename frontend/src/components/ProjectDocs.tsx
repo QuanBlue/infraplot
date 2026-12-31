@@ -611,6 +611,11 @@ export function ProjectDocs({ project }: { project: Project }) {
                 }}
                 onEdit={() => setEditorMode({ mode: "edit", detail: detailQuery.data })}
                 onOpenHistory={() => setRevisionsDocId(detailQuery.data.doc.id)}
+                downloading={!!downloading}
+                onDownload={() => {
+                  const row = docs.find((item) => item.id === detailQuery.data.doc.id);
+                  if (row) void downloadAll([row], row.title, folderParts(row.category || "other").length);
+                }}
                 onDelete={() => void handleDeleteDoc(detailQuery.data.doc)}
                 onUploadFile={(file) => void handleAttachFile(detailQuery.data.doc.id, file)}
                 onDeleteFile={handleDeleteFile}
@@ -717,11 +722,7 @@ function DocFolderItem({ folder, level, isOpen, onToggle, selectedId, onSelect, 
   const t = useT();
   const open = isOpen(folder.path);
   const label = level === 0 ? docCategoryLabel(folder.path, t) : folder.name;
-  const download = (docs: ProjectDocRow[], name: string, title: string) => (
-    <Button small variant="quiet" className="!h-7 !min-h-7 flex-none !px-1.5 !text-muted hover:!text-text" disabled={busy} aria-label={title} title={title} onClick={() => onDownload(docs, name, level + 1)}>
-      <Icon name="download" size={13} />
-    </Button>
-  );
+  const downloadLabel = t(`Tải thư mục ${label}`, `Download folder ${label}`);
   return (
     <li>
       <div className="flex items-center rounded-md hover:bg-subtle">
@@ -735,7 +736,9 @@ function DocFolderItem({ folder, level, isOpen, onToggle, selectedId, onSelect, 
           <span className="min-w-0 [overflow-wrap:anywhere]">{label}</span>
           <span className="flex-none text-[11.5px] font-normal tabular-nums text-muted">{folder.count}</span>
         </button>
-        {download(docsWithin(folder), label, t(`Tải thư mục ${label}`, `Download folder ${label}`))}
+        <Button small variant="quiet" className="!h-7 !min-h-7 flex-none !px-1.5 !text-muted hover:!text-text" disabled={busy} aria-label={downloadLabel} title={downloadLabel} onClick={() => onDownload(docsWithin(folder), label, level + 1)}>
+          <Icon name="download" size={13} />
+        </Button>
       </div>
       {open && (
         <ul className="ml-3 flex flex-col gap-0.5 border-l border-border pl-1.5">
@@ -745,7 +748,6 @@ function DocFolderItem({ folder, level, isOpen, onToggle, selectedId, onSelect, 
           {folder.docs.map((doc) => (
             <li key={doc.id} className={`flex items-center rounded-md ${selectedId === doc.id ? "bg-accent-soft/60" : "hover:bg-subtle"}`}>
               <DocTreeItem doc={doc} active={selectedId === doc.id} onSelect={() => onSelect(doc.id)} />
-              {download([doc], doc.title, t(`Tải ${doc.title}`, `Download ${doc.title}`))}
             </li>
           ))}
         </ul>
@@ -854,6 +856,8 @@ function InternalDocReader({
   onRenamed,
   onEdit,
   onOpenHistory,
+  downloading,
+  onDownload,
   onDelete,
   onUploadFile,
   onDeleteFile,
@@ -865,6 +869,8 @@ function InternalDocReader({
   onRenamed: () => void;
   onEdit: () => void;
   onOpenHistory: () => void;
+  downloading: boolean;
+  onDownload: () => void;
   onDelete: () => void;
   onUploadFile: (file: File) => void;
   onDeleteFile: (file: ProjectDocFile) => void;
@@ -893,7 +899,14 @@ function InternalDocReader({
             {doc.tags.map((tag) => <span key={tag}>#{tag}</span>)}
           </div>
         </div>
-        <div className="flex flex-none items-center gap-1.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          {/* A single file already has its own download button below. */}
+          {(files.length > 1 || (!isFile && !!doc.content.trim())) && (
+            <Button small variant="quiet" disabled={downloading} onClick={onDownload}>
+              <Icon name="download" size={13} />
+              {files.length > 1 ? t("Tải tất cả tệp", "Download all files") : t("Tải", "Download")}
+            </Button>
+          )}
           <Button small variant="quiet" onClick={onOpenHistory} title={t(`Lịch sử thông tin (${revision_count})`, `Details history (${revision_count})`)}>
             <Icon name="restore" size={13} />
             {t("Lịch sử", "History")}

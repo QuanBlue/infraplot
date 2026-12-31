@@ -441,6 +441,9 @@ test("documents are grouped by category, and a file is read and edited in place"
   // An uploaded document is one file: it is replaced, never added to or emptied.
   expect(button("Add file")).toBeUndefined();
   expect(button("Replace")).toBeTruthy();
+  // The tree downloads folders; a document is downloaded from its own card.
+  expect(Array.from(box.querySelectorAll('ul[aria-label="Documents by category"] [aria-label^="Download"]')).map((el) => el.getAttribute("aria-label")))
+    .toEqual(["Download folder Runbook", "Download folder Deployment", "Download folder Mạng"]);
   expect(box.querySelector('[aria-label="Delete file"]')).toBeNull();
   act(() => (groups[0] as HTMLElement).click());
   expect(box.textContent).not.toContain("Doc c");

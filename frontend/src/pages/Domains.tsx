@@ -352,29 +352,29 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
                 <div className="table-scroll max-[860px]:max-h-[65dvh] max-[860px]:flex-auto max-[860px]:overflow-auto">
                   <table
                     style={options.style}
-                    className={`table max-sm:[&_td]:!px-1 max-sm:[&_th]:!px-1 max-sm:[&_td]:!text-[12px] ${isDomainTab ? `[--column-room:155px] ${embedded ? "min-w-[1064px]" : "min-w-[1244px]"}` : embedded ? "min-w-[964px]" : "min-w-[1074px]"}${options.className}`}
+                    className={`table max-sm:[&_td]:!px-1 max-sm:[&_th]:!px-1 max-sm:[&_td]:!text-[12px] ${isDomainTab ? `${embedded ? "min-w-[1064px]" : "min-w-[1244px]"}` : embedded ? "min-w-[964px]" : "min-w-[1074px]"}${options.className}`}
                   >
                     <thead>
                       <tr>
                         <SortTh col="name" sort={sort} onSort={toggleSort} className={`col-flex ${isDomainTab ? "" : "w-[28%] max-[1180px]:!w-[185px] max-sm:!w-[110px]"}`}>
                           {isDomainTab ? t("Tên miền", "Domain") : t("Tên chứng chỉ / Bản quyền", "Name")}
                         </SortTh>
-                        {options.show("expires_on") && <SortTh col="expires_on" sort={sort} onSort={toggleSort} className="w-[140px] max-sm:!w-[120px]">{expiryLabel}</SortTh>}
-                        {options.show("status") && <SortTh col="status" sort={sort} onSort={toggleSort} className="w-[166px]">{t("Trạng thái", "Status")}</SortTh>}
+                        {options.show("expires_on") && <SortTh col="expires_on" sort={sort} onSort={toggleSort} className="w-[136px] max-sm:!w-[120px]">{expiryLabel}</SortTh>}
+                        {options.show("status") && <SortTh col="status" sort={sort} onSort={toggleSort} className="w-[166px] max-[1560px]:!w-[102px]">{t("Trạng thái", "Status")}</SortTh>}
                         {options.show("project") && (
-                          <SortTh col="project" sort={sort} onSort={toggleSort} className={isDomainTab ? "w-[196px]" : "w-[106px]"}>{t("Dự án", "Project")}</SortTh>
+                          <SortTh col="project" sort={sort} onSort={toggleSort} className={isDomainTab ? "w-[11%]" : "w-[106px]"}>{t("Dự án", "Project")}</SortTh>
                         )}
                         {options.show("record_type") && (
                           <SortTh col="record_type" sort={sort} onSort={toggleSort} className="w-[84px]">
                             {t("Bản ghi", "Record")}
                           </SortTh>
                         )}
-                        {options.show("target") && <SortTh col="target" sort={sort} onSort={toggleSort} className={isDomainTab ? "w-[156px]" : "col-flex w-[148px]"}>{targetLabel}</SortTh>}
+                        {options.show("target") && <SortTh col="target" sort={sort} onSort={toggleSort} className={isDomainTab ? "w-[132px]" : "col-flex w-[148px]"}>{targetLabel}</SortTh>}
                         {options.show("provider") && <SortTh col="provider" sort={sort} onSort={toggleSort} className="w-[112px]">
                           {t("Nhà cung cấp", "Provider")}
                         </SortTh>}
-                        {options.show("proxied") && <SortTh col="proxied" sort={sort} onSort={toggleSort} className="w-[116px]">Proxy</SortTh>}
-                        {options.show("zero_trust") && <SortTh col="zero_trust" sort={sort} onSort={toggleSort} className="w-[96px]">Zero Trust</SortTh>}
+                        {options.show("proxied") && <SortTh col="proxied" sort={sort} onSort={toggleSort} className="w-[104px]">Proxy</SortTh>}
+                        {options.show("zero_trust") && <SortTh col="zero_trust" sort={sort} onSort={toggleSort} className="w-[106px]">Zero Trust</SortTh>}
                         {options.show(noteColumn) && <SortTh col="note" sort={sort} onSort={toggleSort} className={isDomainTab ? "w-[154px]" : "col-flex"}>
                           {t("Ghi chú", "Note")}
                         </SortTh>}
@@ -399,7 +399,9 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
                             </span> : item.name}
                           </th>
                           {options.show("expires_on") && <td>
-                            <ExpiryBadge expiresOn={expiryDate(item)} license={item.kind === "license"} />
+                            <span className="flex items-center">
+                              <ExpiryBadge expiresOn={expiryDate(item)} license={item.kind === "license"} />
+                            </span>
                           </td>}
                           {options.show("status") && <td><HealthCell item={item} /></td>}
                           {options.show("project") && (

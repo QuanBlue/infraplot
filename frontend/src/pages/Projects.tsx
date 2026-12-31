@@ -323,14 +323,14 @@ export function Projects() {
         <h1 className="flex-1 whitespace-nowrap">{t("Dự án", "Projects")}</h1>
         {view !== "trash" && options.menu}
         <SearchInput
-          className="!w-auto min-w-[160px] max-w-[220px] flex-[1_1_160px]"
+          className="!w-auto min-w-[130px] max-w-[220px] flex-[1_1_130px]"
           aria-label={t("Lọc dự án", "Filter projects")}
           placeholder={t("Tên, mã, nhóm hoặc owner", "Name, code, group, or owner")}
           value={query}
           onSearch={(q) => state.update({ q })}
         />
         {view !== "trash" && categories.length > 0 && (
-          <div className="w-[180px] max-sm:w-[145px]">
+          <div className="w-[160px] max-sm:w-[145px]">
             <Dropdown
               aria-label={t("Lọc theo nhóm dự án", "Filter by project group")}
               value={categoryFilter}
@@ -373,7 +373,7 @@ export function Projects() {
           </div>
         )}
         {useGroups && (
-          <div className="w-[180px] max-sm:w-[145px]">
+          <div className="w-[140px] max-sm:w-[145px]">
             <Dropdown
               aria-label={t("Sắp xếp dự án", "Sort projects")}
               value={sort ? `${sort.key}:${sort.dir}` : ""}

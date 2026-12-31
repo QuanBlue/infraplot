@@ -443,9 +443,9 @@ test("protocol, proxy and Zero Trust are identifiable in the table and details",
   expect(dns?.querySelector("svg")?.classList.contains("lucide-cloud")).toBe(true);
   expect(dns?.querySelector("svg")?.classList.contains("fill-current")).toBe(false);
   expect(plain!.querySelector("td:last-child")?.textContent).toBe("—");
-  const uptime = secured!.querySelector('[title="Uptime, last 24 hours"]');
-  expect(uptime?.textContent).toBe("24h 100%");
-  expect(uptime?.parentElement?.classList.contains("items-center")).toBe(true);
+  const uptime = secured!.querySelector('[title="Uptime, last 24 hours: 24h 100%"]');
+  expect(uptime?.querySelector("small")?.textContent).toBe("24h 100%");
+  expect(uptime?.classList.contains("items-center")).toBe(true);
   expect(box.querySelector('aside h2 [aria-label="HTTPS"]')).not.toBeNull();
   await act(async () => setLang("vi"));
   expect(plain!.querySelector('[aria-label="HTTP, không mã hóa"]')).not.toBeNull();

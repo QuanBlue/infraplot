@@ -50,7 +50,10 @@ export const WorkList = memo(function WorkList({ scope, servers, projects }: { s
     <>
       <div className="proj-stat work-card">
         <div className="proj-stat__head">
-          <span>{title}</span>
+          <span>
+            {title}
+            {stage && pending && <span className="font-normal" role="status"> · {t("đang tải thêm…", "loading more…")}</span>}
+          </span>
           <span className="proj-stat__icon"><Icon name="list" size={12} /></span>
         </div>
         {stage ? (
@@ -101,19 +104,18 @@ export const WorkList = memo(function WorkList({ scope, servers, projects }: { s
             )}
           </div>
         )}
-        <div className="work-card__notice">
-          <span className="proj-stat__sub" role="status">
-            {unavailable ? t("Thiếu hạn SSL và trạng thái", "SSL dates and status unavailable")
-              : issues.error ? t("Thiếu hạn SSL", "SSL dates unavailable")
-              : domains.error ? t("Thiếu trạng thái và một phần hạn SSL", "Domain status and some SSL dates unavailable")
-              : stage && pending ? t("Đang tải thêm…", "Loading more…") : null}
-          </span>
-          {!!failed.length && (
+        {!!failed.length && (
+          <div className="work-card__notice">
+            <span className="proj-stat__sub" role="status">
+              {unavailable ? t("Thiếu hạn SSL và trạng thái", "SSL dates and status unavailable")
+                : issues.error ? t("Thiếu hạn SSL", "SSL dates unavailable")
+                : t("Thiếu trạng thái và một phần hạn SSL", "Domain status and some SSL dates unavailable")}
+            </span>
             <Button small variant="quiet" disabled={retrying} onClick={() => void Promise.all(failed.map((query) => query.refetch()))}>
               {t("Thử lại", "Retry")}
             </Button>
-          )}
-        </div>
+          </div>
+        )}
       </div>
       {picked && stage && (
         <Dialog title={title} className="work-dialog" wide dirty={false} onClose={close}>

@@ -107,12 +107,11 @@
   }
 }
 
-/* Keep the same space for loading, metrics and a two-line status at each width. */
+/* Loading and metrics take the same space. The notice only appears after a failure. */
 .work-card .work-card__body {
-  min-height: 58px;
+  min-height: 44px;
 }
 .work-card__notice {
-  min-height: 32px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -120,14 +119,4 @@
 }
 .work-card__notice .btn {
   flex: none;
-}
-@media (max-width: 760px) {
-  .work-card__notice {
-    min-height: 40px;
-  }
-}
-@container (width < 280px) {
-  .work-card__notice {
-    min-height: 48px;
-  }
 }

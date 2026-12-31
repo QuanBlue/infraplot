@@ -696,10 +696,7 @@ mod tests {
                 .bind(id(&row)).execute(&db).await.unwrap();
         }
         // The registration date of the domain record must not cause a reminder.
-        sqlx::query("UPDATE domains SET expires_on=current_date+5")
-            .execute(&db)
-            .await
-            .unwrap();
+        sqlx::query("UPDATE domains SET expires_on=current_date+5").execute(&db).await.unwrap();
         for _ in 0..3 {
             round().await.unwrap();
         }

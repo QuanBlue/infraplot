@@ -44,7 +44,7 @@ InfraPlot organizes day-to-day infrastructure operations into three clear areas 
 
 - **Reports**: Custom report builder with column picker, multi-condition filters (`Filter rows where`), saved templates, and Excel/CSV export.
 - **Catalogs**: Manage reusable environments, server roles, OS images, locations, and vendors.
-- **Users & RBAC**: Manage Super Admins, Admins, Project Admins, Members, API tokens (read-only, IP-restricted, rate-limited), and permission groups.
+- **Users & RBAC**: Manage Super Admins, Admins, Project Admins, Members, API tokens (read-only, IP-restricted, rate-limited), and permission groups. Super Admins can view the app as another account (view-only, recorded in the audit log) to check what it may see.
 - **System Settings**:
   - **Audit Log**: Immutable append-only history of every create/update/delete/reveal event.
   - **Backups**: Encrypted nightly backups with integrity verification and one-command restore.

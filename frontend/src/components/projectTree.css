@@ -1,8 +1,8 @@
 .project-tree {
-  /* The trunk drops from the parent's folder; a child starts to the right of the parent's own icon. */
-  --tree-indent: 62px;
+  /* The trunk drops from the parent's folder; a child's icon starts level with the parent's name. */
+  --tree-indent: 86px;
   --tree-trunk: 36px;
-  --tree-elbow: 56px;
+  --tree-elbow: 80px;
   min-width: 0;
   font-size: 13px;
 }
@@ -204,6 +204,11 @@
 }
 
 @container project-list (width < 540px) {
+  .project-tree-row--child {
+    --tree-indent: 66px;
+    --tree-elbow: 60px;
+  }
+
   .project-tree-row {
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 3px 6px;
@@ -317,6 +322,11 @@
 }
 
 @container (width < 760px) {
+  .project-tree-table {
+    --tree-indent: 66px;
+    --tree-elbow: 60px;
+  }
+
   .project-tree-table :is(tbody, tr) {
     display: block;
   }

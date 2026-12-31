@@ -412,6 +412,11 @@ test("documents are grouped by category, and a file is read and edited in place"
   const { box, render, fetchMock } = setup(async (url, init) => {
     if (url.endsWith("/wikihub")) return Response.json({ configured: false });
     if (url === `/api/v1/projects/${sampleProject.id}/docs`) return Response.json(rows);
+    if (init?.method === "PATCH") {
+      const input = JSON.parse(String(init.body));
+      expect(input).toMatchObject({ version: 1, category: "Mạng", kind: "file", restricted: false });
+      rows[0] = { ...rows[0]!, title: input.title, version: 2 };
+    }
     if (url.startsWith("/api/v1/docs/")) return Response.json({ doc: { ...rows[0], content: "" }, files: [saved], revision_count: 1 });
     if (init?.method === "PUT") {
       if (conflict) return Response.json({ code: "stale", message: "", field: null }, { status: 409 });
@@ -423,8 +428,12 @@ test("documents are grouped by category, and a file is read and edited in place"
   });
   const button = (text: string) => Array.from(box.querySelectorAll("button")).find((el) => el.textContent === text);
   render(<ProjectDocs project={sampleProject} />, ownerMe);
+  await vi.waitFor(() => expect(box.textContent).toContain("notes.txt"));
+  // Nothing is downloaded until the reader asks for it.
+  expect(fetchMock.mock.calls.some(([url]) => url.includes("/doc-files/"))).toBe(false);
+  act(() => button("View")!.click());
   await vi.waitFor(() => expect(box.querySelector("pre")?.textContent).toBe("one\ntwo"));
-  const groups = Array.from(box.querySelectorAll("[aria-expanded]"));
+  const groups = Array.from(box.querySelectorAll("ul[aria-label] [aria-expanded]"));
   expect(groups.map((el) => el.textContent)).toEqual(["Runbook1", "Deployment1", "Mạng1"]);
   act(() => (groups[0] as HTMLElement).click());
   expect(box.textContent).not.toContain("Doc c");
@@ -447,7 +456,20 @@ test("documents are grouped by category, and a file is read and edited in place"
   expect(body).toBe("one\r\nthree");
   expect(button("Versions")).toBeTruthy();
 
+  act(() => button("Close")!.click());
+  expect(box.querySelector("pre")).toBeNull();
+
+  act(() => box.querySelector<HTMLButtonElement>('[aria-label="Rename document"]')!.click());
+  const name = box.querySelector<HTMLInputElement>('[aria-label="Document title"]')!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "New name");
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  act(() => button("Save name")!.click());
+  await vi.waitFor(() => expect(box.querySelectorAll("h2")[1]?.textContent).toBe("New name"));
+
   render(<ProjectDocs project={sampleProject} />, memberMe);
+  expect(box.querySelector('[aria-label="Rename document"]')).toBeNull();
   expect(button("Quick edit")).toBeUndefined();
   expect(button("Add file")).toBeUndefined();
 });

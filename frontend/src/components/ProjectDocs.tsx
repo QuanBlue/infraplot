@@ -586,6 +586,10 @@ export function ProjectDocs({ project }: { project: Project }) {
                 canEdit={canEdit}
                 uploadingFile={uploadingFile}
                 leave={leaveFiles}
+                onRenamed={() => {
+                  void client.invalidateQueries({ queryKey: ["project-doc-detail", detailQuery.data?.doc.id] });
+                  void client.invalidateQueries({ queryKey: ["project-docs", project.id] });
+                }}
                 onEdit={() => setEditorMode({ mode: "edit", detail: detailQuery.data })}
                 onOpenHistory={() => setRevisionsDocId(detailQuery.data.doc.id)}
                 onDelete={() => void handleDeleteDoc(detailQuery.data.doc)}
@@ -699,11 +703,74 @@ function DocTreeItem({ doc, active, onSelect }: { doc: ProjectDocRow; active: bo
   );
 }
 
+function DocTitle({ doc, canEdit, onRenamed }: { doc: ProjectDocDetail["doc"]; canEdit: boolean; onRenamed: () => void }) {
+  const t = useT();
+  const client = useQueryClient();
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const close = () => {
+    setDraft(null);
+    setError(null);
+  };
+  const save = async () => {
+    const title = draft?.trim() ?? "";
+    if (!title || saving) return;
+    if (title === doc.title) return close();
+    setSaving(true);
+    setError(null);
+    try {
+      const { category, tags, kind, content, status, pinned, restricted, version } = doc;
+      const updated = await api<ProjectDocDetail>("PATCH", `/docs/${doc.id}`, {
+        title, category, tags, kind, content, status, pinned, restricted, version, summary: t("Đổi tên tài liệu", "Renamed"),
+      });
+      client.setQueryData(["project-doc-detail", doc.id], updated);
+      onRenamed();
+      close();
+    } catch (failure) {
+      setError(failure);
+    } finally {
+      setSaving(false);
+    }
+  };
+  if (draft === null) {
+    return (
+      <div className="flex items-start gap-1">
+        <h2 className="!text-[16px] !leading-6 [overflow-wrap:anywhere]">{doc.title}</h2>
+        {canEdit && (
+          <Button small variant="quiet" className="!h-6 !min-h-6 flex-none !px-1.5" aria-label={t("Đổi tên tài liệu", "Rename document")} title={t("Đổi tên", "Rename")} onClick={() => setDraft(doc.title)}>
+            <Icon name="edit" size={13} />
+          </Button>
+        )}
+      </div>
+    );
+  }
+  return (
+    <form className="flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <input
+          autoFocus
+          className="input !h-8 min-w-0 flex-1 basis-[220px] !text-[14px]"
+          aria-label={t("Tên tài liệu", "Document title")}
+          maxLength={200}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Escape") close(); }}
+        />
+        <Button small type="submit" variant="primary" disabled={saving || !draft.trim()}>{saving ? t("Đang lưu…", "Saving…") : t("Lưu tên", "Save name")}</Button>
+        <Button small type="button" disabled={saving} onClick={close}>{t("Hủy", "Cancel")}</Button>
+      </div>
+      <ErrorMessage error={error} />
+    </form>
+  );
+}
+
 function InternalDocReader({
   detail,
   canEdit,
   uploadingFile,
   leave,
+  onRenamed,
   onEdit,
   onOpenHistory,
   onDelete,
@@ -714,6 +781,7 @@ function InternalDocReader({
   canEdit: boolean;
   uploadingFile: boolean;
   leave: React.RefObject<((action: () => void) => void) | null>;
+  onRenamed: () => void;
   onEdit: () => void;
   onOpenHistory: () => void;
   onDelete: () => void;
@@ -729,7 +797,7 @@ function InternalDocReader({
     <div className="flex min-w-0 flex-col">
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 px-4 py-3">
         <div className="min-w-0 flex-1 basis-[280px]">
-          <h2 className="!text-[16px] !leading-6 [overflow-wrap:anywhere]">{doc.title}</h2>
+          <DocTitle doc={doc} canEdit={canEdit} onRenamed={onRenamed} />
           <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] text-muted">
             <Status tone={statusTone}>{statusLabel}</Status>
             <span>{docCategoryLabel(doc.category, t)}</span>

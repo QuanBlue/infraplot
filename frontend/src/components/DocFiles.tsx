@@ -387,7 +387,7 @@ function VersionsDialog({ file, canEdit, busy, onRestore, onClose }: {
   );
 }
 
-/** The files of a document, with the chosen one open for reading and quick edits. */
+/** The files of a document. One is downloaded and shown only when the reader asks for it. */
 export function DocFiles({ docId, files, canEdit, uploading, accept, onUpload, onDelete, leave }: {
   docId: string;
   files: ProjectDocFile[];
@@ -416,7 +416,7 @@ export function DocFiles({ docId, files, canEdit, uploading, accept, onUpload, o
   const output = useRef<(() => Promise<BlobPart>) | null>(null);
   const markDirty = useRef(() => setDirty(true)).current;
 
-  const file = draft ?? files.find((item) => item.id === chosen) ?? files[0];
+  const file = draft ?? files.find((item) => item.id === chosen);
   const drawn = file && kept?.id === file.id && kept.to === file.version ? kept.from : file?.version ?? 0;
   const view = file ? fileView(file) : "none";
   const needsData = view === "word" || view === "excel" || view === "markdown" || view === "text";
@@ -492,7 +492,7 @@ export function DocFiles({ docId, files, canEdit, uploading, accept, onUpload, o
     leave.current = guard;
     return () => { leave.current = null; };
   });
-  const choose = (id: string) => guard(() => {
+  const choose = (id: string | null) => guard(() => {
     stopEditing();
     setChosen(id);
   });
@@ -518,47 +518,61 @@ export function DocFiles({ docId, files, canEdit, uploading, accept, onUpload, o
     </>
   );
 
-  if (!file) {
-    return canEdit ? (
-      <div className="flex items-center justify-between gap-2 border-t border-border px-4 py-2.5 text-[12.5px] text-muted">
-        {t("Chưa có tệp nào", "No files yet")}
-        {attach}
-      </div>
-    ) : null;
-  }
-
   const viewer = { editing, onDirty: markDirty, output };
-  const viewKey = `${file.id}:${drawn}:${round}`;
+  const viewKey = `${file?.id}:${drawn}:${round}`;
   return (
     <div className="flex min-w-0 flex-col border-t border-border">
-      <div className="flex items-end gap-1 border-b border-border bg-subtle/50 px-3 pt-2">
-        <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto" role="group" aria-label={t("Tệp đính kèm", "Attachments")}>
-          {files.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              aria-pressed={item.id === file.id}
-              title={item.name}
-              onClick={() => { if (item.id !== file.id) choose(item.id); }}
-              className={`-mb-px flex max-w-[300px] min-w-0 flex-none cursor-pointer items-center gap-1.5 rounded-t-md border px-3 py-1.5 text-[12.5px] ${
-                item.id === file.id ? "border-border border-b-surface bg-surface font-semibold text-text" : "border-transparent bg-transparent text-muted hover:text-text"
-              }`}
-            >
-              <Icon name={fileIcon(item)} size={13} className="flex-none" />
-              <span className="truncate">{item.name}</span>
-            </button>
-          ))}
-        </div>
-        <div className="flex-none pb-1.5">{attach}</div>
+      <div className="flex items-center justify-between gap-2 px-4 pt-2.5 pb-1">
+        <h3 className="text-[13px] font-semibold text-text">
+          {t("Tệp", "Files")} <span className="ml-0.5 font-normal text-muted">{files.length}</span>
+        </h3>
+        {attach}
       </div>
+      {files.length === 0 ? (
+        <p className="px-4 pb-3 text-[12.5px] text-muted">{t("Chưa có tệp nào.", "No files yet.")}</p>
+      ) : (
+        <ul className="flex flex-col gap-0.5 px-2 pb-2">
+          {files.map((item) => {
+            const open = item.id === file?.id;
+            return (
+              <li key={item.id} className={`flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md px-2 py-1.5 ${open ? "bg-accent-soft/60" : "hover:bg-subtle/70"}`}>
+                <Icon name={fileIcon(item)} size={16} className="flex-none text-muted" />
+                <div className="min-w-0 flex-1 basis-[200px]">
+                  <div className="text-[13px] font-medium text-text [overflow-wrap:anywhere]">{item.name}</div>
+                  <div className="text-[12px] text-muted [overflow-wrap:anywhere]">{fileSize(item.size)} · {item.uploaded_by} · {ago(item.created_at)}</div>
+                </div>
+                <div className="flex flex-none items-center gap-1.5">
+                  {fileView(item) !== "none" && (
+                    <Button small aria-expanded={open} disabled={saving} onClick={() => choose(open ? null : item.id)}>
+                      <Icon name={open ? "eyeOff" : "eye"} size={13} />
+                      {open ? t("Đóng", "Close") : t("Xem", "View")}
+                    </Button>
+                  )}
+                  <a href={`/api/v1/doc-files/${item.id}`} download={item.name} className="btn btn--small">
+                    <Icon name="download" size={13} />
+                    {t("Tải", "Download")}
+                  </a>
+                  {canEdit && (
+                    <Button small variant="quiet" disabled={open && editing} aria-label={t("Xóa tệp", "Delete file")} title={t("Xóa tệp", "Delete file")} onClick={() => onDelete(item)}>
+                      <Icon name="trash" size={13} />
+                    </Button>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
 
-      <div className="flex min-h-[46px] flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2">
+      {file && <>
+      {(needsData || file.version > 1) && (
+      <div className="flex min-h-[46px] flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-2">
         <span className="min-w-0 text-[12px] text-muted [overflow-wrap:anywhere]">
           {editing
             ? view === "word" ? t("Bấm vào đoạn có viền nét đứt để sửa chữ", "Click a dashed paragraph to change its text")
               : view === "excel" ? t("Bấm vào ô để sửa", "Click a cell to edit it")
                 : t("Đang sửa nội dung tệp", "Editing the file contents")
-            : `${fileSize(file.size)} · ${file.uploaded_by} · ${ago(file.created_at)}`}
+            : file.name}
         </span>
         <div className="flex flex-none items-center gap-1.5">
           {editing ? (
@@ -583,34 +597,20 @@ export function DocFiles({ docId, files, canEdit, uploading, accept, onUpload, o
                   {t("Bản trước", "Versions")}
                 </Button>
               )}
-              <a href={`/api/v1/doc-files/${file.id}`} download={file.name} className="btn btn--small">
-                <Icon name="download" size={13} />
-                {t("Tải", "Download")}
-              </a>
-              {canEdit && (
-                <Button small variant="quiet" aria-label={t("Xóa tệp", "Delete file")} title={t("Xóa tệp", "Delete file")} onClick={() => onDelete(file)}>
-                  <Icon name="trash" size={13} />
-                </Button>
-              )}
             </>
           )}
         </div>
       </div>
+      )}
 
       {error || contents.error ? <div className="px-4 pt-3"><ErrorMessage error={error ?? contents.error} /></div> : null}
 
-      <div className={`max-h-[max(420px,calc(100dvh-170px))] min-w-0 rounded-b-[inherit] bg-subtle/60 ${view === "excel" ? "overflow-hidden" : "overflow-auto"}`}>
+      <div className={`max-h-[max(420px,calc(100dvh-170px))] min-w-0 rounded-b-[inherit] border-t border-border bg-subtle/60 ${view === "excel" ? "overflow-hidden" : "overflow-auto"}`}>
         {view === "pdf" ? (
           <iframe title={file.name} src={`/api/v1/doc-files/${file.id}?inline=true`} className="block h-[max(420px,calc(100dvh-170px))] w-full border-0" />
         ) : view === "image" ? (
           <div className="grid place-items-center p-4">
             <img src={`/api/v1/doc-files/${file.id}?inline=true`} alt={file.name} className="max-w-full" />
-          </div>
-        ) : view === "none" ? (
-          <div className="p-8">
-            <Empty title={t("Chưa xem trực tiếp được loại tệp này", "This file type cannot be shown here")}>
-              {t("Hãy tải tệp xuống để mở bằng PowerPoint.", "Download it to open it in PowerPoint.")}
-            </Empty>
           </div>
         ) : contents.data ? (
           view === "word" ? <WordView key={viewKey} data={contents.data} {...viewer} />
@@ -618,9 +618,10 @@ export function DocFiles({ docId, files, canEdit, uploading, accept, onUpload, o
               : <TextView key={viewKey} data={contents.data} {...viewer} markdown={view === "markdown"} />
         ) : contents.error ? null : <div className="p-6"><Loading /></div>}
       </div>
+      </>}
 
       {modal}
-      {versionsOpen && (
+      {file && versionsOpen && (
         <VersionsDialog file={file} canEdit={canEdit} busy={saving} onRestore={(version) => void restore(version)} onClose={() => setVersionsOpen(false)} />
       )}
     </div>

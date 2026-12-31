@@ -334,7 +334,7 @@ mod tests {
                 &admin,
                 "POST",
                 "/domains",
-                json!({"kind":"domain","name":"example.org",
+                json!({"kind":"ssl","name":"example.org",
             "project_id":id(&project),"expires_on":today}),
             )
             .await
@@ -397,7 +397,7 @@ mod tests {
                     .fetch_one(&db)
                     .await
                     .unwrap();
-            assert_eq!(queued, 2);
+            assert_eq!(queued, 1, "the certificate only, not the vulnerability");
             sqlx::query("UPDATE projects SET deleted_at=now() WHERE id=$1::text::uuid")
                 .bind(id(&project))
                 .execute(&db)
@@ -409,7 +409,7 @@ mod tests {
             let skipped:i64 = sqlx::query_scalar(
                 "SELECT count(*) FROM webhook_deliveries WHERE finished AND delivered_at IS NULL AND attempts=0")
                 .fetch_one(&db).await.unwrap();
-            assert_eq!(skipped, 2);
+            assert_eq!(skipped, 1);
         };
         webhook::RECEIVER.scope(addr, scenario).await;
         server.abort();
@@ -454,7 +454,7 @@ mod tests {
             &admin,
             "POST",
             "/domains",
-            json!({"kind":"domain","name":"retry.example.org","expires_on":today}),
+            json!({"kind":"ssl","name":"retry.example.org","expires_on":today}),
         )
         .await
         .expect(StatusCode::CREATED);

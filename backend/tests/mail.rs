@@ -254,9 +254,8 @@ async fn events_check_current_access_match_contacts_and_deduplicate_deadlines(db
     assert!(!logs.iter().any(
         |l| l["recipient"] == "inactive@example.org" || l["recipient"] == "removed@example.org"
     ));
-    for kind in
-        ["vulnerability", "sla_soon", "domain_soon", "handover", "warranty_soon", "project_role"]
-    {
+    assert!(!logs.iter().any(|l| l["kind"] == "sla_soon" || l["kind"] == "warranty_soon"));
+    for kind in ["vulnerability", "domain_soon", "handover", "project_role"] {
         assert_eq!(
             logs.iter()
                 .filter(|l| l["recipient"] == "staff@example.org" && l["kind"] == kind)
@@ -282,7 +281,7 @@ async fn events_check_current_access_match_contacts_and_deduplicate_deadlines(db
             .fetch_one(&app.db)
             .await
             .unwrap();
-    assert_eq!(count, 3);
+    assert_eq!(count, 1, "only the certificate has a reminder");
 }
 
 #[sqlx::test]

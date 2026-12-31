@@ -89,9 +89,9 @@ The worker checks active accounts and current access at delivery time. It matche
 | Account request | Active administrators with inbox access |
 | Project membership added or changed | The affected member |
 | Project membership removed | Current project owners, Project Admins and Super Admins |
-| Vulnerability created, updated or commented on, SLA and risk acceptance deadlines | Assignee, watchers, authorized reporter and project team |
-| Domain and SSL deadlines | Project team, falling back to Project Admins and Super Admins |
-| Device handover or warranty deadline | Current holder, Office Admins and Super Admins |
+| Vulnerability created, updated or commented on | Assignee, watchers, authorized reporter and project team |
+| SSL/TLS certificate deadlines, monitored domain down or recovered | Project team, falling back to Project Admins and Super Admins |
+| Device handover | Current holder, Office Admins and Super Admins |
 | Device returned | Office Admins and Super Admins |
 
-The project team includes Owner and both BO roles, plus the project's listed owner, PM and BO contacts with project access. The worker checks for committed events every two seconds and scans deadlines every minute using Vietnam local dates. It schedules one reminder inside the configured warning window and one at expiry, catching up through the following day. Set warranty and domain thresholds under **Alerts** and vulnerability thresholds under **Vulnerability SLA**. Failed event deliveries get up to three attempts. Passwords and OTPs are sent immediately and never queued.
+The project team includes Owner and both BO roles, plus the project's listed owner, PM and BO contacts with project access. The worker checks for committed events every two seconds and scans deadlines every minute using Vietnam local dates. It schedules one reminder inside the configured warning window and one at expiry, catching up through the following day. Only SSL/TLS certificates have reminders; domain registration, device warranty and vulnerability SLA dates do not. Set the threshold under **Alerts**. Failed event deliveries get up to three attempts. Passwords and OTPs are sent immediately and never queued.

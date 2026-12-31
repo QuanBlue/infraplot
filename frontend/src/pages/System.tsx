@@ -1341,7 +1341,7 @@ function AlertSettingsTab() {
                   <span>{t("Bật kênh nội bộ cũ (độc lập với tab Email)", "Enable legacy channels (separate from Email)")}</span>
                 </label>
                 <div className="form-field max-w-[220px]">
-                  <label htmlFor="warn-days">{t("Nhắc hạn email trước (ngày)", "Email reminder lead time (days)")}</label>
+                  <label htmlFor="warn-days">{t("Nhắc hạn SSL trước (ngày)", "SSL reminder lead time (days)")}</label>
                   <input
                     id="warn-days"
                     type="number"
@@ -1359,7 +1359,7 @@ function AlertSettingsTab() {
               <div className="profile-card__head">
                 <div>
                   <h2>{t("Webhook nội bộ", "Internal Webhook")}</h2>
-                  <p>{t("Gửi JSON khi tên miền, SSL, bảo hành hoặc SLA lỗ hổng sắp đến hạn và đến hạn. Webhook cũng báo khi tên miền đang được giám sát gặp sự cố, hoạt động lại hoặc đổi chứng chỉ. Khi bật Webhook, nút kiểm tra gửi sự kiện thử đến URL đã lưu.", "Post JSON when domains, SSL certificates, warranties or vulnerability SLAs are due soon or due. It also reports when a monitored domain goes down, recovers or changes its certificate. With Webhook enabled, Test sends a test event to the saved URL.")}</p>
+                  <p>{t("Gửi JSON khi chứng chỉ SSL sắp hết hạn và hết hạn. Webhook cũng báo khi tên miền đang được giám sát gặp sự cố, hoạt động lại hoặc đổi chứng chỉ. Khi bật Webhook, nút kiểm tra gửi sự kiện thử đến URL đã lưu.", "Post JSON when an SSL certificate is about to expire or expires. It also reports when a monitored domain goes down, recovers or changes its certificate. With Webhook enabled, Test sends a test event to the saved URL.")}</p>
                 </div>
               </div>
               <div className="profile-card__body flex flex-col gap-3">

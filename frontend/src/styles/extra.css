@@ -448,8 +448,8 @@
   }
   .app--shell .sidebar .nav-link {
     width: 38px;
-    height: 36px;
-    border-radius: var(--radius-md);
+    height: 38px;
+    border-radius: 50%;
     border: 1px solid transparent;
     color: var(--side-muted);
     transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
@@ -478,7 +478,7 @@
     width: 26px;
     height: 26px;
     padding: 5px;
-    border-radius: var(--radius-sm);
+    border-radius: 50%;
     border: 1px solid transparent;
     background: rgba(0, 0, 0, 0.14);
     transition: border-color 0.14s ease, background-color 0.14s ease;

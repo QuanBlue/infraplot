@@ -119,7 +119,7 @@ Ví dụ nội dung POST (`Content-Type: application/json`):
 }
 ```
 
-`kind` gồm `domain` (hạn đăng ký tên miền hoặc hạn bản ghi SSL), `cert` (chứng chỉ TLS của một bản ghi tên miền, tách riêng với hạn đăng ký), `warranty` (bảo hành thiết bị) hoặc `sla` (SLA lỗ hổng), kèm hậu tố `_soon` hoặc `_due`. `record.type` là `domain`, `ssl`, `asset` hoặc `vulnerability`. Tên thiết bị và lỗ hổng dùng mã định danh. `project_id` là UUID hoặc `null`. `link` là `null` nếu không có URL ứng dụng từ hộp thư gửi mặc định.
+`kind` gồm `domain` (hạn chứng chỉ của bản ghi SSL) hoặc `cert` (chứng chỉ TLS của một bản ghi tên miền), kèm hậu tố `_soon` hoặc `_due`. `record.type` là `ssl` hoặc `domain`. InfraPlot không nhắc hạn đăng ký tên miền, bảo hành thiết bị và SLA lỗ hổng qua Webhook hay email. `project_id` là UUID hoặc `null`. `link` là `null` nếu không có URL ứng dụng từ hộp thư gửi mặc định.
 
 Máy nhận cần trả HTTP 2xx trong 10 giây. InfraPlot không theo chuyển hướng và thử tối đa 8 lần trong khoảng 24 giờ nếu cảnh báo còn hiệu lực. Để tránh xử lý trùng nếu phản hồi bị mất, dùng `event_id` làm khóa khi trường này khác `null`; nếu là `null` thì dùng bộ ba `kind`, `record.id`, `deadline`.
 
@@ -164,6 +164,6 @@ Thông báo sự cố được gửi sau khoảng 2 phút. Nếu từ 5 tên mi�
 
 Không gửi sự kiện cũ hơn 24 giờ, sự kiện của dự án trong thùng rác hoặc của bản ghi đã tắt hay tạm dừng giám sát. Thông báo hoạt động lại chỉ gửi khi thông báo sự cố đã gửi được.
 
-Email cũng nhận thông báo sự cố và hoạt động lại (không gồm `cert_changed`) nếu có hộp thư gửi mặc định, với cùng người nhận như email nhắc hạn tên miền. Email không phụ thuộc công tắc cảnh báo của Webhook.
+Email cũng nhận thông báo sự cố và hoạt động lại (không gồm `cert_changed`) nếu có hộp thư gửi mặc định, với cùng người nhận như email nhắc hạn chứng chỉ. Email không phụ thuộc công tắc cảnh báo của Webhook.
 
 Máy nhận HTTPS cần chứng chỉ do CA công cộng cấp. Chứng chỉ do CA nội bộ cấp sẽ gây lỗi TLS.

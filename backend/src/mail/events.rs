@@ -695,7 +695,8 @@ mod tests {
                          VALUES(gen_random_uuid(),$1::text::uuid,'x',1,'x','x',true,current_date+5)")
                 .bind(id(&row)).execute(&db).await.unwrap();
         }
-        sqlx::query("UPDATE domains SET expires_on=current_date+5 WHERE kind='ssl'")
+        // The registration date of the domain record must not cause a reminder.
+        sqlx::query("UPDATE domains SET expires_on=current_date+5")
             .execute(&db)
             .await
             .unwrap();

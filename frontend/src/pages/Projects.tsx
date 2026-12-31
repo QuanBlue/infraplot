@@ -10,6 +10,7 @@ import { CompletenessLabel, useCompletenessScores } from "../components/Complete
 import { Icon } from "../components/Icon";
 import { Picker } from "../components/Picker";
 import { ProjectIcon } from "../components/ProjectIcon";
+import { TreeAvatar, TreeBranch, TreeCount, TreeToggle } from "../components/ProjectTree";
 import { SearchInput } from "../components/SearchInput";
 import { toast } from "../components/toast";
 import { Button, Dialog, Dropdown, Empty, ErrorMessage, Field, Form, IconButton, Loaded, Pagination, Panel, SortTh, Status, TextField, usePagination, useSort } from "../components/ui";
@@ -93,7 +94,7 @@ export function Projects() {
     const map = new Map<string, { key: string; label: string; uncategorized: boolean; items: ProjectRow[] }>();
     for (const p of sorted) {
       const cat = p.category?.trim() || "";
-      const key = cat || "__none__";
+      const key = cat;
       const existing = map.get(key);
       if (existing) existing.items.push(p);
       else {
@@ -124,15 +125,118 @@ export function Projects() {
 
   const useGroups = view !== "trash" && groupByCategory && categories.length > 0 && !categoryFilter;
 
-  const options = useTableOptions("projects", {
-    code: t("Mã", "Code"), ...(!useGroups ? { category: t("Nhóm", "Group") } : {}),
+  const sortColumns = {
+    name: t("Dự án", "Project"), code: t("Mã", "Code"), category: t("Nhóm", "Group"),
     servers: "Servers", domains: t("Tên miền", "Domains"), owner: "Owner", bo: "BO",
-    maps: t("Server map", "Server maps"),
-    // Archived projects are not checked.
-    ...(!archived ? { completeness: t("Thông tin", "Details") } : {}),
+    maps: t("Server map", "Server maps"), completeness: t("Thông tin", "Details"),
     updated_at: t("Cập nhật", "Updated"),
+  };
+  const options = useTableOptions("projects", {
+    code: sortColumns.code, ...(!useGroups ? { category: sortColumns.category } : {}),
+    servers: sortColumns.servers, domains: sortColumns.domains, owner: sortColumns.owner, bo: sortColumns.bo,
+    maps: sortColumns.maps,
+    // Archived projects are not checked.
+    ...(!archived ? { completeness: sortColumns.completeness } : {}),
+    updated_at: sortColumns.updated_at,
   }, state);
-  const renderProjectRow = (project: ProjectRow, showCategoryCol: boolean) => (
+  const showTreeActions = editable || found.some((project) => canManageProject(project.id));
+  const renderCounts = (servers: number, domains: number, projects?: number) => (
+    <div className="project-tree-counts">
+      {projects === undefined ? <span aria-hidden="true" /> : (
+        <TreeCount icon="folder" value={projects} label={t(`${projects} dự án`, `${projects} ${projects === 1 ? "project" : "projects"}`)} />
+      )}
+      {options.show("servers") && (
+        <TreeCount icon="server" value={servers} label={t(`${servers} server`, `${servers} ${servers === 1 ? "server" : "servers"}`)} />
+      )}
+      {options.show("domains") && (
+        <TreeCount icon="globe" value={domains} label={t(`${domains} tên miền`, `${domains} ${domains === 1 ? "domain" : "domains"}`)} />
+      )}
+    </div>
+  );
+  const renderOwner = (project: ProjectRow) => <>
+    {project.owner ? <ProfileHover contactId={project.owner_id} projectId={project.id} name={project.owner} /> : <Status tone="warn">{t("Chưa có", "Unassigned")}</Status>}
+    {project.pm && <div className="truncate text-[12px] text-muted">PM · <ProfileHover contactId={project.pm_id} projectId={project.id} name={project.pm} /></div>}
+  </>;
+  const renderBo = (project: ProjectRow) => (
+    <div className="flex flex-col gap-1">
+      <div className="flex min-w-0 items-center gap-1.5">
+        <span className="inline-flex w-[62px] flex-none justify-center rounded-md border border-accent/25 bg-accent-soft px-1.5 py-[1px] text-[11px] font-semibold tracking-wide text-accent">
+          {t("Hạ tầng", "Infra")}
+        </span>
+        <span className="min-w-0 truncate">
+          {project.bo ? (
+            <ProfileHover contactId={project.bo_id} projectId={project.id} name={project.bo} />
+          ) : (
+            <Status tone="warn">{t("Chưa có", "Unassigned")}</Status>
+          )}
+        </span>
+      </div>
+      {project.app_bo && (
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="inline-flex w-[62px] flex-none justify-center rounded-md border border-border-strong bg-subtle px-1.5 py-[1px] text-[11px] font-semibold tracking-wide text-text">
+            {t("Ứng dụng", "App")}
+          </span>
+          <span className="min-w-0 truncate">
+            <ProfileHover contactId={project.app_bo_id} projectId={project.id} name={project.app_bo} />
+          </span>
+        </div>
+      )}
+      {project.project_dev && (
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="inline-flex w-[62px] flex-none justify-center rounded-md border border-border bg-subtle px-1.5 py-[1px] text-[11px] font-semibold tracking-wide text-muted">
+            Dev
+          </span>
+          <span className="min-w-0 truncate">
+            <ProfileHover contactId={project.project_dev_id} projectId={project.id} name={project.project_dev} />
+          </span>
+        </div>
+      )}
+      {project.deploy_dev && (
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="inline-flex w-[62px] flex-none justify-center rounded-md border border-border bg-subtle px-1.5 py-[1px] text-[11px] font-semibold tracking-wide text-muted">
+            {t("Triển khai", "Deploy")}
+          </span>
+          <span className="min-w-0 truncate">
+            <ProfileHover contactId={project.deploy_dev_id} projectId={project.id} name={project.deploy_dev} />
+          </span>
+        </div>
+      )}
+    </div>
+  );
+  const renderMaps = (project: ProjectRow) =>
+    project.maps ? (
+      t(`${project.maps} sơ đồ`, `${project.maps} ${project.maps === 1 ? "map" : "maps"}`)
+    ) : (
+      <span className="text-muted">{t("Chưa vẽ", "None")}</span>
+    );
+  const renderDetails = (project: ProjectRow) => (
+    scores.data?.[project.id] && (
+      <Link to={`/projects/${project.id}?missing=1`} className="!no-underline">
+        <CompletenessLabel summary={scores.data[project.id]} />
+      </Link>
+    )
+  );
+  const renderActions = (project: ProjectRow, showCategoryAction: boolean) => (
+    canManageProject(project.id) && (
+      <div className="inline-flex items-center gap-0.5">
+        {showCategoryAction && (
+          <IconButton
+            label={t("Đổi nhóm / phân loại", "Change group / category")}
+            onClick={() => setEditingCategoryProject(project)}
+          >
+            <Icon name="layers" size={13} />
+          </IconButton>
+        )}
+        <IconButton
+          label={t(`Cài đặt ${project.name}`, `${project.name} settings`)}
+          onClick={() => navigate(`/projects/${project.id}?tab=settings`)}
+        >
+          <Icon name="gear" size={14} />
+        </IconButton>
+      </div>
+    )
+  );
+  const renderProjectRow = (project: ProjectRow) => (
     <tr
       key={project.id}
       data-href=""
@@ -152,14 +256,8 @@ export function Projects() {
         </Link>
       </th>
       {options.show("code") && <td className="mono">{project.code}</td>}
-      {options.show("completeness") && <td onClick={(event) => event.stopPropagation()}>
-        {scores.data?.[project.id] && (
-          <Link to={`/projects/${project.id}?missing=1`} className="!no-underline">
-            <CompletenessLabel summary={scores.data[project.id]} />
-          </Link>
-        )}
-      </td>}
-      {options.show("category") && showCategoryCol && (
+      {options.show("completeness") && <td onClick={(event) => event.stopPropagation()}>{renderDetails(project)}</td>}
+      {options.show("category") && (
         <td onClick={(e) => e.stopPropagation()}>
           {canManageProject(project.id) ? (
             <button
@@ -183,89 +281,16 @@ export function Projects() {
       )}
       {options.show("servers") && <td>{project.servers}</td>}
       {options.show("domains") && <td>{project.domains}</td>}
-      {options.show("owner") && <td>
-        {project.owner ? <ProfileHover contactId={project.owner_id} projectId={project.id} name={project.owner} /> : <Status tone="warn">{t("Chưa có", "Unassigned")}</Status>}
-        {project.pm && <div className="truncate text-[12px] text-muted">PM · <ProfileHover contactId={project.pm_id} projectId={project.id} name={project.pm} /></div>}
-      </td>}
-      {options.show("bo") && <td className="leading-snug">
-        <div className="flex flex-col gap-1">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <span className="inline-flex w-[62px] flex-none justify-center rounded-md border border-accent/25 bg-accent-soft px-1.5 py-[1px] text-[11px] font-semibold tracking-wide text-accent">
-              {t("Hạ tầng", "Infra")}
-            </span>
-            <span className="min-w-0 truncate">
-              {project.bo ? (
-                <ProfileHover contactId={project.bo_id} projectId={project.id} name={project.bo} />
-              ) : (
-                <Status tone="warn">{t("Chưa có", "Unassigned")}</Status>
-              )}
-            </span>
-          </div>
-          {project.app_bo && (
-            <div className="flex min-w-0 items-center gap-1.5">
-              <span className="inline-flex w-[62px] flex-none justify-center rounded-md border border-border-strong bg-subtle px-1.5 py-[1px] text-[11px] font-semibold tracking-wide text-text">
-                {t("Ứng dụng", "App")}
-              </span>
-              <span className="min-w-0 truncate">
-                <ProfileHover contactId={project.app_bo_id} projectId={project.id} name={project.app_bo} />
-              </span>
-            </div>
-          )}
-          {project.project_dev && (
-            <div className="flex min-w-0 items-center gap-1.5">
-              <span className="inline-flex w-[62px] flex-none justify-center rounded-md border border-border bg-subtle px-1.5 py-[1px] text-[11px] font-semibold tracking-wide text-muted">
-                Dev
-              </span>
-              <span className="min-w-0 truncate">
-                <ProfileHover contactId={project.project_dev_id} projectId={project.id} name={project.project_dev} />
-              </span>
-            </div>
-          )}
-          {project.deploy_dev && (
-            <div className="flex min-w-0 items-center gap-1.5">
-              <span className="inline-flex w-[62px] flex-none justify-center rounded-md border border-border bg-subtle px-1.5 py-[1px] text-[11px] font-semibold tracking-wide text-muted">
-                {t("Triển khai", "Deploy")}
-              </span>
-              <span className="min-w-0 truncate">
-                <ProfileHover contactId={project.deploy_dev_id} projectId={project.id} name={project.deploy_dev} />
-              </span>
-            </div>
-          )}
-        </div>
-      </td>}
-      {options.show("maps") && <td>
-        {project.maps ? (
-          t(`${project.maps} sơ đồ`, `${project.maps} ${project.maps === 1 ? "map" : "maps"}`)
-        ) : (
-          <span className="text-muted">{t("Chưa vẽ", "None")}</span>
-        )}
-      </td>}
+      {options.show("owner") && <td>{renderOwner(project)}</td>}
+      {options.show("bo") && <td className="leading-snug">{renderBo(project)}</td>}
+      {options.show("maps") && <td>{renderMaps(project)}</td>}
       {options.show("updated_at") && <td>{date(project.updated_at)}</td>}
-      <td className="!px-1 text-right" onClick={(event) => event.stopPropagation()}>
-        {canManageProject(project.id) && (
-          <div className="inline-flex items-center gap-0.5">
-            {!showCategoryCol && (
-              <IconButton
-                label={t("Đổi nhóm / phân loại", "Change group / category")}
-                onClick={() => setEditingCategoryProject(project)}
-              >
-                <Icon name="layers" size={13} />
-              </IconButton>
-            )}
-            <IconButton
-              label={t(`Cài đặt ${project.name}`, `${project.name} settings`)}
-              onClick={() => navigate(`/projects/${project.id}?tab=settings`)}
-            >
-              <Icon name="gear" size={14} />
-            </IconButton>
-          </div>
-        )}
-      </td>
+      <td className="!px-1 text-right" onClick={(event) => event.stopPropagation()}>{renderActions(project, false)}</td>
     </tr>
   );
 
   return (
-    <Panel className="panel--fill !gap-4 !px-6 !py-5">
+    <Panel className="panel--fill !gap-4 !px-6 !py-5 max-sm:!px-3">
       <div className="cluster flex-wrap">
         <h1 className="flex-1 whitespace-nowrap">{t("Dự án", "Projects")}</h1>
         {view !== "trash" && options.menu}
@@ -277,7 +302,7 @@ export function Projects() {
           onSearch={(q) => state.update({ q })}
         />
         {view !== "trash" && categories.length > 0 && (
-          <div className="w-[180px]">
+          <div className="w-[180px] max-sm:w-[145px]">
             <Dropdown
               aria-label={t("Lọc theo nhóm dự án", "Filter by project group")}
               value={categoryFilter}
@@ -317,6 +342,27 @@ export function Projects() {
               <Icon name="layers" size={13} />
               {t("Theo nhóm", "Grouped")}
             </button>
+          </div>
+        )}
+        {useGroups && (
+          <div className="w-[180px] max-sm:w-[145px]">
+            <Dropdown
+              aria-label={t("Sắp xếp dự án", "Sort projects")}
+              value={sort ? `${sort.key}:${sort.dir}` : ""}
+              options={[
+                { value: "", label: t("Sắp xếp dự án", "Sort projects") },
+                ...Object.entries(sortColumns)
+                  .filter(([key]) => key === "name" || options.show(key))
+                  .flatMap(([key, label]) => [
+                    { value: `${key}:asc`, label: `${label} ↑` },
+                    { value: `${key}:desc`, label: `${label} ↓` },
+                  ]),
+              ]}
+              onChange={(value) => {
+                const [key, dir] = value.split(":") as [keyof typeof sortColumns, "asc" | "desc"];
+                state.control.onSort(value ? { key, dir } : null);
+              }}
+            />
           </div>
         )}
         <Button active={archived} onClick={() => setView(archived ? "active" : "archived")}>
@@ -479,78 +525,58 @@ export function Projects() {
           if (useGroups) {
             return (
               <div className="table-scroll">
-                <table style={options.style} className={`table [--column-room:122px] min-w-[1260px] ${options.className}`}>
-                  <thead>
-                    <tr>
-                      <SortTh col="name" sort={sort} onSort={toggleSort} className="w-[19%]">{t("Dự án", "Project")}</SortTh>
-                      {options.show("code") && <SortTh col="code" sort={sort} onSort={toggleSort} className="w-[9%]">{t("Mã", "Code")}</SortTh>}
-                      {options.show("completeness") && <SortTh col="completeness" sort={sort} onSort={toggleSort} className="w-[148px]">{t("Thông tin", "Details")}</SortTh>}
-                      {options.show("servers") && <SortTh col="servers" sort={sort} onSort={toggleSort} className="w-[92px]">{t("Server", "Servers")}</SortTh>}
-                      {options.show("domains") && <SortTh col="domains" sort={sort} onSort={toggleSort} className="w-[96px]">{t("Tên miền", "Domains")}</SortTh>}
-                      {options.show("owner") && <SortTh col="owner" sort={sort} onSort={toggleSort} className="col-flex w-[11%]">Owner</SortTh>}
-                      {options.show("bo") && <SortTh col="bo" sort={sort} onSort={toggleSort} className="col-flex">BO</SortTh>}
-                      {options.show("maps") && <SortTh col="maps" sort={sort} onSort={toggleSort} className="w-[124px]">{t("Server map", "Server maps")}</SortTh>}
-                      {options.show("updated_at") && <SortTh col="updated_at" sort={sort} onSort={toggleSort} className="w-[98px]">{t("Cập nhật", "Updated")}</SortTh>}
-                      <th className="w-[72px]" aria-label={t("Thao tác", "Actions")} />
-                    </tr>
-                  </thead>
-                  {grouped.map((g) => {
-                    const isClosed = collapsed.has(g.key);
-                    const totalServers = g.items.reduce((sum, p) => sum + p.servers, 0);
-                    const totalDomains = g.items.reduce((sum, p) => sum + p.domains, 0);
+                <ul className={`project-tree project-tree-list ${options.className}`} aria-label={t("Nhóm dự án", "Project groups")}>
+                  {grouped.map((group) => {
+                    const open = !collapsed.has(group.key);
+                    const totalServers = group.items.reduce((sum, project) => sum + project.servers, 0);
+                    const totalDomains = group.items.reduce((sum, project) => sum + project.domains, 0);
                     return (
-                      <tbody key={g.key}>
-                        <tr
-                          role="button"
-                          tabIndex={0}
-                          aria-expanded={!isClosed}
-                          onClick={() => toggleGroup(g.key)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") {
-                              e.preventDefault();
-                              toggleGroup(g.key);
-                            }
-                          }}
-                          className="cursor-pointer select-none bg-subtle transition-colors hover:bg-hover"
-                        >
-                          <td colSpan={options.count + 2} className="!h-auto !py-2 !px-3">
-                            <div className="flex items-center justify-between gap-3">
-                              <div className="flex min-w-0 items-center gap-2">
-                                <Icon
-                                  name="right"
-                                  size={12}
-                                  className={`flex-none text-muted transition-transform ${isClosed ? "" : "rotate-90 text-text"}`}
-                                />
-                                <span className={`truncate font-semibold text-[12.5px] ${g.uncategorized ? "text-muted" : "text-text"}`}>
-                                  {g.label}
-                                </span>
-                                <span className="text-[12px] font-medium text-muted tabular-nums">{g.items.length}</span>
-                                {!g.uncategorized && editable && (
-                                  <IconButton
-                                    small
-                                    label={t(`Đổi tên nhóm ${g.label}`, `Rename group ${g.label}`)}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setRenamingGroup(g.label);
-                                    }}
-                                  >
-                                    <Icon name="edit" size={12} />
-                                  </IconButton>
+                      <li key={group.key}>
+                        <div className="project-tree-row">
+                          <TreeToggle open={open} onClick={() => toggleGroup(group.key)}>
+                            <TreeAvatar name={group.label} />
+                            <span className="project-tree-name" title={group.label}>{group.label}</span>
+                          </TreeToggle>
+                          {renderCounts(totalServers, totalDomains, group.items.length)}
+                          {showTreeActions && <div className="project-tree-actions">
+                            {!group.uncategorized && editable && (
+                              <IconButton small label={t(`Đổi tên nhóm ${group.label}`, `Rename group ${group.label}`)}
+                                onClick={() => setRenamingGroup(group.label)}>
+                                <Icon name="edit" size={12} />
+                              </IconButton>
+                            )}
+                          </div>}
+                        </div>
+                        {open && (
+                          <ul aria-label={group.label}>
+                            {group.items.map((project, index) => (
+                              <li key={project.id} className="project-tree-row project-tree-row--child">
+                                <TreeBranch last={index === group.items.length - 1} />
+                                <Link to={`/projects/${project.id}`} className="project-tree-identity font-medium text-text no-underline hover:text-accent">
+                                  <ProjectIcon project={project} size="sm" />
+                                  <span className="project-tree-name" title={project.name}>{project.name}</span>
+                                  {options.show("code") && <span className="project-tree-tag mono" title={project.code}>{project.code}</span>}
+                                </Link>
+                                {renderCounts(project.servers, project.domains)}
+                                {showTreeActions && <div className="project-tree-actions">{renderActions(project, true)}</div>}
+                                {(options.show("owner") || options.show("bo") || options.show("maps") || options.show("updated_at") ||
+                                  (options.show("completeness") && scores.data?.[project.id])) && (
+                                  <div className="project-tree-meta">
+                                    {options.show("completeness") && renderDetails(project)}
+                                    {options.show("owner") && <div className="truncate" title={project.owner || undefined}>{renderOwner(project)}</div>}
+                                    {options.show("bo") && renderBo(project)}
+                                    {options.show("maps") && <span>{renderMaps(project)}</span>}
+                                    {options.show("updated_at") && <span>{date(project.updated_at)}</span>}
+                                  </div>
                                 )}
-                              </div>
-                              <span className="flex-none text-[11.5px] text-muted tabular-nums">
-                                {t(`${totalServers} server`, `${totalServers} ${totalServers === 1 ? "server" : "servers"}`)}
-                                {" · "}
-                                {t(`${totalDomains} tên miền`, `${totalDomains} ${totalDomains === 1 ? "domain" : "domains"}`)}
-                              </span>
-                            </div>
-                          </td>
-                        </tr>
-                        {!isClosed && g.items.map((project) => renderProjectRow(project, false))}
-                      </tbody>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </li>
                     );
                   })}
-                </table>
+                </ul>
               </div>
             );
           }
@@ -574,7 +600,7 @@ export function Projects() {
                       <th className="w-[44px]" aria-label={t("Cài đặt", "Settings")} />
                     </tr>
                   </thead>
-                  <tbody>{paged.items.map((project) => renderProjectRow(project, true))}</tbody>
+                  <tbody>{paged.items.map((project) => renderProjectRow(project))}</tbody>
                 </table>
               </div>
               <Pagination

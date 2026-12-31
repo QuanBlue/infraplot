@@ -177,15 +177,22 @@ test("nothing shows until the list can, so the page does not jump", () => {
 test("the tree says what is missing, sorts by the most missing, and lists every address", () => {
   const completeness = { p1: { score: 90, missing: 2 }, p2: { score: null, missing: 0 }, p3: { score: 40, missing: 9 } };
   const { box, button, click } = mount({ projects, servers: [server("web", "p1")], completeness });
-  const order = () => [...box.querySelectorAll('tbody tr[role="button"] .font-semibold.truncate')].map((el) => el.textContent);
+  const order = () => [...box.querySelectorAll(".project-tree-toggle .project-tree-name")].map((el) => el.textContent);
   expect(order()).toEqual(["Alpha", "Beta", "Gamma"]);
-  const row = (name: string) => [...box.querySelectorAll('tbody tr[role="button"]')].find((el) => el.textContent!.includes(name))!;
+  const row = (name: string) => [...box.querySelectorAll(".project-tree-parent")].find((el) => el.textContent!.includes(name))!;
   expect(row("Beta").textContent).toContain("—");
   expect(row("Gamma").querySelector('a[href="/projects/p3?missing=1"]')!.textContent).toBe("9 details missing");
   click(button("Most missing first"));
   expect(order()).toEqual(["Gamma", "Alpha", "Beta"]);
-  click(button("Expand all"));
+  const disclosure = row("Alpha").querySelector<HTMLButtonElement>("button[aria-expanded]")!;
+  expect(disclosure.getAttribute("aria-expanded")).toBe("false");
+  expect(row("Alpha").querySelector('[title="1 server"]')).not.toBeNull();
+  click(disclosure);
+  expect(disclosure.getAttribute("aria-expanded")).toBe("true");
   expect(box.querySelector("tbody td.mono")!.textContent).toBe("10.0.0.110.0.0.2VIP10.0.0.3");
+  click(button("Collapse all"));
+  expect(disclosure.getAttribute("aria-expanded")).toBe("false");
+  expect(box.querySelector("tbody td.mono")).toBeNull();
 });
 
 test("down only includes stopped sign-in checks and supports filtering and Escape", () => {

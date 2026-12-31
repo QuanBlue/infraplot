@@ -1,8 +1,8 @@
 .project-tree {
-  /* The trunk drops from the parent's folder; a child's icon starts level with the parent's name. */
-  --tree-indent: 86px;
+  /* The trunk drops from the parent's folder; a child's icon sits a little past the parent's own. */
+  --tree-indent: 66px;
   --tree-trunk: 36px;
-  --tree-elbow: 80px;
+  --tree-elbow: 60px;
   min-width: 0;
   font-size: 13px;
 }
@@ -135,12 +135,23 @@
   gap: 4px 12px;
   padding-block: 7px;
   padding-inline: 5px 8px;
-  border-bottom: 1px solid var(--color-border);
+}
+
+/* Row lines are painted, not borders, so inside an open branch they can start after the tree. */
+.project-tree-row,
+.project-tree-table tbody tr {
+  background: linear-gradient(var(--color-border), var(--color-border)) var(--line-start, 0) 100% / 100% 1px no-repeat;
+}
+
+.project-tree-row:has(> [aria-expanded="true"]),
+.project-tree-row--child:not(:has(> .is-last)),
+.project-tree-table tbody tr:is(:has([aria-expanded="true"]), :has(.project-tree-branch:not(.is-last))) {
+  --line-start: var(--tree-indent);
 }
 
 .project-tree-row:hover,
 .project-tree-table tbody tr:hover {
-  background: var(--color-hover);
+  background-color: var(--color-hover);
 }
 
 .project-tree-row--child {
@@ -216,11 +227,6 @@
 }
 
 @container project-list (width < 540px) {
-  .project-tree-row--child {
-    --tree-indent: 66px;
-    --tree-elbow: 60px;
-  }
-
   .project-tree-row {
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 3px 6px;
@@ -257,7 +263,7 @@
   table-layout: fixed;
 }
 
-.project-tree-table tr {
+.project-tree-table thead tr {
   border-bottom: 1px solid var(--color-border);
 }
 
@@ -301,7 +307,7 @@
 }
 
 .project-tree-table .project-tree-server-row.is-selected {
-  background: var(--color-accent-soft);
+  background-color: var(--color-accent-soft);
 }
 
 .project-tree-table .project-tree-total {
@@ -334,11 +340,6 @@
 }
 
 @container (width < 760px) {
-  .project-tree-table {
-    --tree-indent: 66px;
-    --tree-elbow: 60px;
-  }
-
   .project-tree-table :is(tbody, tr) {
     display: block;
   }

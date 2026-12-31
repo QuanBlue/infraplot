@@ -255,8 +255,8 @@ test("ProjectDocs enforces read-only UI for members and allows edits & WikiHub p
     expect(box.textContent).toContain("topology.pdf");
     expect(box.textContent).toContain("Incident Escalation Guide");
   });
-  expect(box.textContent).not.toContain("Write doc");
-  expect(box.textContent).not.toContain("Viết tài liệu");
+  expect(box.textContent).not.toContain("Upload file");
+  expect(box.textContent).not.toContain("Tải tệp lên");
   expect(box.textContent).not.toContain("New WikiHub page");
   expect(box.textContent).not.toContain("Tạo trang WikiHub");
 
@@ -282,7 +282,7 @@ test("ProjectDocs enforces read-only UI for members and allows edits & WikiHub p
     ownerMe,
   );
   await vi.waitFor(() => {
-    expect(box.textContent).toMatch(/Viết tài liệu|Write doc/);
+    expect(box.textContent).toMatch(/Tải tệp lên|Upload file/);
     expect(box.textContent).toMatch(/Tạo trang WikiHub|New WikiHub page/);
   });
 });
@@ -314,13 +314,12 @@ test("WikiHubSettingsTab loads settings and displays connection test result", as
   });
 
   render(<WikiHubSettingsTab />, superAdminMe, "/system");
-  await vi.waitFor(() => {
-    expect(box.textContent).toContain("WikiHub");
-  });
-  const testBtn = Array.from(box.querySelectorAll("button")).find((b) =>
+  const testButton = () => Array.from(box.querySelectorAll("button")).find((b) =>
     /Kiểm tra kết nối|Test connection/.test(b.textContent ?? ""),
   );
-  expect(testBtn).toBeTruthy();
+  // The button stays disabled until the loaded addresses fill the form.
+  await vi.waitFor(() => expect(testButton()?.disabled).toBe(false));
+  const testBtn = testButton();
   act(() => {
     testBtn?.click();
   });
@@ -353,7 +352,9 @@ test("document snippets are guarded and delete confirmation closes without a sec
   await act(async () => box.querySelector<HTMLButtonElement>('dialog [aria-label="Close"]')!.click());
   expect(box.querySelector("dialog")).toBeNull();
   expect(fetchMock).not.toHaveBeenCalled();
-  click("Write doc");
+  expect(box.textContent).not.toContain("Write doc");
+  // Documents written earlier can still be edited.
+  click("Edit");
   click("Checklist");
   click("Cancel");
   click("Stay");

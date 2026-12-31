@@ -137,7 +137,7 @@ export function ProjectDocs({ project }: { project: Project }) {
   const [statusFilter, setStatusFilter] = useState<"all" | DocStatus>("all");
 
   const [selectedWikiPageId, setSelectedWikiPageId] = useState<string | null>(null);
-  const [editorMode, setEditorMode] = useState<null | { mode: "create"; kind: DocKind } | { mode: "edit"; detail: ProjectDocDetail }>(null);
+  const [editorMode, setEditorMode] = useState<null | { mode: "create" } | { mode: "edit"; detail: ProjectDocDetail }>(null);
   const [revisionsDocId, setRevisionsDocId] = useState<string | null>(null);
   const [previewFile, setPreviewFile] = useState<ProjectDocFile | null>(null);
   const [bindingDialogOpen, setBindingDialogOpen] = useState(false);
@@ -375,16 +375,10 @@ export function ProjectDocs({ project }: { project: Project }) {
                 </Button>
               )}
               {canEdit && (
-                <>
-                  <Button small onClick={() => setEditorMode({ mode: "create", kind: "file" })}>
-                    <Icon name="upload" size={13} />
-                    {t("Tải tệp lên", "Upload file")}
-                  </Button>
-                  <Button small variant="primary" onClick={() => setEditorMode({ mode: "create", kind: "markdown" })}>
-                    <Icon name="plus" size={13} />
-                    {t("Viết tài liệu", "Write doc")}
-                  </Button>
-                </>
+                <Button small variant="primary" onClick={() => setEditorMode({ mode: "create" })}>
+                  <Icon name="upload" size={13} />
+                  {t("Tải tệp lên", "Upload file")}
+                </Button>
               )}
             </div>
           </div>
@@ -961,7 +955,7 @@ function DocEditorDialog({
   onSaved,
 }: {
   projectId: string;
-  mode: { mode: "create"; kind: DocKind } | { mode: "edit"; detail: ProjectDocDetail };
+  mode: { mode: "create" } | { mode: "edit"; detail: ProjectDocDetail };
   categories: string[];
   onClose: () => void;
   onSaved: (docId: string) => void;
@@ -969,7 +963,7 @@ function DocEditorDialog({
   const t = useT();
   const isEdit = mode.mode === "edit";
   const initialDoc = isEdit ? mode.detail.doc : null;
-  const kind: DocKind = mode.mode === "edit" ? mode.detail.doc.kind : mode.kind;
+  const kind: DocKind = mode.mode === "edit" ? mode.detail.doc.kind : "file";
 
   const [title, setTitle] = useState(initialDoc?.title ?? "");
   const [category, setCategory] = useState(initialDoc?.category ?? "runbook");
@@ -980,7 +974,7 @@ function DocEditorDialog({
   const [content, setContent] = useState(initialDoc?.content ?? "");
   const [summary, setSummary] = useState("");
   const [initialFile, setInitialFile] = useState<File | null>(null);
-  const [viewMode, setViewMode] = useState<"write" | "split" | "preview">(kind === "file" ? "write" : "split");
+  const [viewMode, setViewMode] = useState<"write" | "split" | "preview">("split");
   const [customCategory, setCustomCategory] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -1004,7 +998,7 @@ function DocEditorDialog({
     });
   };
 
-  const needsFile = !isEdit && kind === "file";
+  const needsFile = !isEdit;
   const pickFile = (file: File | null | undefined) => {
     if (!file) return;
     // Dropped files skip the picker's own filter.
@@ -1078,6 +1072,106 @@ function DocEditorDialog({
     }
   };
 
+  const titleField = (
+    <div className="form-field">
+      <label htmlFor="doc-title">
+        {t("Tiêu đề", "Title")} <span className="text-error">*</span>
+      </label>
+      <input
+        id="doc-title"
+        className="input"
+        required
+        maxLength={200}
+        value={title}
+        onChange={(e) => setTitle(e.target.value)}
+        placeholder={t("vd: Quy trình failover PostgreSQL Production", "e.g. Production PostgreSQL failover runbook")}
+      />
+    </div>
+  );
+  const categoryField = (
+    <div className="form-field">
+      <label htmlFor="doc-category">{t("Phân loại", "Category")}</label>
+      <Dropdown
+        id="doc-category"
+        value={customCategory ? "+" : category}
+        options={[
+          ...categoryOptions.map((value) => ({ value, label: docCategoryLabel(value, t) })),
+          { value: "+", label: t("Tự nhập loại khác…", "Enter another…") },
+        ]}
+        onChange={(next) => {
+          setCustomCategory(next === "+");
+          setCategory(next === "+" ? "" : next);
+        }}
+      />
+      {customCategory && (
+        <input
+          className="input"
+          aria-label={t("Tên loại mới", "New category name")}
+          placeholder={t("Tên loại mới", "New category name")}
+          value={category}
+          onChange={(e) => setCategory(e.target.value)}
+          maxLength={60}
+          autoFocus
+        />
+      )}
+    </div>
+  );
+  const statusField = (
+    <div className="form-field">
+      <label htmlFor="doc-status">{t("Trạng thái", "Status")}</label>
+      <Dropdown
+        id="doc-status"
+        value={status}
+        options={(["published", "draft", "deprecated"] as const).map((value) => ({ value, label: docStatusMeta(value, t)[0] }))}
+        onChange={(next) => setStatus(next as DocStatus)}
+      />
+    </div>
+  );
+  const tagsField = (
+    <div className="form-field">
+      <label htmlFor="doc-tags">Tags</label>
+      <input
+        id="doc-tags"
+        className="input"
+        value={tagsText}
+        onChange={(e) => setTagsText(e.target.value)}
+        placeholder="postgres, failover, dr"
+      />
+      <small className="text-[12px] text-muted">{t("Ngăn cách bằng dấu phẩy", "Separate with commas")}</small>
+    </div>
+  );
+  const summaryField = isEdit && (
+    <div className="form-field">
+      <label htmlFor="doc-summary">{t("Ghi chú phiên bản", "Revision summary")}</label>
+      <input
+        id="doc-summary"
+        className="input"
+        value={summary}
+        onChange={(e) => setSummary(e.target.value)}
+        maxLength={300}
+        placeholder={t("vd: Cập nhật bước kiểm tra replica", "e.g. Updated replica verification step")}
+      />
+    </div>
+  );
+  const pinField = (
+    <label className="flex cursor-pointer items-start gap-2.5 text-[13px]">
+      <input type="checkbox" className="checkbox mt-0.5" checked={pinned} onChange={(e) => setPinned(e.target.checked)} />
+      <span className="flex flex-col gap-0.5">
+        <span className="font-medium">{t("Ghim lên đầu", "Pin to top")}</span>
+        <small className="text-[12px] text-muted">{t("Hiện cả ở Tổng quan dự án", "Also shown on the project overview")}</small>
+      </span>
+    </label>
+  );
+  const restrictField = (
+    <label className="flex cursor-pointer items-start gap-2.5 text-[13px]">
+      <input type="checkbox" className="checkbox mt-0.5" checked={restricted} onChange={(e) => setRestricted(e.target.checked)} />
+      <span className="flex flex-col gap-0.5">
+        <span className="inline-flex items-center gap-1.5 font-medium"><Icon name="lock" size={13} />{t("Hạn chế người xem", "Restrict access")}</span>
+        <small className="text-[12px] text-muted">{t("Chỉ Admin, Owner và BO xem được", "Only Admin, Owner and BO can view")}</small>
+      </span>
+    </label>
+  );
+
   return (
     <Dialog
       dirty={title !== (initialDoc?.title ?? "") || category !== (initialDoc?.category ?? "runbook") ||
@@ -1087,18 +1181,16 @@ function DocEditorDialog({
       title={
         isEdit
           ? t("Chỉnh sửa tài liệu vận hành", "Edit operational doc")
-          : kind === "file"
-            ? t("Tải tệp tài liệu vận hành lên", "Upload operational document file")
-            : t("Tạo tài liệu vận hành mới", "New operational document")
+          : t("Tải tài liệu vận hành lên", "Upload operational document")
       }
       onClose={onClose}
-      className="!w-[1080px]"
+      className={kind === "file" ? "!w-[640px]" : "!w-[1080px]"}
     >
       <form className="flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
         <ErrorMessage error={error} />
 
-        <div className="grid gap-x-6 gap-y-4 md:grid-cols-[minmax(0,1fr)_272px]">
-          <div className="flex min-w-0 flex-col gap-4">
+        {kind === "file" ? (
+          <>
             {needsFile && (
               <label
                 onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
@@ -1126,167 +1218,108 @@ function DocEditorDialog({
                 {initialFile && <span className="flex-none text-[12.5px] font-medium text-accent">{t("Đổi tệp", "Replace")}</span>}
               </label>
             )}
-
+            {titleField}
+            {categoryField}
             <div className="form-field">
-              <label htmlFor="doc-title">
-                {t("Tiêu đề", "Title")} <span className="text-error">*</span>
-              </label>
-              <input
-                id="doc-title"
-                className="input"
-                required
-                maxLength={200}
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder={t("vd: Quy trình failover PostgreSQL Production", "e.g. Production PostgreSQL failover runbook")}
+              <label htmlFor="doc-content">{t("Mô tả (không bắt buộc)", "Description (optional)")}</label>
+              <textarea
+                id="doc-content"
+                className="input min-h-[72px] resize-y leading-relaxed"
+                rows={3}
+                value={content}
+                onChange={(e) => setContent(e.target.value)}
+                placeholder={t("Tệp này dùng khi nào, cần lưu ý gì…", "When to use this file, what to watch for…")}
               />
             </div>
-
-            <div className="form-field">
-              <label htmlFor="doc-content">{kind === "file" ? t("Mô tả (không bắt buộc)", "Description (optional)") : t("Nội dung", "Content")}</label>
-              <div className="overflow-hidden rounded-lg border border-border-strong bg-surface focus-within:border-accent">
-                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-border bg-subtle/60 px-2 py-1.5">
-                  <div className="flex flex-wrap items-center">
-                    {viewMode !== "preview" && ([
-                      ["H2", t("\n## Tiêu đề mục\n", "\n## Section title\n")],
-                      ["B", t("**in đậm**", "**bold**")],
-                      ["Code", t("\n```bash\n# Lệnh kiểm tra\n```\n", "\n```bash\n# Check command\n```\n")],
-                      ["Checklist", t("\n- [ ] Bước 1\n- [ ] Bước 2\n", "\n- [ ] Step 1\n- [ ] Step 2\n")],
-                      ["Table", t("\n| Thành phần | Giá trị |\n| --- | --- |\n| Service | |\n", "\n| Component | Value |\n| --- | --- |\n| Service | |\n")],
-                      ["Callout", t("\n> Lưu ý quan trọng trước khi thực hiện.\n", "\n> Important note before you start.\n")],
-                    ] as const).map(([label, snippet]) => (
-                      <Button key={label} type="button" small variant="quiet" className="!px-2" onClick={() => insertSnippet(snippet)}>{label}</Button>
-                    ))}
-                  </div>
-                  <div className="inline-flex rounded-md border border-border bg-subtle p-0.5 text-[12px]">
-                    {([
-                      ["write", t("Viết", "Write")],
-                      ["split", t("Chia đôi", "Split")],
-                      ["preview", t("Xem trước", "Preview")],
-                    ] as const).map(([m, label]) => (
-                      <button
-                        key={m}
-                        type="button"
-                        aria-pressed={viewMode === m}
-                        onClick={() => setViewMode(m)}
-                        className={`cursor-pointer rounded border-0 px-2 py-0.5 font-medium ${
-                          viewMode === m ? "bg-surface text-text shadow-xs" : "bg-transparent text-muted hover:text-text"
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
+            {restrictField}
+            <details open={isEdit} className="rounded-lg border border-border">
+              <summary className="cursor-pointer px-3 py-2.5 text-[13px] font-medium">{t("Tùy chọn thêm", "More options")}</summary>
+              <div className="flex flex-col gap-4 border-t border-border p-3">
+                <div className="grid gap-x-3 gap-y-4 sm:grid-cols-2">
+                  {statusField}
+                  {tagsField}
                 </div>
-                <div className={`grid ${kind === "file" ? "h-[220px]" : "h-[min(420px,50dvh)] min-h-[260px]"} ${viewMode === "split" ? "grid-cols-2 divide-x divide-border" : "grid-cols-1"}`}>
-                  {viewMode !== "preview" && (
-                    <textarea
-                      id="doc-content"
-                      ref={textareaRef}
-                      className="mono size-full min-w-0 resize-none border-0 bg-transparent p-3 text-[12.5px] leading-relaxed outline-none"
-                      value={content}
-                      onChange={(e) => setContent(e.target.value)}
-                      placeholder={kind === "file"
-                        ? t("Tệp này dùng khi nào, cần lưu ý gì… Viết được Markdown.", "When to use this file, what to watch for… Markdown works here.")
-                        : t("# Quy trình vận hành\n\n## 1. Kiểm tra trước khi thực hiện\n- [ ] Kiểm tra backup gần nhất", "# Operational Runbook\n\n## 1. Pre-checks\n- [ ] Verify latest backup")}
-                    />
-                  )}
-                  {viewMode !== "write" && (
-                    <div className="min-w-0 overflow-y-auto bg-subtle/30 p-3">
-                      {content.trim() ? (
-                        <MarkdownView content={content} />
-                      ) : (
-                        <p className="text-[12.5px] text-muted">{t("Bản xem trước hiện ở đây", "The preview appears here")}</p>
-                      )}
-                    </div>
-                  )}
-                </div>
+                {summaryField}
+                {pinField}
               </div>
-            </div>
-          </div>
-
-          <div className="flex min-w-0 flex-col gap-4 md:border-l md:border-border md:pl-6">
-            <div className="form-field">
-              <label htmlFor="doc-category">{t("Phân loại", "Category")}</label>
-              <Dropdown
-                id="doc-category"
-                value={customCategory ? "+" : category}
-                options={[
-                  ...categoryOptions.map((value) => ({ value, label: docCategoryLabel(value, t) })),
-                  { value: "+", label: t("Tự nhập loại khác…", "Enter another…") },
-                ]}
-                onChange={(next) => {
-                  setCustomCategory(next === "+");
-                  setCategory(next === "+" ? "" : next);
-                }}
-              />
-              {customCategory && (
-                <input
-                  className="input"
-                  aria-label={t("Tên loại mới", "New category name")}
-                  placeholder={t("Tên loại mới", "New category name")}
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value)}
-                  maxLength={60}
-                  autoFocus
-                />
-              )}
-            </div>
-
-            <div className="form-field">
-              <label htmlFor="doc-status">{t("Trạng thái", "Status")}</label>
-              <Dropdown
-                id="doc-status"
-                value={status}
-                options={(["published", "draft", "deprecated"] as const).map((value) => ({ value, label: docStatusMeta(value, t)[0] }))}
-                onChange={(next) => setStatus(next as DocStatus)}
-              />
-            </div>
-
-            <div className="form-field">
-              <label htmlFor="doc-tags">Tags</label>
-              <input
-                id="doc-tags"
-                className="input"
-                value={tagsText}
-                onChange={(e) => setTagsText(e.target.value)}
-                placeholder="postgres, failover, dr"
-              />
-              <small className="text-[12px] text-muted">{t("Ngăn cách bằng dấu phẩy", "Separate with commas")}</small>
-            </div>
-
-            {isEdit && (
+            </details>
+          </>
+        ) : (
+          <div className="grid gap-x-6 gap-y-4 md:grid-cols-[minmax(0,1fr)_272px]">
+            <div className="flex min-w-0 flex-col gap-4">
+              {titleField}
               <div className="form-field">
-                <label htmlFor="doc-summary">{t("Ghi chú phiên bản", "Revision summary")}</label>
-                <input
-                  id="doc-summary"
-                  className="input"
-                  value={summary}
-                  onChange={(e) => setSummary(e.target.value)}
-                  maxLength={300}
-                  placeholder={t("vd: Cập nhật bước kiểm tra replica", "e.g. Updated replica verification step")}
-                />
+                <label htmlFor="doc-content">{t("Nội dung", "Content")}</label>
+                <div className="overflow-hidden rounded-lg border border-border-strong bg-surface focus-within:border-accent">
+                  <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-border bg-subtle/60 px-2 py-1.5">
+                    <div className="flex flex-wrap items-center">
+                      {viewMode !== "preview" && ([
+                        ["H2", t("\n## Tiêu đề mục\n", "\n## Section title\n")],
+                        ["B", t("**in đậm**", "**bold**")],
+                        ["Code", t("\n```bash\n# Lệnh kiểm tra\n```\n", "\n```bash\n# Check command\n```\n")],
+                        ["Checklist", t("\n- [ ] Bước 1\n- [ ] Bước 2\n", "\n- [ ] Step 1\n- [ ] Step 2\n")],
+                        ["Table", t("\n| Thành phần | Giá trị |\n| --- | --- |\n| Service | |\n", "\n| Component | Value |\n| --- | --- |\n| Service | |\n")],
+                        ["Callout", t("\n> Lưu ý quan trọng trước khi thực hiện.\n", "\n> Important note before you start.\n")],
+                      ] as const).map(([label, snippet]) => (
+                        <Button key={label} type="button" small variant="quiet" className="!px-2" onClick={() => insertSnippet(snippet)}>{label}</Button>
+                      ))}
+                    </div>
+                    <div className="inline-flex rounded-md border border-border bg-subtle p-0.5 text-[12px]">
+                      {([
+                        ["write", t("Viết", "Write")],
+                        ["split", t("Chia đôi", "Split")],
+                        ["preview", t("Xem trước", "Preview")],
+                      ] as const).map(([m, label]) => (
+                        <button
+                          key={m}
+                          type="button"
+                          aria-pressed={viewMode === m}
+                          onClick={() => setViewMode(m)}
+                          className={`cursor-pointer rounded border-0 px-2 py-0.5 font-medium ${
+                            viewMode === m ? "bg-surface text-text shadow-xs" : "bg-transparent text-muted hover:text-text"
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className={`grid h-[min(420px,50dvh)] min-h-[260px] ${viewMode === "split" ? "grid-cols-2 divide-x divide-border" : "grid-cols-1"}`}>
+                    {viewMode !== "preview" && (
+                      <textarea
+                        id="doc-content"
+                        ref={textareaRef}
+                        className="mono size-full min-w-0 resize-none border-0 bg-transparent p-3 text-[12.5px] leading-relaxed outline-none"
+                        value={content}
+                        onChange={(e) => setContent(e.target.value)}
+                        placeholder={t("# Quy trình vận hành\n\n## 1. Kiểm tra trước khi thực hiện\n- [ ] Kiểm tra backup gần nhất", "# Operational Runbook\n\n## 1. Pre-checks\n- [ ] Verify latest backup")}
+                      />
+                    )}
+                    {viewMode !== "write" && (
+                      <div className="min-w-0 overflow-y-auto bg-subtle/30 p-3">
+                        {content.trim() ? (
+                          <MarkdownView content={content} />
+                        ) : (
+                          <p className="text-[12.5px] text-muted">{t("Bản xem trước hiện ở đây", "The preview appears here")}</p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
               </div>
-            )}
-
-            <div className="flex flex-col gap-3 border-t border-border pt-4 text-[13px]">
-              <label className="flex cursor-pointer items-start gap-2.5">
-                <input type="checkbox" className="checkbox mt-0.5" checked={pinned} onChange={(e) => setPinned(e.target.checked)} />
-                <span className="flex flex-col gap-0.5">
-                  <span className="font-medium">{t("Ghim lên đầu", "Pin to top")}</span>
-                  <small className="text-[12px] text-muted">{t("Hiện cả ở Tổng quan dự án", "Also shown on the project overview")}</small>
-                </span>
-              </label>
-              <label className="flex cursor-pointer items-start gap-2.5">
-                <input type="checkbox" className="checkbox mt-0.5" checked={restricted} onChange={(e) => setRestricted(e.target.checked)} />
-                <span className="flex flex-col gap-0.5">
-                  <span className="inline-flex items-center gap-1.5 font-medium"><Icon name="lock" size={13} />{t("Hạn chế người xem", "Restrict access")}</span>
-                  <small className="text-[12px] text-muted">{t("Chỉ Admin, Owner và BO xem được", "Only Admin, Owner and BO can view")}</small>
-                </span>
-              </label>
+            </div>
+            <div className="flex min-w-0 flex-col gap-4 md:border-l md:border-border md:pl-6">
+              {categoryField}
+              {statusField}
+              {tagsField}
+              {summaryField}
+              <div className="flex flex-col gap-3 border-t border-border pt-4">
+                {pinField}
+                {restrictField}
+              </div>
             </div>
           </div>
-        </div>
+        )}
 
         <div className="form-actions flex justify-end gap-2">
           <Button type="button" onClick={onClose}>
@@ -1294,7 +1327,7 @@ function DocEditorDialog({
           </Button>
           <Button type="submit" variant="primary" disabled={saving || !title.trim() || (needsFile && !initialFile)}>
             <Icon name={needsFile ? "upload" : "save"} size={14} />
-            {saving ? t("Đang lưu…", "Saving…") : isEdit ? t("Lưu thay đổi", "Save changes") : needsFile ? t("Tải lên", "Upload") : t("Tạo tài liệu", "Create document")}
+            {saving ? t("Đang lưu…", "Saving…") : isEdit ? t("Lưu thay đổi", "Save changes") : t("Tải lên", "Upload")}
           </Button>
         </div>
       </form>

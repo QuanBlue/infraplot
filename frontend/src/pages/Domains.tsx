@@ -1,3 +1,4 @@
+import { expiryDate, expiryIcon } from "../lib/monitor";
 import { useTableOptions } from "../components/TableOptions";
 import { useTableQuery, useTableTab } from "../lib/tableQuery";
 import { useQuery } from "@tanstack/react-query";
@@ -79,31 +80,17 @@ const isoToday = () => {
   return [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((part) => String(part).padStart(2, "0")).join("-");
 };
 
-export function ExpiryBadge({ expiresOn }: { expiresOn: string | null }) {
+export function ExpiryBadge({ expiresOn, license }: { expiresOn: string | null; license?: boolean }) {
   const t = useT();
   const days = daysUntil(expiresOn ?? "");
   if (days === null) return <span className="text-muted">—</span>;
-  if (days < 0) {
-    return <Status tone="error">{t(`Quá hạn ${Math.abs(days)} ngày`, `Expired ${Math.abs(days)}d ago`)}</Status>;
-  }
-  if (days <= 14) {
-    return <Status tone="error">{t(`Còn ${days} ngày`, `${days}d left`)}</Status>;
-  }
-  if (days <= 30) {
-    return <Status tone="warn">{t(`Còn ${days} ngày`, `${days}d left`)}</Status>;
-  }
-  return <Status tone="ok">{date(expiresOn)}</Status>;
-}
-
-/** The TLS line in the table: the date in words, so an urgent one does not rely on colour. */
-export function CertExpiry({ until }: { until: string }) {
-  const t = useT();
-  const days = daysUntil(until) ?? 0;
-  if (days < 0) return <strong className="text-error">{t(`Hết hạn ${date(until)}`, `Expired ${date(until)}`)}</strong>;
-  if (days <= 30) {
-    return <strong className={days <= 14 ? "text-error" : "text-warn"}>{t(`Còn ${days} ngày`, `${days}d left`)}</strong>;
-  }
-  return <>{date(until)}</>;
+  const tone = days <= 14 ? "error" : days <= 30 ? "warn" : "ok";
+  return (
+    <Status tone={tone} icon={expiryIcon(days, license)}>
+      {days < 0 ? t(`Quá hạn ${-days} ngày`, `Expired ${-days}d ago`)
+        : days <= 30 ? t(`Còn ${days} ngày`, `${days}d left`) : date(expiresOn)}
+    </Status>
+  );
 }
 
 const KIND_LABELS: Record<DomainKind, [string, string]> = {
@@ -124,6 +111,8 @@ function sortValue(item: DomainRow, key: SortKey) {
   switch (key) {
     case "name":
       return domainAddress(item);
+    case "expires_on":
+      return expiryDate(item);
     case "status":
       return healthRank(item);
     case "target":
@@ -157,8 +146,8 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
   }, [active, refetch]);
   const [params, navigate] = useSearchParams();
   const [urlTab] = useTableTab<DomainKind>("domains.tab", ["domain", "ssl", "license"]);
-  const state = useTableQuery("domains.", { q: null }, SORT_KEYS);
-  const query = state.values.q;
+  const state = useTableQuery("domains.", { q: null, expiry: ["expired", "soon", "valid", "unknown"] }, SORT_KEYS);
+  const { q: query, expiry } = state.values;
   const openKey = embedded ? "domains.open" : "open";
   const openId = params.get(openKey) ?? "";
   const selected = (openId && domains.data?.find((d) => d.id === openId && (!effectiveScope || d.project_id === effectiveScope))) || null;
@@ -195,9 +184,16 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
   const rows = useMemo(() => {
     const all = (domains.data ?? []).filter((item) => {
       if (effectiveScope && item.project_id !== effectiveScope) return false;
+      if (expiry) {
+        const days = daysUntil(expiryDate(item) ?? "");
+        const bucket = days == null ? "unknown" : days < 0 ? "expired" : days <= 30 ? "soon" : "valid";
+        if (bucket !== expiry) return false;
+      }
       return !query.trim() || matches(
         query,
         item.name,
+        expiryDate(item),
+        date(expiryDate(item)),
         domainAddress(item),
         item.path,
         item.port ? String(item.port) : null,
@@ -217,14 +213,15 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
       ssl: all.filter((item) => item.kind === "ssl"),
       license: all.filter((item) => item.kind === "license"),
     };
-  }, [domains.data, effectiveScope, query]);
+  }, [domains.data, effectiveScope, query, expiry]);
   const filtered = rows[tab];
   const isDomainTab = tab === "domain";
   const { sorted, sort, toggle: toggleSort } = useSort(filtered, sortValue, null, state.control);
   const paged = usePagination(sorted, 25, state.pagination);
   const targetLabel = isDomainTab ? t("Trỏ tới / Giá trị", "Target / Value") : t("Server / Trỏ tới", "Target / Server");
+  const expiryLabel = tab === "license" ? t("Hết hạn", "Expires") : t("Hạn SSL", "SSL expiry");
   const options = useTableOptions(embedded ? "project-domains" : "domains", {
-    expires_on: t("Hết hạn", "Expires"),
+    expires_on: expiryLabel,
     ...(tab === "license" ? {} : { status: t("Trạng thái", "Status") }),
     ...(embedded ? {} : { project: t("Dự án", "Project") }),
     ...(isDomainTab ? { record_type: t("Bản ghi", "Record") } : {}),
@@ -277,8 +274,16 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
             value={query}
             onSearch={(q) => state.update({ q })}
           />
-          {query && (
-            <button type="button" className="link" onClick={() => state.update({ q: "" })}>
+          <select className="input !w-auto max-w-full" aria-label={expiryLabel} data-filter value={expiry}
+            onChange={(event) => state.update({ expiry: event.target.value })}>
+            <option value="">{t("Tất cả thời hạn", "All expiry dates")}</option>
+            <option value="expired">{t("Đã hết hạn", "Expired")}</option>
+            <option value="soon">{t("Hết hạn trong 30 ngày", "Expires within 30 days")}</option>
+            <option value="valid">{t("Còn trên 30 ngày", "Over 30 days left")}</option>
+            <option value="unknown">{t("Chưa có ngày", "Unknown date")}</option>
+          </select>
+          {(query || expiry) && (
+            <button type="button" className="link" onClick={() => state.update({ q: "", expiry: "" })}>
               {t("Xóa lọc", "Clear")}
             </button>
           )}
@@ -301,15 +306,15 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
                 <div className="table-scroll max-[860px]:max-h-[65dvh] max-[860px]:flex-auto max-[860px]:overflow-auto">
                   <table
                     style={options.style}
-                    className={`table ${isDomainTab ? (embedded ? "min-w-[1144px]" : "min-w-[1244px]") : (embedded ? "min-w-[964px]" : "min-w-[1074px]")}${options.className}`}
+                    className={`table max-sm:[&_td]:!px-1 max-sm:[&_th]:!px-1 max-sm:[&_td]:!text-[12px] ${isDomainTab ? (embedded ? "min-w-[1144px]" : "min-w-[1244px]") : (embedded ? "min-w-[964px]" : "min-w-[1074px]")}${options.className}`}
                   >
                     <thead>
                       <tr>
-                        <SortTh col="name" sort={sort} onSort={toggleSort} className={`col-flex ${isDomainTab ? (embedded ? "w-[29%]" : "w-[26%]") : "w-[28%]"}${selected ? " max-[1440px]:w-[190px]" : ""}`}>
+                        <SortTh col="name" sort={sort} onSort={toggleSort} className={`col-flex max-[1180px]:!w-[185px] max-sm:!w-[110px] ${isDomainTab ? (embedded ? "w-[29%]" : "w-[26%]") : "w-[28%]"}${selected ? " max-[1440px]:w-[190px]" : ""}`}>
                           {isDomainTab ? t("Tên miền", "Domain") : t("Tên chứng chỉ / Bản quyền", "Name")}
                         </SortTh>
-                        {options.show("expires_on") && <SortTh col="expires_on" sort={sort} onSort={toggleSort} className="w-[164px]">{t("Hết hạn", "Expires")}</SortTh>}
-                        {options.show("status") && <SortTh col="status" sort={sort} onSort={toggleSort} className="w-[120px]">{t("Trạng thái", "Status")}</SortTh>}
+                        {options.show("expires_on") && <SortTh col="expires_on" sort={sort} onSort={toggleSort} className="w-[164px] max-[1180px]:!w-[134px] max-sm:!w-[115px]">{expiryLabel}</SortTh>}
+                        {options.show("status") && <SortTh col="status" sort={sort} onSort={toggleSort} className="w-[120px] max-sm:!w-[105px]">{t("Trạng thái", "Status")}</SortTh>}
                         {options.show("project") && (
                           <SortTh col="project" sort={sort} onSort={toggleSort} className="w-[106px]">{t("Dự án", "Project")}</SortTh>
                         )}
@@ -337,14 +342,13 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
                           className={item.id === selected?.id ? "is-selected" : ""}
                           onClick={() => select(item.id)}
                         >
-                          <th className="mono font-medium" title={domainAddress(item)}>
+                          <th className="mono font-medium max-sm:!whitespace-normal max-sm:![overflow-wrap:anywhere] max-sm:!text-[11px]" title={domainAddress(item)}>
                             {item.name}
                             {isDomainTab && item.port && <span className="font-normal text-muted">:{item.port}</span>}
                             {isDomainTab && item.path && <span className="font-normal text-accent">{item.path}</span>}
-                            {item.kind !== "license" && item.cert_until && <small className="block truncate text-muted">TLS <CertExpiry until={item.cert_until} /></small>}
                           </th>
                           {options.show("expires_on") && <td>
-                            <ExpiryBadge expiresOn={item.expires_on} />
+                            <ExpiryBadge expiresOn={expiryDate(item)} license={item.kind === "license"} />
                           </td>}
                           {options.show("status") && <td><HealthCell item={item} /></td>}
                           {options.show("project") && (
@@ -411,7 +415,7 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
                   unit={t("bản ghi", "records")}
                 />
               </>
-            ) : query.trim() ? (
+            ) : query.trim() || expiry ? (
               <Empty title={t("Không có bản ghi phù hợp", "No matching records")} />
             ) : (
               <Empty title={t("Chưa có tên miền / SSL / bản quyền nào", "No domains, SSL certs, or licenses yet")}>
@@ -490,7 +494,7 @@ export function DomainDetailPanel({
     <QuickPanel
       label={address}
       title={address}
-      status={<ExpiryBadge expiresOn={item.expires_on} />}
+      status={expiryDate(item) && <ExpiryBadge expiresOn={expiryDate(item)} license={item.kind === "license"} />}
       onClose={onClose}
       width={380}
     >
@@ -563,9 +567,11 @@ export function DomainDetailPanel({
           </Row>
         )}
         {isCloudflareDomain(item) && <Row label="Zero Trust">{item.zero_trust ? t("Có", "Yes") : t("Không", "No")}</Row>}
-        <Row label={t("Ngày hết hạn", "Expires on")}>{item.expires_on ? date(item.expires_on) : "—"}</Row>
-        <Row label={t("Tự gia hạn", "Auto-renew")}>{item.auto_renew ? t("Có", "Yes") : t("Không", "No")}</Row>
-        {item.cost !== null && <Row label={t("Chi phí", "Cost")}>{formatMoney(item.cost, item.currency)}</Row>}
+        {item.kind !== "domain" && <>
+          <Row label={t("Ngày hết hạn", "Expires on")}>{item.expires_on ? date(item.expires_on) : "—"}</Row>
+          <Row label={t("Tự gia hạn", "Auto-renew")}>{item.auto_renew ? t("Có", "Yes") : t("Không", "No")}</Row>
+          {item.cost !== null && <Row label={t("Chi phí", "Cost")}>{formatMoney(item.cost, item.currency)}</Row>}
+        </>}
         {item.note && <Row label={t("Ghi chú", "Note")}>{item.note}</Row>}
       </div>
 
@@ -841,10 +847,10 @@ export function DomainDialog({
             path: kind === "domain" ? text("path") : "",
             target: text("target"),
             provider: provider.trim(),
-            expires_on: text("expires_on") || null,
-            auto_renew: autoRenew,
-            cost: digits ? Number(digits) : null,
-            currency,
+            expires_on: kind === "domain" ? record?.expires_on ?? null : expires || null,
+            auto_renew: kind === "domain" ? record?.auto_renew ?? false : autoRenew,
+            cost: kind === "domain" ? record?.cost ?? null : digits ? Number(digits) : null,
+            currency: kind === "domain" ? record?.currency ?? currency : currency,
             note: text("note"),
           };
           const pending = Array.from(attachments.current?.files ?? []);
@@ -1002,40 +1008,44 @@ export function DomainDialog({
           )}
         </FormSection>
 
-        <FormSection title={t("Hạn và gia hạn", "Expiry and renewal")}>
-          <div className="form-grid">
-            <div className="form-field">
-              <Field label={t("Ngày hết hạn", "Expiration date")} name="expires_on" type="date" value={expires} onChange={(event) => setExpires(event.target.value)} />
-              <div className="flex items-center gap-2 text-[12px]">
-                {left !== null && (
-                  <span className={left < 0 ? "text-error" : left <= 30 ? "text-warn" : "text-muted"}>
-                    {left < 0 ? t(`Đã hết hạn ${-left} ngày`, `Expired ${-left} days ago`) : left === 0 ? t("Hết hạn hôm nay", "Expires today") : t(`Còn ${left} ngày`, `${left} days left`)}
-                  </span>
-                )}
-                <button type="button" className="link" onClick={addYear}>{t("+1 năm", "+1 year")}</button>
+        {kind === "domain" ? (
+          !record && <p className="text-muted">{t("Hạn SSL được đọc tự động khi bật giám sát hoặc tải chứng chỉ lên.", "SSL expiry is read automatically when you enable monitoring or upload a certificate.")}</p>
+        ) : (
+          <FormSection title={t("Hạn và gia hạn", "Expiry and renewal")}>
+            <div className="form-grid">
+              <div className="form-field">
+                <Field label={t("Ngày hết hạn", "Expiration date")} name="expires_on" type="date" value={expires} onChange={(event) => setExpires(event.target.value)} />
+                <div className="flex items-center gap-2 text-[12px]">
+                  {left !== null && (
+                    <span className={left < 0 ? "text-error" : left <= 30 ? "text-warn" : "text-muted"}>
+                      {left < 0 ? t(`Đã hết hạn ${-left} ngày`, `Expired ${-left} days ago`) : left === 0 ? t("Hết hạn hôm nay", "Expires today") : t(`Còn ${left} ngày`, `${left} days left`)}
+                    </span>
+                  )}
+                  <button type="button" className="link" onClick={addYear}>{t("+1 năm", "+1 year")}</button>
+                </div>
+              </div>
+              <div className="form-field">
+                <label htmlFor="domain-cost">{t("Chi phí gia hạn", "Renewal cost")}</label>
+                <div className="flex items-center gap-2">
+                  <input
+                    id="domain-cost"
+                    type="text"
+                    inputMode="numeric"
+                    className="input mono min-w-0 flex-1"
+                    placeholder="1.500.000"
+                    value={costText}
+                    onChange={(event) => setCostText(formatDigits(event.target.value))}
+                  />
+                  <Dropdown className="!w-[92px] flex-none" value={currency} options={CURRENCIES} onChange={setCurrency} />
+                </div>
+                <label className="mt-1 flex cursor-pointer items-center gap-2 text-[13px]">
+                  <input type="checkbox" className="checkbox" checked={autoRenew} onChange={(e) => setAutoRenew(e.target.checked)} />
+                  <span>{t("Tự động gia hạn", "Auto-renew enabled")}</span>
+                </label>
               </div>
             </div>
-            <div className="form-field">
-              <label htmlFor="domain-cost">{t("Chi phí gia hạn", "Renewal cost")}</label>
-              <div className="flex items-center gap-2">
-                <input
-                  id="domain-cost"
-                  type="text"
-                  inputMode="numeric"
-                  className="input mono min-w-0 flex-1"
-                  placeholder="1.500.000"
-                  value={costText}
-                  onChange={(event) => setCostText(formatDigits(event.target.value))}
-                />
-                <Dropdown className="!w-[92px] flex-none" value={currency} options={CURRENCIES} onChange={setCurrency} />
-              </div>
-              <label className="mt-1 flex cursor-pointer items-center gap-2 text-[13px]">
-                <input type="checkbox" className="checkbox" checked={autoRenew} onChange={(e) => setAutoRenew(e.target.checked)} />
-                <span>{t("Tự động gia hạn", "Auto-renew enabled")}</span>
-              </label>
-            </div>
-          </div>
-        </FormSection>
+          </FormSection>
+        )}
 
         {kind !== "license" && record?.monitoring == null && (
           <div role="radiogroup" aria-label={t("Theo dõi", "Watch")} className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border pt-3.5 text-[13px]">

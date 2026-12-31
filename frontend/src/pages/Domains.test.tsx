@@ -1,3 +1,4 @@
+import { expiryIcon, healthIcon } from "../lib/monitor";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -11,7 +12,7 @@ import type { Issue } from "../api/queries";
 import { issueLink } from "../lib/worklist";
 import { MeContext } from "../me";
 import { coversHost, Heartbeats, intervalLabel, MonitorPanel } from "./DomainMonitor";
-import { CertExpiry, DomainDialog, Domains } from "./Domains";
+import { ExpiryBadge, DomainDialog, Domains } from "./Domains";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -92,13 +93,13 @@ const isoDay = (days: number) => {
 };
 
 test("table certificate dates use the app format and say when they are close or past", () => {
-  const text = (days: number) => render(<CertExpiry until={isoDay(days)} />).childNodes[0]!.textContent;
+  const text = (days: number) => render(<ExpiryBadge expiresOn={isoDay(days)} />).childNodes[0]!.textContent;
   const shown = (days: number) => isoDay(days).split("-").reverse().join("/");
   expect(text(200)).toBe(shown(200));
   expect(text(12)).toBe("12d left");
-  expect(text(-3)).toBe(`Expired ${shown(-3)}`);
-  expect(render(<CertExpiry until={isoDay(-3)} />).querySelector(".text-error")).not.toBeNull();
-  expect(render(<CertExpiry until={isoDay(25)} />).querySelector(".text-warn")).not.toBeNull();
+  expect(text(-3)).toBe("Expired 3d ago");
+  expect(render(<ExpiryBadge expiresOn={isoDay(-3)} />).querySelector(".is-error")).not.toBeNull();
+  expect(render(<ExpiryBadge expiresOn={isoDay(25)} />).querySelector(".status--warn")).not.toBeNull();
 });
 
 test("intervals are shown with their unit", () => {
@@ -269,11 +270,11 @@ test("inside a project the page keeps its own parameters, columns and saved filt
 test("hidden columns leave no gaps, stay hidden per tab, and the name always shows", async () => {
   const { box, click, column, head, open, widths } = page();
   await open(["/domains"]);
-  expect(head()).toEqual(["Domain", "Expires", "Status", "Project", "Record", "Target / Value", "Provider", "Proxy", "Zero Trust", "Note"]);
+  expect(head()).toEqual(["Domain", "SSL expiry", "Status", "Project", "Record", "Target / Value", "Provider", "Proxy", "Zero Trust", "Note"]);
   await click("Table options");
   expect(Array.from(box.querySelectorAll("dialog label"), (l) => l.textContent?.trim())).not.toContain("Domain");
   for (const name of ["Record", "Provider", "Proxy", "Note"]) await column(name);
-  expect(head()).toEqual(["Domain", "Expires", "Status", "Project", "Target / Value", "Zero Trust"]);
+  expect(head()).toEqual(["Domain", "SSL expiry", "Status", "Project", "Target / Value", "Zero Trust"]);
   expect(widths()).toEqual([6]);
   const table = box.querySelector("table")!;
   expect(table.classList).toContain("fewer-columns");
@@ -282,9 +283,9 @@ test("hidden columns leave no gaps, stay hidden per tab, and the name always sho
   await click("Compact");
   expect(table.classList).toContain("dense-rows");
   await open(["/domains?domains.tab=ssl"]);
-  expect(head()).toEqual(["Name", "Expires", "Status", "Project", "Target / Server"]);
+  expect(head()).toEqual(["Name", "SSL expiry", "Status", "Project", "Target / Server"]);
   await click("Table options");
-  for (const name of ["Project", "Target / Server", "Expires", "Status"]) await column(name);
+  for (const name of ["Project", "Target / Server", "SSL expiry", "Status"]) await column(name);
   expect(head()).toEqual(["Name"]);
 });
 
@@ -376,8 +377,9 @@ test("monitored domains show their status and refresh every 30 seconds with a re
   const watched = row("watched", { monitoring: true, healthy: true, paused: false, cert_until: "2041-01-02", cert_source: "live", uptime: 0.99996 });
   const { box, fetch, open, panel } = page([watched], [{ ...watched, healthy: false }]);
   await open(["/domains?open=watched"]);
-  expect(box.querySelector("tbody th small")!.textContent).toBe("TLS 02/01/2041");
-  const status = () => box.querySelector("tbody .status:not(.text-muted)")!.parentElement!.textContent;
+  expect(box.querySelector("tbody td")!.textContent).toBe("02/01/2041");
+  expect(box.querySelector("tbody th small")).toBeNull();
+  const status = () => box.querySelector("tbody td:nth-child(3) .status")!.parentElement!.textContent;
   // Rounded down: a single failure never reads as 100%.
   expect(status()).toBe("Up24h 99,99%");
   const calls = () => fetch.mock.calls.filter(([url]) => url === "/api/v1/domains").length;
@@ -428,4 +430,45 @@ test("the work list links a domain without a project to its record", () => {
     expect(link(issue, null)).toBe("/domains?open=d1");
     expect(link(issue, "p")).toBe("/projects/p?domain=d1");
   }
+});
+
+test("saved expiry sort uses certificate dates and registration dates stay hidden", async () => {
+  const { box, names, open } = page([
+    row("later", { expires_on: "2020-01-01", cert_until: "2040-01-01" }),
+    row("first", { expires_on: "2040-01-01", cert_until: "2039-01-01" }),
+  ]);
+  await open(["/domains?domains.sort=expires_on.asc"]);
+  expect(names()).toEqual(["first", "later"]);
+  expect(box.textContent).not.toContain("2020");
+  expect(box.querySelectorAll("tbody .status svg[aria-hidden=true]")).toHaveLength(2);
+});
+
+test("editing a domain keeps hidden renewal fields unchanged", async () => {
+  const fetch = vi.fn(async (_url: string, options: RequestInit) => Response.json(options.method === "PATCH" ? { id: "d1" } : []));
+  vi.stubGlobal("fetch", fetch);
+  const renewal = { expires_on: "2036-05-01", auto_renew: true, cost: 500, currency: "USD" };
+  const box = render(<DomainDialog record={row("d1", renewal)} onClose={vi.fn()} />);
+  expect(box.querySelector('[name="expires_on"], #domain-cost')).toBeNull();
+  await act(async () => box.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+  const patch = fetch.mock.calls.find(([, options]) => options.method === "PATCH");
+  expect(JSON.parse(patch![1].body as string)).toMatchObject(renewal);
+});
+
+test("expiry filter ignores registration and uses the licence date on its own tab", async () => {
+  const { open, names, head } = page([
+    row("expired", { cert_until: isoDay(-1) }), row("registration", { expires_on: isoDay(-1) }),
+    row("license", { kind: "license", expires_on: isoDay(-1) }),
+  ]);
+  await open(["/domains?domains.expiry=expired"]);
+  expect(names()).toEqual(["expired"]);
+  await open(["/domains?domains.tab=license&domains.expiry=expired"]);
+  expect(names()).toEqual(["license"]);
+  expect(head()).toContain("Expires");
+});
+
+test("health, certificate and license icons distinguish states without color", () => {
+  expect([healthIcon("up"), healthIcon("down"), healthIcon("pending"), healthIcon("paused"), healthIcon("down", true)])
+    .toEqual(["circleCheck", "circleX", "clock", "circlePause", "lock"]);
+  expect([-1, 0, 30, 31].map(days => expiryIcon(days))).toEqual(["shieldX", "shieldAlert", "shieldAlert", "shieldCheck"]);
+  expect([-1, 14, 31].map(days => expiryIcon(days, true))).toEqual(["calendarX", "calendarClock", "calendarCheck"]);
 });

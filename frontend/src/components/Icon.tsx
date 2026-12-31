@@ -1,5 +1,15 @@
 import {
   Activity,
+  CalendarX,
+  CalendarClock,
+  CalendarCheck,
+  ShieldX,
+  ShieldAlert,
+  ShieldCheck,
+  Clock,
+  CirclePause,
+  CircleX,
+  CircleCheck,
   AlertTriangle,
   Archive,
   ArrowUp,
@@ -78,6 +88,16 @@ import { useSyncExternalStore } from "react";
 import { getAppearance, subscribeAppearance } from "../lib/appearance";
 
 const ICONS = {
+  calendarX: CalendarX,
+  calendarClock: CalendarClock,
+  calendarCheck: CalendarCheck,
+  shieldX: ShieldX,
+  shieldAlert: ShieldAlert,
+  shieldCheck: ShieldCheck,
+  clock: Clock,
+  circlePause: CirclePause,
+  circleX: CircleX,
+  circleCheck: CircleCheck,
   menu: PanelLeft,
   panelRight: PanelRight,
   home: LayoutDashboard,

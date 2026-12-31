@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { api, exportReport } from "../api/client";
-import { useIssues, useRefresh, useServers } from "../api/queries";
+import { useRefresh, useServers } from "../api/queries";
 import type { BulkChange, FileFormat, ProjectServerGroup, ServerGroupInput, ServerRow } from "../api/types";
 import { Icon, type IconName } from "../components/Icon";
 import { ServerPanel, ServerStatusLabel, formatStorage, serverRoleIcon } from "../components/ServerPanel";
@@ -51,7 +51,6 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
   const statuses = serverStatuses(lang);
   const { canEditServers } = useMe();
   const servers = useServers();
-  const issues = useIssues();
   const [globalScope] = useProjectScope();
   const embedded = !!projectId;
   const scope = projectId ?? globalScope;
@@ -621,7 +620,6 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
           <ServerPanel
             key={current.id}
             server={current}
-            issues={(issues.data ?? []).filter((issue) => issue.id === current.id)}
             onClose={() => setSelected("")}
           />
         )}
@@ -657,7 +655,6 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
         <ServerPanel
           key={current.id}
           server={current}
-          issues={(issues.data ?? []).filter((issue) => issue.id === current.id)}
           onClose={() => setSelected("")}
         />
       )}

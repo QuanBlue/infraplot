@@ -94,7 +94,7 @@ export type CheckType = "tls" | "http" | "login";
 
 export type Column = { field: string, title: string, };
 
-export type CompletenessField = "owner" | "bo" | "map" | "docs" | "contacts" | "ip" | "cloud_network" | "os" | "cpu" | "ram" | "disk" | "ports" | "review" | "expiry";
+export type CompletenessField = "owner" | "bo" | "map" | "docs" | "contacts" | "ip" | "cloud_network" | "os" | "cpu" | "ram" | "disk" | "ports" | "expiry";
 
 export type CompletenessGap = { field: CompletenessField, 
 /**
@@ -168,7 +168,7 @@ export type DomainInput = { kind: DomainKind, name: string, project_id: string |
 
 export type DomainKind = "domain" | "ssl" | "license";
 
-export type DomainRow = { id: string, kind: DomainKind, name: string, project_id: string | null, project: string | null, project_name: string | null, server_id: string | null, server: string | null, record_type: string, proxied: boolean, zero_trust: boolean, port: number | null, path: string, target: string, provider: string, expires_on: string | null, auto_renew: boolean, cost: number | null, currency: string, note: string, file_count: number, monitoring?: boolean | null, paused?: boolean | null, healthy?: boolean | null, check_type?: CheckType | null, 
+export type DomainRow = { id: string, kind: DomainKind, name: string, project_id: string | null, project: string | null, project_name: string | null, server_id: string | null, server: string | null, record_type: string, proxied: boolean, zero_trust: boolean, port: number | null, path: string, target: string, provider: string, expires_on: string | null, auto_renew: boolean, cost: number | null, currency: string, note: string, file_count: number, monitoring?: boolean | null, paused?: boolean | null, healthy?: boolean | null, failing_since?: string | null, failure_reason?: number | null, failure_status?: number | null, check_type?: CheckType | null, 
 /**
  * Share of good checks in the last 24 hours, only in the list.
  */

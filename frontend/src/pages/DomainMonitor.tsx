@@ -1,3 +1,4 @@
+import { expiryIcon, healthIcon, health, type Health, useReason } from "../lib/monitor";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { ApiError, api } from "../api/client";
@@ -58,13 +59,7 @@ export function coversHost(cert: Pick<Certificate, "sans" | "cn">, host: string)
   });
 }
 
-type Health = "down" | "pending" | "up" | "paused" | "off";
 const HEALTH_ORDER: Health[] = ["down", "pending", "up", "paused"];
-export function health(m: { enabled?: boolean | null; paused?: boolean | null; healthy?: boolean | null }): Health {
-  if (!m.enabled) return "off";
-  if (m.paused) return "paused";
-  return m.healthy == null ? "pending" : m.healthy ? "up" : "down";
-}
 /** Sorts what needs attention first, then by uptime. Records nobody watches have no value and go last. */
 export function healthRank(item: DomainRow) {
   const state = health({ ...item, enabled: item.monitoring });
@@ -73,7 +68,7 @@ export function healthRank(item: DomainRow) {
 function useHealthLabel() {
   const t = useT();
   return (state: Health) => ({
-    up: t("Hoạt động", "Up"), down: t("Gián đoạn", "Down"), pending: t("Đang chờ", "Pending"),
+    up: t("Hoạt động", "Up"), down: t("Đang lỗi", "Down"), pending: t("Đang chờ", "Pending"),
     paused: t("Tạm dừng", "Paused"), off: t("Đang tắt", "Off"),
   })[state];
 }
@@ -84,34 +79,22 @@ export function HealthCell({ item }: { item: DomainRow }) {
   const label = useHealthLabel();
   const t = useT();
   const state = health({ ...item, enabled: item.monitoring });
-  if (state === "off") return <span className="text-muted">—</span>;
+  const stopped = state === "down" && item.failure_reason === 15;
+  if (state === "off") return <span className="inline-flex min-h-9 items-center text-muted">—</span>;
   return (
-    <span className="flex flex-col leading-[18px]">
-      <Status tone={state === "up" ? "ok" : state === "down" ? "error" : "off"}>{label(state)}</Status>
-      {item.uptime != null && <small className="text-muted" title={t("Khả dụng 24 giờ", "Uptime, last 24 hours")}>24h {percent(item.uptime)}</small>}
+    <span className="flex min-h-9 flex-col justify-center leading-[18px]">
+      <Status icon={healthIcon(state, stopped)} tone={state === "up" ? "ok" : state === "down" ? "error" : "off"}>{stopped ? t("Đã dừng", "Stopped") : label(state)}</Status>
+      {item.uptime != null && <small className="pl-[22px] text-muted" title={t("Khả dụng 24 giờ", "Uptime, last 24 hours")}>24h {percent(item.uptime)}</small>}
     </span>
   );
 }
 
-function HealthPill({ state }: { state: Health }) {
+function HealthPill({ state, stopped }: { state: Health; stopped: boolean }) {
   const label = useHealthLabel();
-  const tone = { up: "bg-ok", down: "bg-error", pending: "bg-warn", paused: "bg-connector", off: "bg-connector" }[state];
-  return <span className={`rounded-full px-3.5 py-1 text-[15px] font-semibold leading-5 text-surface ${tone}`}>{label(state)}</span>;
-}
-
-function useReason() {
   const t = useT();
-  const words = [t("Hoạt động", "Up"), t("Chứng chỉ hết hạn", "Certificate expired"), t("Chứng chỉ chưa hiệu lực", "Certificate not yet valid"),
-    t("Chứng chỉ sai tên miền", "Hostname mismatch"), t("CA không tin cậy", "Untrusted issuer"),
-    t("Lỗi kết nối", "Connection failed"), t("Quá thời gian chờ", "Timeout"), t("Lỗi DNS", "DNS failure"),
-    t("Lỗi TLS", "TLS failure"), t("Địa chỉ bị chặn", "Blocked address"),
-    t("Mã trả về ngoài khoảng chấp nhận", "Unexpected status"), t("Không thấy từ khóa", "Keyword missing"),
-    t("Đăng nhập bị từ chối", "Sign-in rejected"), t("Chuyển hướng quá nhiều lần", "Too many redirects"),
-    t("Phản hồi HTTP lỗi", "Invalid HTTP answer"), t("Đã dừng sau 3 lần bị từ chối", "Stopped after 3 rejections"),
-    t("Trang đăng nhập chuyển sang địa chỉ khác, không gửi mật khẩu", "Sign-in moved to another address, password not sent")];
-  return (reason: number, status?: number | null, ok = false) =>
-    ok && reason === 4 ? t("Hoạt động (đã chấp nhận CA)", "Up (issuer accepted)")
-      : `${words[reason] ?? t("Lỗi", "Failed")}${status ? ` (HTTP ${status})` : ""}`;
+  return <Status icon={healthIcon(state, stopped)} tone={state === "up" ? "ok" : state === "down" ? "error" : "off"}>
+    <b>{state === "down" && stopped ? t("Đã dừng", "Stopped") : label(state)}</b>
+  </Status>;
 }
 
 export function Heartbeats({ beats }: { beats: Beat[] }) {
@@ -180,7 +163,7 @@ export function MonitorPanel({ item, editable, canFiles }: { item: DomainRow; ed
   return <section className="flex min-w-0 flex-col gap-3 text-[13px] [overflow-wrap:anywhere]">
     <div className="cluster justify-between">
       <div className="flex items-center gap-2"><h3>{t("Giám sát", "Monitoring")}</h3>{m.enabled && <span className="tag">{kind}</span>}</div>
-      <HealthPill state={state} />
+      <HealthPill state={state} stopped={m.stopped} />
     </div>
     {m.stopped && <div role="alert" className="flex flex-col gap-2 rounded-lg border border-error/40 bg-error/8 p-2.5">
       <p><b>{t("Đã dừng đăng nhập thử", "Sign-in check stopped")}</b><br />{t("Trang web từ chối tài khoản 3 lần liên tiếp. InfraPlot dừng lại để tránh làm khóa tài khoản.", "The website rejected the account 3 times in a row. InfraPlot stopped to avoid getting the account locked.")}</p>
@@ -206,7 +189,7 @@ export function MonitorPanel({ item, editable, canFiles }: { item: DomainRow; ed
       <ResponseChart points={m.chart} interval={m.interval_seconds} />
     </>}
     {expiry && days !== null && <div className="flex flex-col gap-0.5">
-      <div>TLS · {sourceLabel} · {date(expiry)} · <strong className={days <= 14 ? "text-error" : days <= 30 ? "text-warn" : ""}>{days < 0 ? t(`hết hạn ${-days} ngày`, `expired ${-days} days ago`) : t(`còn ${days} ngày`, `${days} days left`)}</strong></div>
+      <div>TLS · {sourceLabel} · {date(expiry)} · <Status icon={expiryIcon(days)} tone={days <= 14 ? "error" : days <= 30 ? "warn" : "ok"}>{days < 0 ? t(`hết hạn ${-days} ngày`, `expired ${-days} days ago`) : t(`còn ${days} ngày`, `${days} days left`)}</Status></div>
       {cert && <small className="text-muted">{t("Cấp bởi", "Issuer")} · {cert.issuer}</small>}
       {source === "live" && m.live && file && m.live.fingerprint !== file.fingerprint && <small>{t("Chứng chỉ trực tiếp khác tệp đã lưu. CDN như Cloudflare có thể dùng chứng chỉ riêng.", "The live certificate differs from the saved file. A CDN such as Cloudflare may use its own edge certificate.")}</small>}
     </div>}
@@ -224,7 +207,7 @@ export function MonitorPanel({ item, editable, canFiles }: { item: DomainRow; ed
     {!!m.events?.length && <details><summary className="cursor-pointer">{t("Lịch sử sự cố", "Incident history")}</summary>
       <ul className="mt-1 grid gap-1 text-xs">
         {m.events.map(e => <li key={e.id}>{dateTime(e.occurred_at)} · {e.event === 1
-          ? `${t("Gián đoạn", "Down")}${e.reason ? `: ${reason(e.reason, e.status)}` : ""}`
+          ? `${t("Đang lỗi", "Down")}${e.reason ? `: ${reason(e.reason, e.status)}` : ""}`
           : e.event === 2 ? `${t("Hoạt động lại", "Recovered")}${e.since ? ` (${t("gián đoạn từ", "down since")} ${dateTime(e.since)})` : ""}`
             : t("Chứng chỉ đã thay đổi", "Certificate changed")}</li>)}
       </ul>
@@ -392,7 +375,7 @@ function MonitorForm({ item, m, canFiles, path, onSaved }: {
 
     {error && <p role="alert" className="text-error">{error.message}</p>}
     {tried && <div role="status" className={`rounded-lg border p-2.5 ${tried.ok ? "border-ok/40 bg-ok/8" : "border-error/40 bg-error/8"}`}>
-      <Status tone={tried.ok ? "ok" : "error"}><b>{tried.ok ? t("Đạt", "Passed") : t("Không đạt", "Failed")}</b></Status>
+      <Status icon={healthIcon(tried.ok ? "up" : "down")} tone={tried.ok ? "ok" : "error"}><b>{tried.ok ? t("Đạt", "Passed") : t("Không đạt", "Failed")}</b></Status>
       <div>{reason(tried.reason, tried.status, tried.ok)} · {millis(tried.latency)}</div>
       {tried.certificate && <small className="text-muted">{t("Chứng chỉ đến", "Certificate until")} {date(tried.certificate.not_after)} · {tried.certificate.issuer}</small>}
     </div>}

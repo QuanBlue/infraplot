@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
 import { api, exportReport } from "../api/client";
-import { type Saved, useAssets, useContacts, useDomains, useFirewall, useIps, useIssues, useProjects, useRefresh, useServers, useServerServices, useTemplates, vulnerabilityListOptions } from "../api/queries";
+import { type Saved, useAssets, useContacts, useDomains, useFirewall, useIps, useReportIssues, useProjects, useRefresh, useServers, useServerServices, useTemplates, vulnerabilityListOptions } from "../api/queries";
 import type { Column, Dataset, FileFormat, Filter, Operator, ReportDefinition, ReportField, ReportTemplate } from "../api/types";
 import { Icon } from "../components/Icon";
 import { Skeleton } from "../components/Skeleton";
@@ -597,7 +597,7 @@ function useRows(report: ReportDefinition) {
   const ips = useIps().data;
   const assets = useAssets().data;
   const contacts = useContacts().data;
-  const issues = useIssues().data;
+  const issues = useReportIssues().data;
   const vulnerabilities = useKept(useQuery({ ...vulnerabilityListOptions(), enabled: report.dataset === "vulnerabilities" })).data;
   const data = {
     projects,

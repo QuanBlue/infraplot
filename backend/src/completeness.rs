@@ -53,23 +53,14 @@ pub enum CompletenessField {
     Ram,
     Disk,
     Ports,
-    Review,
     Expiry,
 }
 use CompletenessField as Field;
 
 /// In the order the queries below return them.
 const PROJECT: [Field; 5] = [Field::Owner, Field::Bo, Field::Map, Field::Docs, Field::Contacts];
-const SERVER: [Field; 8] = [
-    Field::Ip,
-    Field::CloudNetwork,
-    Field::Os,
-    Field::Cpu,
-    Field::Ram,
-    Field::Disk,
-    Field::Ports,
-    Field::Review,
-];
+const SERVER: [Field; 7] =
+    [Field::Ip, Field::CloudNetwork, Field::Os, Field::Cpu, Field::Ram, Field::Disk, Field::Ports];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -250,13 +241,11 @@ async fn reports(
         has_ram: bool,
         has_disk: bool,
         has_ports: bool,
-        reviewed: bool,
     }
     let servers: Vec<Server> = sqlx::query_as(
         "SELECT project_id, id, os, cloud, security_group_ids, vpc_id IS NOT NULL AS has_vpc,
                 ips <> '' AS has_ip, cpu IS NOT NULL AS has_cpu, ram_gb IS NOT NULL AS has_ram,
-                disk_gb IS NOT NULL AS has_disk, ports <> '' AS has_ports,
-                review_due >= now() AS reviewed
+                disk_gb IS NOT NULL AS has_disk, ports <> '' AS has_ports
          FROM server_rows WHERE project_id = ANY($1) AND status <> 'retired'
          ORDER BY created_at, id",
     )
@@ -278,14 +267,13 @@ async fn reports(
             Some(server.has_ram),
             Some(server.has_disk),
             Some(server.has_ports || has_rules),
-            Some(server.reviewed),
         ];
         checks.add(Some(server.id), &SERVER, &values);
     }
 
     let rows: Vec<(Uuid, Uuid, bool)> = sqlx::query_as(
         "SELECT project_id, id, expires_on IS NOT NULL FROM domains
-         WHERE project_id = ANY($1) ORDER BY created_at, id",
+         WHERE kind <> 'domain' AND project_id = ANY($1) ORDER BY created_at, id",
     )
     .bind(&ids)
     .fetch_all(&mut *tx)
@@ -300,7 +288,9 @@ async fn reports(
     let rows: Vec<(Uuid, Uuid, Field, Option<Uuid>, String)> = sqlx::query_as(
         "SELECT m.project_id, m.id, m.field, coalesce(m.server_id, m.domain_id), m.reason
          FROM completeness_marks m LEFT JOIN servers s ON s.id = m.server_id
-         WHERE m.project_id = ANY($1) AND s.status IS DISTINCT FROM 'retired'
+         LEFT JOIN domains d ON d.id = m.domain_id
+         WHERE m.project_id = ANY($1) AND m.field <> 'review' AND s.status IS DISTINCT FROM 'retired'
+           AND d.kind IS DISTINCT FROM 'domain'
          ORDER BY m.id",
     )
     .bind(&ids)

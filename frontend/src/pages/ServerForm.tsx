@@ -715,18 +715,6 @@ function Editor({ id, source, initial }: { id?: string; source?: ReturnType<type
                   options={items(locations.data, draft.location_id)}
                   onCreate={canEditCatalogKind("location") ? addItem("location", locations.refetch) : undefined}
                 />
-                <SelectField
-                  label={t("Chu kỳ rà soát", "Review cycle")}
-                  name="review_months"
-                  value={draft.review_months}
-                  onChange={(event) => change({ review_months: Number(event.target.value) })}
-                >
-                  {[...new Set([1, 3, 6, 12, draft.review_months ?? 3])].sort((a, b) => a - b).map((months) => (
-                    <option key={months} value={months}>
-                      {t(`${months} tháng`, `${months} ${months === 1 ? "month" : "months"}`)}
-                    </option>
-                  ))}
-                </SelectField>
               </div>
             </Section>
             )}

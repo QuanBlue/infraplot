@@ -3,8 +3,8 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { MemoryRouter } from "react-router";
 import { expect, onTestFinished, test, vi } from "vitest";
-import type { Issue } from "../api/queries";
-import type { Me, ProjectRow, ServerRow } from "../api/types";
+import { attentionIssues, type Issue } from "../api/queries";
+import type { DomainRow, Me, ProjectRow, ServerRow } from "../api/types";
 import { setLang } from "../lib/i18n";
 import { daysUntil, workGroups, workStages } from "../lib/worklist";
 import { MeContext } from "../me";
@@ -83,10 +83,13 @@ test("each item links to where it is fixed, or to its record for people who cann
 function mount(data: Record<string, unknown>, cached = true) {
   setLang("en");
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const showModal = HTMLDialogElement.prototype.showModal;
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  onTestFinished(() => { HTMLDialogElement.prototype.showModal = showModal; });
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal("fetch", () => new Promise(() => {}));
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
-  if (cached) for (const key of ["issues", "projects", "servers", "completeness"]) client.setQueryData([key], data[key] ?? []);
+  if (cached) for (const key of ["issues", "projects", "servers", "completeness", "domains"]) client.setQueryData([key], data[key] ?? []);
   const box = document.body.appendChild(document.createElement("div"));
   const root = createRoot(box);
   const me = { user: { role: "user" }, permissions: ["projects.view"], owner_projects: ["p1"], bo_projects: [] } as unknown as Me;
@@ -95,7 +98,7 @@ function mount(data: Record<string, unknown>, cached = true) {
   ));
   onTestFinished(() => { act(() => root.unmount()); client.clear(); box.remove(); vi.unstubAllGlobals(); });
   const button = (text: string) => [...box.querySelectorAll("button")].find((el) => el.textContent?.includes(text))!;
-  return { box, button, click: (el: HTMLElement) => act(() => el.click()) };
+  return { box, button, client, click: (el: HTMLElement) => act(() => el.click()) };
 }
 
 const projects = [project("p1", "Alpha"), project("p2", "Beta"), project("p3", "Gamma")];
@@ -116,24 +119,53 @@ test("work falls into overdue, due soon and needs an update", () => {
   expect(stages.update.map((row) => row.issue.id)).toEqual(["retest", "s1"]);
 });
 
-test("the work list comes first, opens on the most urgent tab, and a long list opens with show all", () => {
-  const issues = [...Array.from({ length: 7 }, (_, n) => issue("no_ports", "server", `web-${n}`)), issue("domain_expiring", "domain", "gone", "2020-01-01")];
-  const { box, button, click } = mount({ projects, servers: [server("web-0", "p1")], issues });
-  const list = box.querySelector(".overview")!.firstElementChild!;
-  expect(list.querySelector("h2")!.textContent).toBe("To do");
-  expect([...list.querySelectorAll("li")].map((li) => li.textContent)).toEqual([expect.stringContaining("goneDomain / SSL expired")]);
-  expect(button("Due soon")).toBeUndefined();
-  click(button("Needs an update"));
-  expect(list.querySelectorAll("li")).toHaveLength(5);
-  click(button("Show all 7"));
-  expect(list.querySelectorAll("li")).toHaveLength(7);
-  expect(list.querySelector("li a")!.getAttribute("href")).toBe("/servers/web-0/edit?section=network");
-  expect(list.querySelector("li")!.textContent).toContain("Alpha · An");
+const domain = (id: string, more: Partial<DomainRow> = {}) =>
+  ({ id, name: id, project_id: "p1", kind: "domain", monitoring: true, healthy: false, failure_reason: 5, ...more }) as DomainRow;
+
+test("the card opens the chosen stage, shows every row, and closes on navigation", () => {
+  const domains = Array.from({ length: 7 }, (_, i) => domain(`web-${i}`));
+  const issues = [issue("cert_expiring", "domain", "web-0", "2020-01-01"), issue("no_ports", "server", "s1")];
+  const { box, button, click } = mount({ projects, domains, issues });
+  expect(button("Down").getAttribute("aria-label")).toBe("Down: 7 items");
+  expect(button("Cert expired").getAttribute("aria-label")).toBe("Cert expired: 1 item");
+  expect(button("Cert expiring")).toBeUndefined();
+  expect(box.querySelector(".proj-stat")!.textContent).toContain("0Cert expiring");
+  expect(box.querySelector("dialog")).toBeNull();
+  click(button("Cert expired"));
+  expect(box.querySelector('dialog [aria-selected="true"]')!.textContent).toBe("Cert expired1");
+  expect(box.querySelectorAll(".work-list li")).toHaveLength(1);
+  click(box.querySelector<HTMLElement>("dialog [role=tab]")!);
+  expect(box.querySelectorAll(".work-list li")).toHaveLength(7);
+  const link = box.querySelector<HTMLAnchorElement>(".work-list a")!;
+  expect(link.getAttribute("href")).toBe("/projects/p1?domain=web-0");
+  expect(link.textContent).toContain("Alpha · Lan");
+  click(link);
+  expect(box.querySelector("dialog")).toBeNull();
 });
 
-test("nothing to do is said plainly", () => {
-  const { box } = mount({ projects, servers: [server("web", "p1")] });
-  expect(box.querySelector(".overview")!.firstElementChild!.textContent).toContain("Nothing to do");
+test("only certificate dates count, once per visible record and within scope", () => {
+  const domains = [domain("ssl", { kind: "ssl" }), domain("site"), domain("license", { kind: "license" }), domain("other", { project_id: "p2" })];
+  const issues = domains.flatMap(d => ["cert_expiring", "domain_expiring"].map(kind =>
+    issue(kind, "domain", d.id, "2020-01-01", { project_id: d.project_id })));
+  expect(attentionIssues(issues, domains, "p1").map(i => i.id)).toEqual(["ssl", "site"]);
+});
+
+test("paused, disabled and pending checks, registration dates and server issues leave the card clear", () => {
+  const domains = [domain("paused", { paused: true }), domain("off", { monitoring: false }), domain("pending", { healthy: null })];
+  const { box } = mount({ projects, domains, issues: [issue("domain_expiring", "domain", "off"), issue("no_ports", "server", "web")] });
+  expect(box.querySelector(".proj-stat")!.textContent).toContain("All domains & SSL are fine");
+  expect(box.querySelector(".proj-stat button")).toBeNull();
+});
+
+test.each(["domains", "issues"])("%s failure shows retry instead of all clear", async (key) => {
+  const { box, client } = mount({ projects });
+  const query = client.getQueryCache().find({ queryKey: [key] })!;
+  await act(async () => {
+    query.setState({ error: new Error("Unavailable"), status: "error" });
+    await new Promise(resolve => setTimeout(resolve, 10));
+  });
+  expect(box.textContent).toContain("Retry");
+  expect(box.textContent).not.toContain("All domains & SSL are fine");
 });
 
 test("nothing shows until the list can, so the page does not jump", () => {
@@ -156,12 +188,17 @@ test("the tree says what is missing, sorts by the most missing, and lists every 
   expect(box.querySelector("tbody td.mono")!.textContent).toBe("10.0.0.110.0.0.2VIP10.0.0.3");
 });
 
-test("issue types show counts and filter within a stage", () => {
-  const issues = [issue("no_ports", "server", "web"), issue("inactive_contact", "server", "other")];
-  const { box } = mount({ projects, issues });
+test("down only includes stopped sign-in checks and supports filtering and Escape", () => {
+  const { box, button, click } = mount({ projects, domains: [domain("web"), domain("login", { failure_reason: 15 })] });
+  const trigger = button("Down");
+  trigger.focus();
+  click(trigger);
   const select = box.querySelector<HTMLSelectElement>('select[aria-label="Issue type"]')!;
-  expect(select.textContent).toContain("No ports declared (1)");
-  act(() => { select.value = "no_ports"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  expect(select.textContent).toContain("Stopped after 3 rejections (1)");
+  act(() => { select.value = "Connection failed"; select.dispatchEvent(new Event("change", { bubbles: true })); });
   expect(box.querySelectorAll(".work-list li")).toHaveLength(1);
   expect(box.querySelector(".work-list li")!.textContent).toContain("web");
+  act(() => { select.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  expect(box.querySelector("dialog")).toBeNull();
+  expect(document.activeElement).toBe(trigger);
 });

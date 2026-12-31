@@ -1,6 +1,6 @@
 import { ProfileHover } from "../components/ProfileCard";
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { api } from "../api/client";
 import { useIssues, useProjects, useServers } from "../api/queries";
@@ -13,29 +13,27 @@ import { ServerAddressCell } from "../components/ServerAddresses";
 import { ServerPanel, ServerStatusLabel, formatStorage, serverRoleIcon } from "../components/ServerPanel";
 import { WorkList, WorkListSkeleton } from "../components/WorkList";
 import "../components/overview.css";
-import { Button, Empty, Loaded, Status, Tabs } from "../components/ui";
+import { Button, Empty, Loaded, Tabs } from "../components/ui";
 import { formatBandwidthMbps, sumBandwidthMbps } from "../lib/bandwidth";
 import { matches, number } from "../lib/format";
 import { useI18n, useT } from "../lib/i18n";
-import { ENVIRONMENTS, issueLabels } from "../lib/labels";
+import { ENVIRONMENTS } from "../lib/labels";
 import { useProjectScope } from "../lib/store";
 import { workGroups } from "../lib/worklist";
 import { useMe } from "../me";
 
 /** How many servers a project shows before linking to the full list. */
 const PER_PROJECT = 30;
-const ISSUE_KINDS = ["not_reviewed", "no_ports", "retired_with_ip", "inactive_contact"] as const;
 
 export function Overview() {
   const { lang, t } = useI18n();
   const navigate = useNavigate();
-  const issueMap = issueLabels(lang);
   const { canEditServers, canManageProject } = useMe();
   const canViewHistory = canEditServers();
   const [scope] = useProjectScope();
   const servers = useServers();
   const projects = useProjects();
-  const issues = useIssues();
+  const issues = useIssues(true, scope);
   const scores = useCompletenessScores();
   const changes = useQuery({
     queryKey: ["changes"],
@@ -49,14 +47,6 @@ export function Overview() {
   const [selected, setSelected] = useState("");
   const [byMissing, setByMissing] = useState(false);
 
-  const byServer = useMemo(() => {
-    const map = new Map<string, NonNullable<typeof issues.data>>();
-    for (const issue of issues.data ?? []) {
-      if (issue.entity === "server") map.set(issue.id, [...(map.get(issue.id) ?? []), issue]);
-    }
-    return map;
-  }, [issues.data]);
-
   const inScope = (servers.data ?? []).filter((server) => !scope || server.project_id === scope);
   const live = inScope.filter((server) => server.status !== "retired");
   const activeCount = live.filter((server) => server.status === "active").length;
@@ -64,9 +54,10 @@ export function Overview() {
   const totalRam = live.reduce((sum, s) => sum + (s.ram_gb ?? 0), 0);
   const totalBandwidthMbps = sumBandwidthMbps(live);
   const totalDisk = live.reduce((sum, s) => sum + (s.disk_gb ?? 0), 0);
+  const [storage, storageUnit] = totalDisk > 0 ? formatStorage(totalDisk).split(" ") : ["0", "GB"];
+  const [bandwidth, bandwidthUnit] = formatBandwidthMbps(totalBandwidthMbps).split(" ");
   const activeProjectCount = scope ? 1 : (projects.data ?? []).filter((project) => !project.archived).length;
-  const withIssue = (kind: string) => inScope.filter((server) => byServer.get(server.id)?.some((issue) => issue.issue === kind));
-  const shown = (tab === "all" ? live : withIssue(tab)).filter((server) =>
+  const shown = live.filter((server) =>
     matches(query, server.name, server.ips, server.elastic_ip, server.vmid, server.owner, server.project, server.project_name),
   );
   const filtering = !!query || tab !== "all";
@@ -81,9 +72,8 @@ export function Overview() {
   const isOpen = (id: string) => opened[id] ?? (!!query || !!scope);
   const setAll = (value: boolean) => setOpened(Object.fromEntries(groups.map((group) => [group.project.id, value])));
   const current = inScope.find((server) => server.id === selected);
-  const vulnerabilityIssues = (issues.data ?? []).filter((issue) => issue.entity === "vulnerability" && (!scope || issue.project_id === scope));
   const work = workGroups(
-    (issues.data ?? []).filter((issue) => !scope || issue.project_id === scope),
+    issues.data ?? [],
     { servers: servers.data ?? [], projects: projects.data ?? [], access: { canEditServers, canManageProject }, lang },
   );
 
@@ -95,42 +85,74 @@ export function Overview() {
   return (
     <>
       <div className="overview flex min-w-0 flex-[1_1_0] flex-col gap-3">
-        {!(projects.data?.length === 0 && !issues.data?.length) && (
+        <section className="proj-stats flex-none" aria-label={t("Tổng quan", "Overview")}>
           <Loaded query={issues}>{() => <WorkList groups={work} />}</Loaded>
-        )}
-
-        {servers.data && projects.data && (
-          <p className="overview-facts flex-none">
-            <span><b>{number(live.length)}</b> {t(`server đang dùng, ${number(activeCount)} đang chạy`, `servers in use, ${number(activeCount)} running`)}</span>
-            <Link className="link" to="/projects"><b>{number(activeProjectCount)}</b> {t("dự án", activeProjectCount === 1 ? "project" : "projects")}</Link>
-            {totalCpu > 0 && <span><b>{number(totalCpu)}</b> vCPU</span>}
-            {totalRam > 0 && <span><b>{number(totalRam)}</b> GB RAM</span>}
-            {totalDisk > 0 && <span><b>{formatStorage(totalDisk)}</b> {t("lưu trữ", "storage")}</span>}
-            {totalBandwidthMbps > 0 && <span><b>{formatBandwidthMbps(totalBandwidthMbps)}</b> {t("băng thông", "bandwidth")}</span>}
-          </p>
-        )}
+          {servers.data && projects.data && (
+            <>
+              <div className="proj-stat">
+                <div className="proj-stat__head">
+                  <span>{t("Server đang dùng", "Servers in use")}</span>
+                  <span className="proj-stat__icon"><Icon name="server" size={12} /></span>
+                </div>
+                <div className="proj-stat__val">{number(live.length)}</div>
+                <div className="proj-stat__sub">{t(`${number(activeCount)} đang chạy`, `${number(activeCount)} running`)}</div>
+              </div>
+              <div className="proj-stat">
+                <div className="proj-stat__head">
+                  <span>{t("Tài nguyên", "Compute footprint")}</span>
+                  <span className="proj-stat__icon">
+                    <Icon name="cpu" size={12} />
+                  </span>
+                </div>
+                <div className="proj-stat__metrics">
+                  <div>
+                    <span className="proj-stat__val">{number(totalCpu)}</span>
+                    <span className="proj-stat__sub">vCPU</span>
+                  </div>
+                  <div>
+                    <span className="proj-stat__val">{number(totalRam)}</span>
+                    <span className="proj-stat__sub">GB RAM</span>
+                  </div>
+                  <div>
+                    <span className="proj-stat__val">{storage}</span>
+                    <span className="proj-stat__sub">{storageUnit} {t("lưu trữ", "storage")}</span>
+                  </div>
+                  {totalBandwidthMbps > 0 && (
+                    <div title={t("Tổng băng thông", "Total bandwidth")}>
+                      <span className="proj-stat__val">{bandwidth}</span>
+                      <span className="proj-stat__sub">
+                        <span className="sr-only">{t("Băng thông", "Bandwidth")} </span>
+                        {bandwidthUnit}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+              <Link className="proj-stat no-underline" to="/projects">
+                <div className="proj-stat__head">
+                  <span>{t("Dự án", "Projects")}</span>
+                  <span className="proj-stat__icon"><Icon name="folder" size={12} /></span>
+                </div>
+                <div className="proj-stat__val">{number(activeProjectCount)}</div>
+              </Link>
+            </>
+          )}
+        </section>
 
         <div className="panel flex min-w-0 flex-none flex-col gap-3 px-5 pt-3.5 pb-5 max-sm:px-3">
 
         <div className="flex flex-none flex-wrap items-center justify-between gap-2">
           <div className="min-w-0 flex-1">
             <Tabs
-              label={t("Lọc theo việc cần xử lý", "Filter by issues")}
+              label={t("Tổng quan", "Overview")}
               value={tab}
               onChange={(value) => {
                 setTab(value);
                 setOpened({});
-                if (value === "changes" || value === "vulnerabilities") setSelected("");
+                if (value === "changes") setSelected("");
               }}
               items={[
                 ["all", t("Tất cả", "All"), servers.data && live.length],
-                ...ISSUE_KINDS
-                  .map((kind) => [kind, withIssue(kind).length] as const)
-                  .filter(([kind, count]) => count || kind === tab)
-                  .map(([kind, count]): [string, string, number] => [kind, issueMap[kind] ?? kind, count]),
-                ...(vulnerabilityIssues.length || tab === "vulnerabilities"
-                  ? [["vulnerabilities", t("Lỗ hổng ATTT", "Vulnerabilities"), vulnerabilityIssues.length] as [string, string, number]]
-                  : []),
                 ...(canViewHistory
                   ? [["changes", t("Lịch sử thay đổi", "Change history"), changes.data?.length] as [string, string, number?]]
                   : []),
@@ -144,21 +166,7 @@ export function Overview() {
             </Link>
           )}
         </div>
-        {tab === "vulnerabilities" ? (
-          <div className="table-scroll">
-            {vulnerabilityIssues.length === 0 && <Empty title={t("Không có cảnh báo lỗ hổng ATTT", "No vulnerability alerts")} />}
-            {vulnerabilityIssues.map((issue) => (
-              <Link key={`${issue.id}-${issue.issue}`} to={`/vulnerabilities/${issue.id}`} className="list-item">
-                <Icon name="shield" size={15} />
-                <div className="min-w-0 flex-1">
-                  <div className="truncate font-medium">{issue.name}</div>
-                  <div className="truncate text-muted">{[issue.project, issue.owner, issue.detail].filter(Boolean).join(" · ")}</div>
-                </div>
-                <Status tone={issue.issue === "vuln_overdue" ? "error" : "warn"}>{issueMap[issue.issue] ?? issue.issue}</Status>
-              </Link>
-            ))}
-          </div>
-        ) : tab === "changes" ? (
+        {tab === "changes" ? (
           <div className="table-scroll">
             <Loaded query={changes} skeleton="table">{(entries) => <History entries={entries} />}</Loaded>
           </div>
@@ -197,18 +205,16 @@ export function Overview() {
                       <thead>
                         <tr>
                           <th className="w-[25%]">{t("Dự án / Server", "Project / Server")}</th>
-                          <th className="w-[16%]">IP</th>
+                          <th className="w-[24%]">IP</th>
                           <th className="col-func w-[13%]">{t("Chức năng", "Role")}</th>
                           <th className="col-env w-[10%]">{t("Môi trường", "Env")}</th>
                           <th className="col-own w-[13%]">Owner</th>
-                          <th className="col-iss w-[12%]">{t("Cần xử lý", "Attention")}</th>
-                          <th className="w-[11%]">{t("Trạng thái", "Status")}</th>
+                          <th className="w-[15%]">{t("Trạng thái", "Status")}</th>
                         </tr>
                       </thead>
                       {groups.map(({ project, servers: rows }) => {
                         const open = isOpen(project.id);
                         const visible = open ? rows.slice(0, PER_PROJECT) : [];
-                        const broken = rows.filter((server) => byServer.has(server.id)).length;
                         return (
                           <tbody key={project.id}>
                             <tr
@@ -256,13 +262,6 @@ export function Overview() {
                               <td className="col-own truncate text-[12.5px] text-muted">
                                 <ProfileHover contactId={project.owner_id} projectId={project.id} name={project.owner || "—"} />
                               </td>
-                              <td className="col-iss">
-                                {broken > 0 && (
-                                  <Status tone="warn">
-                                    {t(`${broken} server`, `${broken} ${broken === 1 ? "server" : "servers"}`)}
-                                  </Status>
-                                )}
-                              </td>
                               <td onClick={(e) => e.stopPropagation()}>
                                 <div className="flex items-center justify-end gap-1.5">
                                   <span className="proj-count-pill">{rows.length}</span>
@@ -283,7 +282,6 @@ export function Overview() {
                                     <ServerLine
                                       key={server.id}
                                       server={server}
-                                      issue={byServer.get(server.id)?.map((issue) => issueMap[issue.issue]).join(", ")}
                                       selected={server.id === selected}
                                       onPick={() => setSelected(server.id === selected ? "" : server.id)}
                                       onOpen={() => navigate(`/servers/${server.id}`)}
@@ -291,7 +289,7 @@ export function Overview() {
                                   ))}
                                   {rows.length > PER_PROJECT && (
                                     <tr>
-                                      <td colSpan={current ? 4 : 7} className="!py-2 !pl-9 text-left">
+                                      <td colSpan={current ? 3 : 6} className="!py-2 !pl-9 text-left">
                                         <Link className="link text-[12px]" to={`/projects/${project.id}?tab=servers`}>
                                           {t(`Xem đủ ${rows.length} server trong dự án →`, `View all ${rows.length} servers in project →`)}
                                         </Link>
@@ -301,7 +299,7 @@ export function Overview() {
                                 </>
                               ) : (
                                 <tr>
-                                  <td colSpan={current ? 4 : 7} className="!py-2.5 !pl-9 text-[12.5px] text-muted">
+                                  <td colSpan={current ? 3 : 6} className="!py-2.5 !pl-9 text-[12.5px] text-muted">
                                     {t("Chưa có server nào.", "No servers yet.")}
                                   </td>
                                 </tr>
@@ -324,19 +322,18 @@ export function Overview() {
         )}
         </div>
       </div>
-      {current && <ServerPanel key={current.id} server={current} issues={byServer.get(current.id) ?? []} onClose={() => setSelected("")} />}
+      {current && <ServerPanel key={current.id} server={current} onClose={() => setSelected("")} />}
     </>
   );
 }
 
 function ServerLine(props: {
   server: ServerRow;
-  issue: string | undefined;
   selected: boolean;
   onPick: () => void;
   onOpen: () => void;
 }) {
-  const { server, issue } = props;
+  const { server } = props;
   return (
     <tr
       className={`cursor-pointer select-none bg-surface hover:bg-hover ${props.selected ? "is-selected" : ""}`}
@@ -356,9 +353,6 @@ function ServerLine(props: {
       </td>
       <td className="col-own">
         <ProfileHover contactId={server.owner_id} projectId={server.project_id} name={server.owner} />
-      </td>
-      <td className="col-iss" title={issue}>
-        {issue && <Status tone="warn">{issue}</Status>}
       </td>
       <td>
         <ServerStatusLabel server={server} />

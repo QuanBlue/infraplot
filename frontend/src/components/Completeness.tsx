@@ -62,7 +62,6 @@ const labels = (t: T): Record<CompletenessField, string> => ({
   ram: "RAM",
   disk: t("Ổ đĩa", "Disk"),
   ports: t("Port hoặc luật security group", "Ports or security group rules"),
-  review: t("Rà soát đúng hạn", "Review up to date"),
   expiry: t("Ngày hết hạn", "Expiry date"),
 });
 
@@ -109,7 +108,7 @@ export function CompletenessCard({ projectId, servers, domains, defaultOpen = fa
     const project = `/projects/${projectId}`;
     if (field === "expiry") return `${project}?domain=${record}`;
     if (record) {
-      if (field === "review" || !canEditServers(projectId)) return `/servers/${record}`;
+      if (!canEditServers(projectId)) return `/servers/${record}`;
       return `/servers/${record}/edit?section=${SPECS.includes(field) ? "specs" : "network"}`;
     }
     if (field === "docs") return canManageProjectDocs(projectId) ? `${project}?tab=docs` : null;

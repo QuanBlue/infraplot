@@ -2,7 +2,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, useSearchParams } from "react-router";
-import { RuleSummary } from "./RuleSummary";
 import { api } from "../api/client";
 import { useFirewall, useRefresh, useServers } from "../api/queries";
 import type {
@@ -238,7 +237,6 @@ export function ProjectCloudNetwork({ project, editable }: { project: ProjectRow
         ))}
       </nav>
       <div className="proj-subnav-pane flex min-h-0 min-w-0 flex-1 flex-col">
-      <RuleSummary project={project.id} />
       {/* 1. VPC & Subnets */}
       {section === "vpcs" && (
       <section className="profile-card">

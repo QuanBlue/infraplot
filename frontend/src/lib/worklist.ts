@@ -98,7 +98,7 @@ export function workGroups(
     const kind = issue.issue;
     const project = projectById.get(issue.project_id ?? "");
     // The issue carries the last review, but what matters is when the next one was due.
-    const deadline = kind === "not_reviewed" ? serverById.get(issue.id)?.review_due : issue.detail;
+    const deadline = kind === "domain_down" ? null : kind === "not_reviewed" ? serverById.get(issue.id)?.review_due : issue.detail;
     const days = deadline ? daysUntil(deadline, now) : null;
     const expired = EXPIRY.includes(kind) && days !== null && days < 0;
     const key = expired ? kind + EXPIRED : kind;
@@ -107,6 +107,9 @@ export function workGroups(
       const words = kind.replaceAll("_", " ");
       let label = labels[kind] ?? words.charAt(0).toUpperCase() + words.slice(1);
       if (expired) label = label.replace("sắp hết hạn", "đã hết hạn").replace(/expiring( soon)?/i, "expired");
+      if (kind === "cert_expiring") {
+        label = expired ? (lang === "vi" ? "Cert hết hạn" : "Cert expired") : (lang === "vi" ? "Cert sắp hết hạn" : "Cert expiring");
+      }
       const known = ORDER.indexOf(key);
       ranks.set(key, known >= 0 ? known : ORDER.indexOf(days === null ? "undated" : "dated"));
       group = {
@@ -137,7 +140,7 @@ export function workGroups(
     }));
 }
 
-export type WorkStage = "overdue" | "soon" | "update";
+export type WorkStage = "down" | "overdue" | "soon" | "update";
 export interface WorkRow extends WorkItem {
   /** What is wrong, in words. */
   what: string;
@@ -145,15 +148,15 @@ export interface WorkRow extends WorkItem {
 
 /** One list per stage: past its date, due soon, and records that only need an update. */
 export function workStages(groups: WorkGroup[]): Record<WorkStage, WorkRow[]> {
-  const stages: Record<WorkStage, WorkRow[]> = { overdue: [], soon: [], update: [] };
+  const stages: Record<WorkStage, WorkRow[]> = { down: [], overdue: [], soon: [], update: [] };
   for (const group of groups) {
     for (const item of group.items) {
       const { days, issue: { issue: kind } } = item;
       // A retest counts how long it has waited, which is not a missed deadline.
-      const stage = kind === "vuln_pending_retest" ? "update"
+      const stage = kind === "domain_down" ? "down" : kind === "vuln_pending_retest" ? "update"
         : group.tone === "error" || kind === "not_reviewed" || (days !== null && days < 0) ? "overdue"
           : days === null ? "update" : "soon";
-      stages[stage].push({ ...item, what: group.label });
+      stages[stage].push({ ...item, what: item.issue.reason ?? group.label });
     }
   }
   stages.soon.sort((a, b) => a.days! - b.days!);

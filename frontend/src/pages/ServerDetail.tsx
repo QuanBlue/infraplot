@@ -2,12 +2,12 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { api, saveFile } from "../api/client";
-import { useIssues, useNetworks, usePrefixes, useProjects, useRefresh, useServers } from "../api/queries";
+import { useNetworks, usePrefixes, useProjects, useRefresh, useServers } from "../api/queries";
 import type { AuditEntry, LinkedServer, NewSecret, ProjectSecurityGroup, ProjectSubnet, RevealedSecret, SecretAccess, SecretInfo, SecretKind, ServerDetail as Detail, ServerService, ServerServiceKind, ServerServiceStatus } from "../api/types";
 import { Attachments } from "../components/Attachments";
 import { History } from "../components/History";
 import { Icon } from "../components/Icon";
-import { ReviewButton, ServerStatusLabel, formatStorage, serverRoleIcon, useServer } from "../components/ServerPanel";
+import { ServerStatusLabel, formatStorage, serverRoleIcon, useServer } from "../components/ServerPanel";
 import { HeaderAddresses } from "../components/ServerAddresses";
 import { ServiceTags } from "../components/ServiceTagsInput";
 import { toast } from "../components/toast";
@@ -37,21 +37,19 @@ import { copyText } from "../lib/clipboard";
 import { ago, date, dateTime, number } from "../lib/format";
 import { useI18n, useT } from "../lib/i18n";
 import { contains } from "../lib/ip";
-import { ENVIRONMENTS, issueLabels, secretKinds } from "../lib/labels";
+import { ENVIRONMENTS, secretKinds } from "../lib/labels";
 import { useMe } from "../me";
 
 type Tab = "overview" | "services" | "network" | "links" | "secrets" | "history";
 
 export function ServerDetail() {
-  const { lang, t } = useI18n();
-  const issueText = issueLabels(lang);
+  const t = useT();
   const { id } = useParams();
   const navigate = useNavigate();
   const { canEditServers, canViewSecrets } = useMe();
   const query = useServer(id);
   const servers = useServers();
   const project = useProjects().data?.find((item) => item.id === query.data?.server.project_id);
-  const issues = (useIssues().data ?? []).filter((issue) => issue.id === id);
   const refresh = useRefresh();
   const [params, setParams] = useSearchParams();
   const siblings = (servers.data ?? []).filter((server) => server.project_id === query.data?.server.project_id && server.status !== "retired");
@@ -175,32 +173,24 @@ export function ServerDetail() {
           </div>
         </div>
 
-        {(issues.length > 0 || (editable && server.status === "retired" && releasable > 0)) && (
+        {editable && server.status === "retired" && releasable > 0 && (
           <div className="flex flex-wrap items-center gap-3 border-t border-border bg-subtle px-5 py-2.5">
-            {issues.map((issue) => (
-              <Status key={issue.issue} tone="warn">
-                {issueText[issue.issue]}
-              </Status>
-            ))}
-            <div className="flex-1" />
-            {editable && issues.some((issue) => issue.issue === "not_reviewed") && <ReviewButton small server={server} />}
-            {editable && server.status === "retired" && releasable > 0 && (
-              <ActionButton
-                small
-                variant="danger"
-                ask={t(
-                  `Thu hồi ${releasable} IP? Các IP này sẽ trống để dùng cho server khác.`,
-                  `Release ${releasable} ${releasable === 1 ? "IP" : "IPs"}? They will become available for other servers.`,
-                )}
-                action={async () => {
-                  await api("POST", `/servers/${server.id}/release-ips`);
-                  await refresh();
-                  toast(t("Đã thu hồi IP", "IPs released"));
-                }}
-              >
-                {t("Thu hồi IP", "Release IPs")}
-              </ActionButton>
-            )}
+            <span className="flex-1">{t(`Server đã ngừng dùng còn giữ ${releasable} IP.`, `This retired server still holds ${releasable} ${releasable === 1 ? "IP" : "IPs"}.`)}</span>
+            <ActionButton
+              small
+              variant="danger"
+              ask={t(
+                `Thu hồi ${releasable} IP? Các IP này sẽ trống để dùng cho server khác.`,
+                `Release ${releasable} ${releasable === 1 ? "IP" : "IPs"}? They will become available for other servers.`,
+              )}
+              action={async () => {
+                await api("POST", `/servers/${server.id}/release-ips`);
+                await refresh();
+                toast(t("Đã thu hồi IP", "IPs released"));
+              }}
+            >
+              {t("Thu hồi IP", "Release IPs")}
+            </ActionButton>
           </div>
         )}
 
@@ -266,7 +256,6 @@ function OverviewTab({ detail: { server, disks, running_services }, editable, on
   const unit = (value: number | null, name: string) => (value ? `${number(value)} ${name}` : "");
   const bandwidth = serverBandwidthLabel(server);
   const totalDiskGb = disks.reduce((sum, d) => sum + (d.size_gb ?? 0), 0) || server.disk_gb || 0;
-  const reviewOverdue = new Date(server.review_due) < new Date();
 
   return (
     <>
@@ -354,9 +343,8 @@ function OverviewTab({ detail: { server, disks, running_services }, editable, on
           <div className="profile-card__head">
             <div>
               <h2>{t("Quản lý & Vận hành", "Ownership & Governance")}</h2>
-              <p>{t("Người phụ trách, chu kỳ rà soát và lịch sử cập nhật.", "Responsible contacts, review cycle, and timestamps.")}</p>
+              <p>{t("Người phụ trách và thời gian cập nhật.", "Responsible contacts and timestamps.")}</p>
             </div>
-            {editable && <ReviewButton small server={server} />}
           </div>
           <div className="profile-card__body">
             <Row label={t("Dự án", "Project")}>
@@ -366,10 +354,6 @@ function OverviewTab({ detail: { server, disks, running_services }, editable, on
             </Row>
             <Row label={t("Chức năng", "Role")}>{server.role}</Row>
             <Row label={t("Ngày thêm", "Added")}>{date(server.created_at)}</Row>
-            <Row label={t("Rà soát gần nhất", "Last reviewed")}>{date(server.reviewed_at)}</Row>
-            <Row label={t("Hạn rà soát tới", "Next review due")}>
-              {reviewOverdue ? <Status tone="warn">{date(server.review_due)}</Status> : date(server.review_due)}
-            </Row>
             <Row label={t("Cập nhật", "Updated")}>{dateTime(server.updated_at)}</Row>
           </div>
         </section>

@@ -1,3 +1,5 @@
+import { expiryIcon, healthIcon } from "../lib/monitor";
+import { daysUntil } from "../lib/worklist";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router";
 import { api } from "../api/client";
@@ -34,7 +36,6 @@ function useMenuGroups(): MenuGroup[] {
         ...projectItems,
         // An assignee can have tasks without project membership.
         ["/vulnerabilities", t("Lỗ hổng ATTT", "Vulnerabilities"), t("Lỗ hổng", "Vulns"), "shield"],
-        ["/rule-review", t("Rà soát luật mạng", "Network rule review"), t("Luật mạng", "Rules"), "shield"],
       ],
     },
     {
@@ -65,8 +66,8 @@ export function useHomePath(): string | null {
   const projects = useProjects();
   const paths = useMenuGroups().flatMap((group) => group.items.map(([path]) => path));
   if (!can("projects.view") && projects.isPending) return null;
-  // These two are always offered, but are empty for someone without projects.
-  return paths.find((path) => path !== "/vulnerabilities" && path !== "/rule-review") ?? "/profile";
+  // Vulnerabilities is always offered, even without projects.
+  return paths.find((path) => path !== "/vulnerabilities") ?? "/profile";
 }
 
 /** Every page the menu offers, and the ones reached from inside a project. */
@@ -97,7 +98,7 @@ function Sidebar({ open, onOpen }: { open: boolean; onOpen: (open: boolean) => v
   const { pathname } = useLocation();
   const groups = useMenuGroups();
   const [scope] = useProjectScope();
-  const issues = useIssues();
+  const issues = useIssues(false, scope);
   const nav = useRef<HTMLElement>(null);
   const [saved, setSaved] = usePreference("side-width");
   const [dragging, setDragging] = useState(false);
@@ -109,7 +110,7 @@ function Sidebar({ open, onOpen }: { open: boolean; onOpen: (open: boolean) => v
   };
 
   // The same number as the to-do list on that page.
-  const issueCount = (issues.data ?? []).filter((issue) => !scope || issue.project_id === scope).length;
+  const issueCount = new Set((issues.data ?? []).map((issue) => issue.id)).size;
   const countOf = (path: string) => {
     if (path === "/overview" && issueCount) return issueCount;
     return null;
@@ -312,8 +313,9 @@ function AlertsBell() {
   const { lang, t } = useI18n();
   const { user } = useMe();
   const labels = issueLabels(lang);
-  const issues = useIssues();
   const [open, setOpen] = useState(false);
+  const [scope] = useProjectScope();
+  const issues = useIssues(open, scope);
   const items = issues.data ?? [];
   const storageKey = `infraplot:alerts-read:${user.id}`;
 
@@ -336,20 +338,24 @@ function AlertsBell() {
     }
   };
 
-  const alertKey = (item: (typeof items)[number]) => `${item.entity}:${item.id}:${item.issue}:${item.detail ?? ""}`;
+  const alertKey = (item: (typeof items)[number]) => `${item.entity}:${item.id}:${item.issue}:${item.since ?? item.detail}`;
   const readSet = new Set(readKeys);
-  const unreadCount = items.reduce((sum, item) => sum + (readSet.has(alertKey(item)) ? 0 : 1), 0);
+  const grouped = new Map<string, typeof items>();
+  for (const item of items) {
+    const key = `${item.entity}:${item.id}`;
+    grouped.set(key, [...(grouped.get(key) ?? []), item]);
+  }
+  const alerts = [...grouped.values()];
+  const count = alerts.length;
+  const isUnread = (group: typeof items) => group.some((item) => !readSet.has(alertKey(item)));
+  const unreadCount = alerts.filter(isUnread).length;
 
-  const markRead = (key: string) => {
-    if (readSet.has(key)) return;
-    const active = new Set(items.map(alertKey));
-    const pruned = readKeys.filter((k) => active.has(k));
-    persistRead([...pruned, key]);
+  const markRead = (group: typeof items) => {
+    const keys = new Set(group.map(alertKey));
+    persistRead(items.map(alertKey).filter((key) => readSet.has(key) || keys.has(key)));
   };
 
-  const markAllRead = () => {
-    persistRead(items.map(alertKey));
-  };
+  const markAllRead = () => persistRead(items.map(alertKey));
 
   const linkOf = (entity: string, id: string) => {
     if (entity === "server") return `/servers/${id}`;
@@ -378,8 +384,8 @@ function AlertsBell() {
         <div className="popover-head flex items-center justify-between gap-2">
           <span>
             {unreadCount > 0
-              ? t(`Cảnh báo (${unreadCount} mới / ${items.length})`, `Alerts (${unreadCount} unread / ${items.length})`)
-              : t(`Cảnh báo (${items.length})`, `Alerts (${items.length})`)}
+              ? t(`Cảnh báo (${unreadCount} mới / ${count})`, `Alerts (${unreadCount} unread / ${count})`)
+              : t(`Cảnh báo (${count})`, `Alerts (${count})`)}
           </span>
           <div className="flex items-center gap-2.5">
             {unreadCount > 0 && (
@@ -398,33 +404,38 @@ function AlertsBell() {
         </div>
         {items.length > 0 ? (
           <div className="max-h-[360px] overflow-y-auto">
-            {items.slice(0, 30).map((item, idx) => {
-              const key = alertKey(item);
-              const isRead = readSet.has(key);
+            {alerts.slice(0, 30).map((group) => {
+              const item = group[0]!;
+              const isRead = !isUnread(group);
               return (
                 <Link
-                  key={`${key}-${idx}`}
+                  key={alertKey(item)}
                   to={linkOf(item.entity, item.id)}
                   className={`list-item !items-start !py-2 ${isRead ? "opacity-60" : ""}`}
                   onClick={() => {
-                    markRead(key);
+                    markRead(group);
                     setOpen(false);
                   }}
                 >
-                  <Icon
-                    name={item.issue === "domain_expiring" ? "key" : "warning"}
-                    size={14}
-                    className={`mt-0.5 flex-none ${item.issue === "domain_expiring" ? "text-error" : "text-warn"}`}
-                  />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
                       <span className={`truncate text-[12.5px] ${isRead ? "font-normal" : "font-semibold"}`}>{item.name}</span>
                       {!isRead && <span className="h-1.5 w-1.5 flex-none rounded-full bg-accent" aria-hidden="true" />}
                     </div>
-                    <div className="truncate text-[11.5px] text-muted">
-                      {labels[item.issue] ?? item.issue}
-                      {item.detail ? ` · ${item.detail}` : ""}
-                    </div>
+                    {group.map((problem) => {
+                      const down = problem.issue === "domain_down";
+                      const days = daysUntil(problem.detail) ?? 0;
+                      const label = problem.issue === "cert_expiring"
+                        ? days < 0 ? t("Cert hết hạn", "Cert expired") : t("Cert sắp hết hạn", "Cert expiring")
+                        : problem.reason ?? labels[problem.issue] ?? problem.issue;
+                      return (
+                        <div key={alertKey(problem)} className="flex items-start gap-1.5 text-[11.5px] text-muted">
+                          <Icon name={down ? healthIcon("down", problem.stopped) : expiryIcon(days)} size={14}
+                            className={`mt-0.5 flex-none ${down || days <= 14 ? "text-error" : "text-warn"}`} />
+                          <span>{label}{problem.detail ? ` · ${problem.detail}` : ""}</span>
+                        </div>
+                      );
+                    })}
                   </div>
                 </Link>
               );
@@ -432,7 +443,8 @@ function AlertsBell() {
           </div>
         ) : (
           <div className="px-3 py-5 text-center text-[12.5px] text-muted">
-            {t("Không có cảnh báo nào cần xử lý.", "All clear — no active alerts.")}
+            {issues.error ? t("Không tải được cảnh báo", "Could not load alerts") : issues.isPending ? t("Đang tải…", "Loading…")
+              : t("Không có cảnh báo nào cần xử lý.", "All clear — no active alerts.")}
           </div>
         )}
       </Popover>

@@ -94,11 +94,11 @@ async fn every_check_can_fail_and_pass(db: PgPool) {
     assert_eq!(w.missing().await, ["owner", "bo", "map", "docs", "cloud_network"]);
     let report = w.report(&w.admin).await;
     assert_eq!(World::total(&report, "project"), Some((0, 4)));
-    assert_eq!(World::total(&report, "servers"), Some((7, 8)));
+    assert_eq!(World::total(&report, "servers"), Some((6, 7)));
     assert_eq!(World::total(&report, "domains"), None);
-    assert_eq!(report["score"], 44, "(0/4 + 7/8) / 2");
+    assert_eq!(report["score"], 43, "(0/4 + 6/7) / 2");
     let list = w.app.get(&w.admin, "/completeness").await.expect(StatusCode::OK);
-    assert_eq!(list[&w.project], json!({"score":44,"missing":5}));
+    assert_eq!(list[&w.project], json!({"score":43,"missing":5}));
 
     w.sql(
         "UPDATE projects SET owner_id = (SELECT id FROM contacts), bo_id = (SELECT id FROM contacts);
@@ -114,13 +114,13 @@ async fn every_check_can_fail_and_pass(db: PgPool) {
     assert_eq!(report["missing"], json!([]));
     assert_eq!(report["score"], 100);
     assert_eq!(World::total(&report, "project"), Some((5, 5)));
-    assert_eq!(World::total(&report, "servers"), Some((7, 7)), "no VPC needed outside the cloud");
-    assert_eq!(World::total(&report, "domains"), Some((3, 3)));
+    assert_eq!(World::total(&report, "servers"), Some((6, 6)), "no VPC needed outside the cloud");
+    assert_eq!(World::total(&report, "domains"), Some((2, 2)));
 
     w.sql(
         "UPDATE contacts SET active = false; UPDATE maps SET archived = true;
          UPDATE project_docs SET status = 'draft';
-         UPDATE domains SET expires_on = NULL WHERE kind = 'license';
+         UPDATE domains SET expires_on = NULL WHERE kind IN ('domain', 'license');
          UPDATE servers SET cpu = NULL, ram_gb = NULL, disk_gb = NULL,
             reviewed_at = now() - interval '3 years';
          DELETE FROM server_ports; DELETE FROM ip_addresses;",
@@ -130,7 +130,7 @@ async fn every_check_can_fail_and_pass(db: PgPool) {
     sqlx::query("UPDATE servers SET os = $1").bind(os).execute(&w.app.db).await.unwrap();
     assert_eq!(
         w.missing().await,
-        ["map", "docs", "contacts", "ip", "os", "cpu", "ram", "disk", "ports", "review", "expiry"]
+        ["map", "docs", "contacts", "ip", "os", "cpu", "ram", "disk", "ports", "expiry"]
     );
 }
 
@@ -233,7 +233,7 @@ async fn marks_need_edit_rights_and_are_audited(db: PgPool) {
         .await
         .expect(StatusCode::NO_CONTENT);
     let report = w.report(&owner).await;
-    assert_eq!(World::total(&report, "servers"), Some((7, 7)));
+    assert_eq!(World::total(&report, "servers"), Some((6, 6)));
     assert_eq!(World::total(&report, "project"), Some((0, 3)));
     assert_eq!(report["marks"][0]["reason"], "legacy network");
     assert_eq!(w.report(&member).await["marks"][0]["reason"], "");

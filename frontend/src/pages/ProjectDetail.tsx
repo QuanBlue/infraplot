@@ -1,3 +1,5 @@
+import { daysUntil } from "../lib/worklist";
+import { expiryDate, expiryIcon, healthIcon } from "../lib/monitor";
 import { AccountDelivery } from "../components/AccountMail";
 import { ProfileHover } from "../components/ProfileCard";
 import { useQuery } from "@tanstack/react-query";
@@ -58,7 +60,7 @@ export function ProjectDetail() {
   const projects = useProjects();
   const servers = useServers();
   const domains = useDomains();
-  const issues = useIssues();
+  const issues = useIssues(params.get("tab") !== "domains", id);
   const vulnerabilities = useVulnerabilities({ project_id: id });
   const openCount = vulnerabilities.data?.filter(isActiveVulnerability).length;
   const maps = useQuery({ queryKey: ["maps", id], queryFn: () => api<MapSummary[]>("GET", `/projects/${id}/maps`) });
@@ -133,7 +135,10 @@ export function ProjectDetail() {
       </Panel>
     );
   }
-  const broken = new Set((issues.data ?? []).filter((issue) => issue.project_id === id).map((issue) => issue.id));
+  const attention = issues.data ?? [];
+  const broken = new Set(attention.map((issue) => issue.id));
+  const expired = attention.some((issue) => issue.issue === "cert_expiring" && (daysUntil(issue.detail) ?? 0) < 0);
+  const down = attention.find((issue) => issue.issue === "domain_down");
   const projectDomains = (domains.data ?? []).filter((d) => d.project_id === id);
   const selectedDomain = projectDomains.find((d) => d.id === selectedDomainId) ?? null;
   const mapList = maps.data ?? [];
@@ -298,20 +303,20 @@ export function ProjectDetail() {
               </div>
             </div>
 
-            <button type="button" onClick={() => setTab("servers")} className="proj-stat cursor-pointer text-left">
+            <button type="button" onClick={() => setTab("domains")} className="proj-stat cursor-pointer text-left">
               <div className="proj-stat__head">
-                <span>{t("Cần xử lý", "Needs attention")}</span>
-                <span className={`proj-stat__icon ${broken.size > 0 ? "proj-stat__icon--warn" : "proj-stat__icon--ok"}`}>
-                  <Icon name={broken.size > 0 ? "warning" : "check"} size={12} />
+                <span>{t("Tên miền & SSL cần xử lý", "Domains & SSL to do")}</span>
+                <span className={`proj-stat__icon ${!issues.data ? "" : down || expired ? "!text-error !bg-error/10" : broken.size ? "proj-stat__icon--warn" : "proj-stat__icon--ok"}`}>
+                  <Icon name={!issues.data ? "clock" : down ? healthIcon("down", down.stopped) : expiryIcon(expired ? -1 : broken.size ? 0 : 31)} size={15} />
                 </span>
               </div>
-              <div className={`proj-stat__val ${broken.size > 0 ? "text-warn" : "text-ok"}`}>
-                <Count value={broken.size} />
+              <div className={`proj-stat__val ${!issues.data ? "" : down || expired ? "text-error" : broken.size ? "text-warn" : "text-ok"}`}>
+                {issues.data ? <Count value={broken.size} /> : "—"}
               </div>
               <div className="proj-stat__sub">
-                {broken.size > 0
-                  ? t(`${broken.size} mục cần rà soát`, `${broken.size} items to review`)
-                  : t("Tất cả ổn định", "All healthy")}
+                {issues.error ? t("Không tải được", "Could not load") : !issues.data ? t("Đang tải…", "Loading…") : broken.size > 0
+                  ? t("Xem tên miền", "View domains")
+                  : t("Tên miền & SSL đều ổn", "All domains & SSL are fine")}
               </div>
             </button>
 
@@ -526,7 +531,7 @@ export function ProjectDetail() {
                               )}
                             </div>
                           </div>
-                          <ExpiryBadge expiresOn={d.expires_on} />
+                          <ExpiryBadge expiresOn={expiryDate(d)} license={d.kind === "license"} />
                         </button>
                       ))}
                     </div>
@@ -592,11 +597,9 @@ export function ProjectDetail() {
                               >
                                 <span
                                   className={`h-1.5 w-1.5 flex-none rounded-full ${
-                                    broken.has(srv.id)
-                                      ? "bg-warn"
-                                      : srv.status === "active"
-                                        ? "bg-ok"
-                                        : "bg-[var(--color-text-muted)]"
+                                    srv.status === "active"
+                                    ? "bg-ok"
+                                    : "bg-[var(--color-text-muted)]"
                                   }`}
                                 />
                                 <span className="truncate font-medium">{srv.name}</span>

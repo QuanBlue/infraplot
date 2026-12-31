@@ -40,7 +40,6 @@ const KINDS = {
       ["gpu_ram_gb", "GPU RAM (GB)", "GPU RAM (GB)", ""],
       ["access", "Cách truy cập, không ghi mật khẩu", "Access method, do not include passwords", "SSH qua VPN"],
       ["note", "Ghi chú", "Notes", ""],
-      ["review_months", "Chu kỳ rà soát, số tháng", "Review cycle in months", "3"],
     ],
   },
   assets: {

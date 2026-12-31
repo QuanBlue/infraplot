@@ -1,3 +1,6 @@
+import { dateTime } from "../lib/format";
+import { health, useReason } from "../lib/monitor";
+import { useT } from "../lib/i18n";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useKept } from "../components/undoDelete";
 import { useMe } from "../me";
@@ -42,16 +45,69 @@ export interface Issue {
   project: string | null;
   owner: string | null;
   detail: string;
+  reason?: string;
+  stopped?: boolean;
+  since?: string | null;
 }
 
-const useList = <T>(path: string, enabled = true) =>
-  useKept(useQuery({ queryKey: [path], queryFn: () => api<T[]>("GET", `/${path}`), enabled, staleTime: 15_000 }));
+const useList = <T>(path: string, enabled = true, refetchInterval: number | false = false) =>
+  useKept(useQuery({ queryKey: [path], queryFn: () => api<T[]>("GET", `/${path}`), enabled, refetchInterval, staleTime: 15_000 }));
 
 export const useServers = () => useList<ServerRow>("servers");
 export const useServerServices = (enabled = true) => useList<ServerServiceRow>("server-services", enabled);
 export const useProjects = () => useList<ProjectRow>("projects");
 export const useTrashedProjects = (enabled = true) => useList<TrashedProjectRow>("projects/trash", enabled);
-export const useIssues = () => useList<Issue>("issues");
+// Reports must preview the same unfiltered rows as the server export.
+export const useReportIssues = () => useList<Issue>("issues");
+const DOMAIN_ATTENTION_ONLY = true;
+
+export function attentionIssues(issues: Issue[], domains: DomainRow[], scope = "") {
+  const byId = new Map(domains.map((item) => [item.id, item]));
+  const certificates = new Map<string, Issue>();
+  const result: Issue[] = [];
+  for (const item of issues) {
+    if (scope && item.project_id !== scope) continue;
+    if (item.entity !== "domain") {
+      if (!DOMAIN_ATTENTION_ONLY) result.push(item);
+      continue;
+    }
+    const domain = byId.get(item.id);
+    // The issues view calls standalone SSL expiry domain_expiring too.
+    if ((domain?.kind === "ssl" && item.issue === "domain_expiring") ||
+        (domain?.kind === "domain" && item.issue === "cert_expiring")) {
+      certificates.set(item.id, { ...item, issue: "cert_expiring" });
+    }
+  }
+  return [...result, ...certificates.values()];
+}
+
+export function useIssues(refresh = false, scope = "") {
+  const issues = useList<Issue>("issues", true, refresh ? 60_000 : false);
+  const domains = useDomains(refresh);
+  const reason = useReason();
+  const t = useT();
+  const error = issues.error ?? domains.error;
+  const data = issues.data && domains.data && !error ? attentionIssues(issues.data, domains.data, scope) : undefined;
+  const outages: Issue[] = [];
+  if (data) {
+    for (const domain of domains.data ?? []) {
+      if (scope && domain.project_id !== scope) continue;
+      if (health({ enabled: domain.monitoring, paused: domain.paused, healthy: domain.healthy }) !== "down") continue;
+      const since = dateTime(domain.failing_since);
+      outages.push({
+        entity: "domain", issue: "domain_down", id: domain.id, name: domain.name,
+        project_id: domain.project_id, project: domain.project_name ?? domain.project, owner: null,
+        reason: domain.failure_reason == null ? t("Đang lỗi", "Down") : reason(domain.failure_reason, domain.failure_status),
+        stopped: domain.failure_reason === 15, since: domain.failing_since,
+        detail: domain.failing_since ? t(`Từ ${since}`, `Since ${since}`) : "",
+      });
+    }
+  }
+  return {
+    data: data && [...outages, ...data], error, isPending: !error && (issues.isPending || domains.isPending),
+    refetch: () => Promise.all([issues.refetch(), domains.refetch()]),
+  };
+}
 export const useContacts = () => useList<Saved<Contact>>("contacts");
 export function useDirectory(projectId?: string) {
   const { can, hasProjectOwner } = useMe();
@@ -67,7 +123,7 @@ export const useNetworks = () => useList<Saved<Network>>("networks", useMe().can
 export const usePrefixes = () => useList<Saved<Prefix> & { used: number }>("prefixes", useMe().canViewIpam());
 export const useIps = () => useList<IpRow>("ips", useMe().can("networks.view"));
 export const useInternetLinks = () => useList<Saved<InternetLink>>("internet-links", useMe().canViewIpam());
-export const useDomains = () => useList<DomainRow>("domains");
+export const useDomains = (refresh = false) => useList<DomainRow>("domains", true, refresh ? 60_000 : false);
 export const useFirewall = () => useList<FirewallRow>("firewall");
 
 export function vulnerabilityListOptions(params?: VulnerabilityQuery) {

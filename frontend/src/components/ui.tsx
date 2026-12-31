@@ -24,7 +24,7 @@ import { useI18n, useLang, useT } from "../lib/i18n";
 import type { Tone } from "../lib/labels";
 import { DialogContext } from "./dialogEdits";
 import { Dropdown, type DropdownOption, optionsFromChildren } from "./Dropdown";
-import { Icon, Logo } from "./Icon";
+import { Icon, type IconName, Logo } from "./Icon";
 
 export { Dropdown, type DropdownOption };
 import { Skeleton, type SkeletonShape } from "./Skeleton";
@@ -599,10 +599,10 @@ export function Secret({ value }: { value: string }) {
 const TONES: Record<Tone, string> = { ok: "status", warn: "status status--warn", error: "status is-error", off: "status status--off" };
 
 /** Always a shape next to words, so the meaning does not depend on colour. */
-export function Status({ tone, live, children }: { tone: Tone; live?: boolean; children: ReactNode }) {
+export function Status({ tone, live, icon, children }: { icon?: IconName; tone: Tone; live?: boolean; children: ReactNode }) {
   return (
     <span className={`${TONES[tone]} ${live && tone === "ok" ? "status--live" : ""}`}>
-      <i />
+      {icon ? <Icon name={icon} size={15} className="flex-none self-start mt-[0.12em] !text-current" /> : <i />}
       {children}
     </span>
   );

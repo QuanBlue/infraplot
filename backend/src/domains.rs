@@ -98,6 +98,12 @@ pub struct DomainRow {
     #[ts(optional = nullable)]
     pub healthy: Option<bool>,
     #[ts(optional = nullable)]
+    pub failing_since: Option<DateTime<Utc>>,
+    #[ts(optional = nullable)]
+    pub failure_reason: Option<i16>,
+    #[ts(optional = nullable)]
+    pub failure_status: Option<i16>,
+    #[ts(optional = nullable)]
     pub check_type: Option<monitor::CheckType>,
     /// Share of good checks in the last 24 hours, only in the list.
     #[ts(optional = nullable)]
@@ -344,8 +350,20 @@ async fn check_server(db: &mut PgConnection, user: &User, input: &DomainInput) -
 async fn list(user: User, State(state): State<AppState>) -> ApiResult<Json<Vec<DomainRow>>> {
     // Hourly totals: 24 rows per monitor instead of up to 1440 heartbeats.
     let rows = sqlx::query_scalar(
-        "SELECT to_jsonb(rec) || jsonb_build_object('check_type', m.check_type, 'uptime', u.uptime)
+        "SELECT to_jsonb(rec) || jsonb_build_object('check_type', m.check_type, 'uptime', u.uptime,
+                'failing_since', CASE WHEN m.healthy IS FALSE AND NOT m.paused THEN m.failing_since END,
+                'failure_reason', coalesce(b.reason, e.reason), 'failure_status', CASE WHEN b.reason IS NULL THEN e.status ELSE b.status END)
          FROM domain_rows rec LEFT JOIN tls_monitors m ON m.id = rec.id AND m.enabled
+         LEFT JOIN LATERAL (
+             SELECT reason, status FROM tls_heartbeats
+             WHERE domain_id = m.id AND m.healthy IS FALSE AND NOT m.paused
+             ORDER BY checked_at DESC LIMIT 1
+         ) b ON true
+         LEFT JOIN LATERAL (
+             SELECT reason, status FROM tls_events
+             WHERE domain_id = m.id AND m.healthy IS FALSE AND NOT m.paused AND event = 1 AND b.reason IS NULL
+             ORDER BY occurred_at DESC LIMIT 1
+         ) e ON true
          LEFT JOIN (SELECT domain_id, sum(up)::float8 / sum(checks) AS uptime FROM tls_hours
                     WHERE hour > now() - interval '24 hours' GROUP BY domain_id) u ON u.domain_id = m.id
          WHERE $1 OR rec.project_id IS NULL

@@ -10,10 +10,10 @@ import { CompletenessCard, CompletenessLabel } from "./Completeness";
 
 const report: CompletenessReport = {
   score: 44,
-  sections: [{ section: "project", passed: 3, applicable: 5 }, { section: "servers", passed: 6, applicable: 8 }],
+  sections: [{ section: "project", passed: 3, applicable: 5 }, { section: "servers", passed: 6, applicable: 7 }],
   missing: [
     { field: "owner", record: null }, { field: "map", record: null }, { field: "docs", record: null },
-    { field: "ports", record: "s1" }, { field: "os", record: "s1" }, { field: "review", record: "s1" }, { field: "expiry", record: "d1" },
+    { field: "ports", record: "s1" }, { field: "os", record: "s1" }, { field: "expiry", record: "d1" },
   ],
   marks: [{ field: "ip", record: "s1", reason: "No network yet" }],
 };
@@ -59,7 +59,7 @@ test("every gap links to where it is filled in", () => {
   const { box, button } = mount(card({ onCreateMap }));
   expect([...box.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual([
     "/projects/p1?tab=settings", "/projects/p1?tab=docs", "/servers/s1/edit?section=network",
-    "/servers/s1/edit?section=specs", "/servers/s1", "/projects/p1?domain=d1",
+    "/servers/s1/edit?section=specs", "/projects/p1?domain=d1",
   ]);
   expect(box.textContent).toContain("Project 3/5");
   act(() => button("Create").click());

@@ -652,6 +652,9 @@ async fn a_rejected_sign_in_stops_after_three(db: PgPool) {
             // Down although the threshold is ten, with its own reason, and no fourth try.
             let info = w.info(&w.viewer).await;
             assert_eq!((&info["stopped"], &info["healthy"]), (&json!(true), &json!(false)));
+            let row = w.row().await;
+            assert_eq!(row["failure_reason"], 15);
+            assert!(row["failing_since"].is_string());
             let reasons: Vec<_> = info["beats"]
                 .as_array()
                 .unwrap()

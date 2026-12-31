@@ -1,17 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { api } from "../api/client";
-import { type Issue, useProjects, useRefresh } from "../api/queries";
+import { useProjects } from "../api/queries";
 import type { ServerDetail, ServerRow } from "../api/types";
 import { serverBandwidthLabel } from "../lib/bandwidth";
-import { date, number } from "../lib/format";
+import { number } from "../lib/format";
 import { useI18n, useT } from "../lib/i18n";
-import { ENVIRONMENTS, issueLabels, serverStatuses } from "../lib/labels";
+import { ENVIRONMENTS, serverStatuses } from "../lib/labels";
 import { useMe } from "../me";
 import { Icon, type IconName } from "./Icon";
 import { ServiceTags } from "./ServiceTagsInput";
-import { toast } from "./toast";
-import { ActionButton, CopyButton, QuickPanel, Row, Status } from "./ui";
+import { CopyButton, QuickPanel, Row, Status } from "./ui";
 import { useKept } from "./undoDelete";
 
 export function serverRoleIcon(role: string): IconName {
@@ -49,27 +48,9 @@ export function ServerStatusLabel({ server, live }: { server: Pick<ServerRow, "s
 export const useServer = (id: string | undefined) =>
   useKept(useQuery({ queryKey: ["servers", id], queryFn: () => api<ServerDetail>("GET", `/servers/${id}`), enabled: !!id }));
 
-export function ReviewButton({ server, small }: { server: Pick<ServerRow, "id" | "version">; small?: boolean }) {
-  const t = useT();
-  const refresh = useRefresh();
-  return (
-    <ActionButton
-      small={small}
-      action={async () => {
-        await api("POST", `/servers/${server.id}/review`);
-        await refresh();
-        toast(t("Đã ghi nhận rà soát", "Review recorded"));
-      }}
-    >
-      {t("Đã rà soát", "Mark reviewed")}
-    </ActionButton>
-  );
-}
-
 /** Redesigned quick-inspect drawer beside server lists. */
-export function ServerPanel({ server, issues, onClose }: { server: ServerRow; issues: Issue[]; onClose: () => void }) {
-  const { lang, t } = useI18n();
-  const issueMap = issueLabels(lang);
+export function ServerPanel({ server, onClose }: { server: ServerRow; onClose: () => void }) {
+  const t = useT();
   const { canEditServers } = useMe();
   const project = useProjects().data?.find((item) => item.id === server.project_id);
 
@@ -145,25 +126,6 @@ export function ServerPanel({ server, issues, onClose }: { server: ServerRow; is
           <div className="mono mt-0.5 truncate text-[13.5px] font-semibold">{serverBandwidthLabel(server) || "—"}</div>
         </div>
       </div>
-
-      {issues.length > 0 && (
-        <div className="notice !flex-col !items-start !gap-1.5">
-          {issues.map((issue) => (
-            <Status key={issue.issue} tone="warn">
-              {issueMap[issue.issue]}
-              {issue.issue === "not_reviewed" && t(`, lần cuối ${date(issue.detail)}`, `, last ${date(issue.detail)}`)}
-            </Status>
-          ))}
-          {canEditServers(server.project_id) && (
-            <div className="cluster pt-1">
-              {issues.some((issue) => issue.issue === "not_reviewed") && <ReviewButton small server={server} />}
-              <Link className="btn btn--small" to={`/servers/${server.id}/edit`}>
-                {t("Sửa thông tin", "Edit details")}
-              </Link>
-            </div>
-          )}
-        </div>
-      )}
 
       {/* Metadata */}
       <div>

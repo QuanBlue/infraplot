@@ -4,7 +4,6 @@ import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api, download, replaceFile } from "../api/client";
 import type { ProjectDocDetail, ProjectDocFile, ProjectDocFileVersion } from "../api/types";
 import { type DocxFile, editableParagraphs, editedText, openDocx, setParagraphText } from "../lib/docx";
-import { MAX_FILE_BYTES } from "../lib/docFolders";
 import { ago, dateTime, fileSize } from "../lib/format";
 import { useT } from "../lib/i18n";
 import { MarkdownView } from "../lib/markdown";
@@ -418,8 +417,6 @@ export function DocFiles({ docId, files, canEdit, onDelete, leave }: {
   const [fullScreen, setFullScreen] = useState(false);
   const [versionsOf, setVersionsOf] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
-  const replacer = useRef<HTMLInputElement>(null);
-  const [replacing, setReplacing] = useState<ProjectDocFile | null>(null);
   const output = useRef<(() => Promise<BlobPart>) | null>(null);
   const markDirty = useRef(() => setDirty(true)).current;
 
@@ -489,28 +486,6 @@ export function DocFiles({ docId, files, canEdit, onDelete, leave }: {
     }
   };
 
-  const extensionOf = (name: string) => /\.[^.]+$/.exec(name)?.[0].toLowerCase() ?? "";
-  const replace = async (target: ProjectDocFile, next: File) => {
-    if (extensionOf(next.name) !== extensionOf(target.name)) {
-      setError(new Error(t(`Bản mới phải cùng loại ${extensionOf(target.name)} với tệp hiện tại.`, `The new version must also be a ${extensionOf(target.name)} file.`)));
-      return;
-    }
-    if (next.size > MAX_FILE_BYTES) {
-      setError(new Error(t("Tệp vượt quá giới hạn 25 MB.", "File exceeds the 25 MB limit.")));
-      return;
-    }
-    setSaving(true);
-    setError(null);
-    try {
-      await store(target, next);
-      toast(t(`Đã thay "${target.name}", bản cũ nằm trong Bản trước`, `Replaced "${target.name}", the old one is under Versions`));
-    } catch (failure) {
-      fail(failure);
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const discard = () => {
     stopEditing();
     // Draws the file again from its saved contents.
@@ -530,18 +505,6 @@ export function DocFiles({ docId, files, canEdit, onDelete, leave }: {
   const viewKey = `${file?.id}:${drawn}:${round}`;
   return (
     <div className="flex min-w-0 flex-col">
-      <input
-        ref={replacer}
-        type="file"
-        className="hidden"
-        aria-label={t("Bản mới của tệp", "New version of the file")}
-        accept={replacing ? extensionOf(replacing.name) : undefined}
-        onChange={(e) => {
-          const next = e.target.files?.[0];
-          e.target.value = "";
-          if (next && replacing) void replace(replacing, next);
-        }}
-      />
       {error && !file ? <div className="px-4 pt-3"><ErrorMessage error={error} /></div> : null}
       {files.length > 0 && (
         <ul className="flex flex-col gap-0.5 p-2">
@@ -550,34 +513,26 @@ export function DocFiles({ docId, files, canEdit, onDelete, leave }: {
               <li key={item.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md px-2 py-1.5 hover:bg-subtle/70">
                 <Icon name={fileIcon(item)} size={16} className="flex-none text-muted" />
                 <div className="min-w-0 flex-1 basis-[200px]">
-                  <div className="text-[13px] font-medium text-text [overflow-wrap:anywhere]">{item.name}</div>
+                  {fileView(item) === "none" ? (
+                    <div className="text-[13px] font-medium text-text [overflow-wrap:anywhere]">{item.name}</div>
+                  ) : (
+                    <button
+                      type="button"
+                      aria-haspopup="dialog"
+                      title={t("Bấm để xem", "Click to view")}
+                      onClick={() => choose(item.id)}
+                      className="cursor-pointer border-0 bg-transparent p-0 text-left text-[13px] font-medium text-text [overflow-wrap:anywhere] hover:text-accent hover:underline"
+                    >
+                      {item.name}
+                    </button>
+                  )}
                   <div className="text-[12px] text-muted [overflow-wrap:anywhere]">{fileSize(item.size)} · {item.uploaded_by} · {ago(item.created_at)}</div>
                 </div>
                 <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                  {fileView(item) !== "none" && (
-                    <Button small aria-haspopup="dialog" onClick={() => choose(item.id)}>
-                      <Icon name="eye" size={13} />
-                      {t("Xem", "View")}
-                    </Button>
-                  )}
                   <a href={`/api/v1/doc-files/${item.id}`} download={item.name} className="btn btn--small">
                     <Icon name="download" size={13} />
                     {t("Tải", "Download")}
                   </a>
-                  {canEdit && (
-                    <Button
-                      small
-                      disabled={saving}
-                      title={t("Tải bản mới lên thay tệp này, bản cũ vẫn được giữ", "Upload a new version of this file, the old one is kept")}
-                      onClick={() => {
-                        flushSync(() => setReplacing(item));
-                        replacer.current?.click();
-                      }}
-                    >
-                      <Icon name="upload" size={13} />
-                      {t("Thay bản mới", "Replace")}
-                    </Button>
-                  )}
                   {item.version > 1 && (
                     <Button small onClick={() => setVersionsOf(item.id)}>
                       <Icon name="restore" size={13} />

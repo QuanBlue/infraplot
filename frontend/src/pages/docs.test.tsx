@@ -448,6 +448,8 @@ test("files are uploaded into the chosen folder, and a folder made for a failed 
   const dialog = () => box.querySelector("dialog")!;
   // The folder that is open is where files go unless another one is chosen.
   expect(dialog().querySelector<HTMLInputElement>("input:checked")!.value).toBe("runbook/LLD");
+  // Files cannot be outside every folder, so that is not offered.
+  expect(dialog().querySelector('input[type="radio"][value=""]')).toBeNull();
   expect(button("Upload")!.disabled).toBe(true);
   await choose(dialog().querySelector('[aria-label="Files to upload"]')!, [picked("a.docx"), picked("b.exe"), picked("old.txt"), picked("empty.bin", "")]);
   expect(dialog().textContent).toContain("2 files to Runbook / LLD");
@@ -455,7 +457,7 @@ test("files are uploaded into the chosen folder, and a folder made for a failed 
   expect(dialog().textContent).toContain("Empty file");
 
   act(() => dialog().querySelector<HTMLInputElement>('input[value="deployment"]')!.click());
-  act(() => button("New folder here")!.click());
+  act(() => Array.from(dialog().querySelectorAll("button")).find((el) => el.textContent === "New folder")!.click());
   type(dialog().querySelector('[aria-label="New folder name"]')!, "May");
   act(() => Array.from(dialog().querySelectorAll("button")).find((el) => el.getAttribute("aria-label") === "Remove a.docx")!.click());
   act(() => Array.from(dialog().querySelectorAll("button")).find((el) => el.getAttribute("aria-label") === "Remove old.txt")!.click());
@@ -489,12 +491,14 @@ test("a folder is uploaded with its subfolders, then renamed and deleted with al
   expect(input.hasAttribute("webkitdirectory")).toBe(true);
   await choose(input, [picked("HoSo/a.docx"), picked("HoSo/Mang/b.exe"), picked("HoSo/.DS_Store"), picked("HoSo/.git/config")]);
   expect(box.querySelector("dialog")!.textContent).toContain("2 files to Runbook / LLD");
+  expect(box.querySelector('dialog input[type="radio"][value=""]')).toBeTruthy();
   act(() => button("Upload")!.click());
   await vi.waitFor(() => expect(box.querySelector("dialog")).toBeNull());
   expect(server.paths()).toEqual(["runbook/LLD/HoSo/Mang: b.exe", "runbook/LLD/HoSo: a.docx", "runbook/LLD: old.txt"]);
   // New folders are as private as the folder they are in.
   expect([...server.folders.values()].every((item) => item.restricted)).toBe(true);
 
+  await vi.waitFor(() => expect(box.querySelector('[aria-current="true"]')?.textContent).toBe("HoSo2"));
   open("runbook/LLD");
   await vi.waitFor(() => expect(box.querySelector('[aria-label="Subfolders"]')?.textContent).toBe("HoSo2 files"));
   expect(box.textContent).toContain("1 folder, 1 file");
@@ -549,15 +553,26 @@ test("documents are folders in a tree, and a file is read and edited in place", 
   await vi.waitFor(() => expect(box.textContent).toContain("notes.txt"));
   // Nothing is downloaded until the reader asks for it.
   expect(fetchMock.mock.calls.some(([url]) => url.includes("/doc-files/"))).toBe(false);
-  act(() => button("View")!.click());
+  expect(button("View")).toBeUndefined();
+  act(() => button("notes.txt")!.click());
   await vi.waitFor(() => expect(box.querySelector("pre")?.textContent).toBe("one\ntwo"));
   const tree = () => Array.from(box.querySelectorAll('[aria-label="Document folders"] [data-folder]')).map((el) => el.textContent);
   expect(tree()).toEqual(["Runbook1", "Doc c1", "Deployment1", "Doc b1", "Mạng1", "Doc a1"]);
   expect(button("Add files")).toBeTruthy();
-  expect(button("Replace")).toBeTruthy();
+  expect(button("Replace")).toBeUndefined();
   expect(box.querySelector('[aria-label="Delete file"]')).toBeTruthy();
-  act(() => box.querySelector<HTMLButtonElement>('[aria-label="Collapse Runbook"]')!.click());
-  expect(tree()).not.toContain("Doc c1");
+  // The first click opens a folder on the right, the next ones fold it and open it again.
+  const top = () => box.querySelector<HTMLButtonElement>('[data-folder="Mạng"]')!;
+  act(() => top().click());
+  expect(tree()).toContain("Doc a1");
+  act(() => top().click());
+  expect(tree()).not.toContain("Doc a1");
+  expect(top().getAttribute("aria-expanded")).toBe("false");
+  act(() => top().click());
+  act(() => box.querySelector<HTMLButtonElement>('[data-folder="Mạng/Doc a"]')!.click());
+  await vi.waitFor(() => expect(button("notes.txt")).toBeTruthy());
+  act(() => button("notes.txt")!.click());
+  await vi.waitFor(() => expect(box.querySelector("pre")?.textContent).toBe("one\ntwo"));
 
   act(() => button("Quick edit")!.click());
   const area = box.querySelector("textarea")!;

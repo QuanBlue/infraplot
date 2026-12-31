@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { api, upload } from "../api/client";
 import type { ProjectDocDetail, ProjectDocRow } from "../api/types";
 import { DOC_CATEGORIES, MAX_FILE_BYTES, type DocFolder, type UploadItem, allFolders, docParts, droppedItems, folderName, folderNames, folderParts, joinPath, pathFits, pickedItems } from "../lib/docFolders";
@@ -8,8 +8,8 @@ import { Icon } from "./Icon";
 import { toast } from "./toast";
 import { Button, Dialog, ErrorMessage } from "./ui";
 
-export const FolderIcon = ({ size = 16 }: { size?: number }) => (
-  <Icon name="directory" size={size} className="flex-none fill-current !text-warn [fill-opacity:0.2]" />
+export const FolderIcon = ({ open }: { open?: boolean }) => (
+  <Icon name={open ? "directoryOpen" : "directory"} size={16} className="flex-none !text-current" />
 );
 
 /** Every folder that can be chosen, the usual ones included even while they are empty. */
@@ -22,7 +22,7 @@ function choices(folders: DocFolder[]): string[][] {
   return [...found, ...DOC_CATEGORIES.filter((item) => !seen.has(item.key)).map((item) => [item.key])];
 }
 
-export function FolderPicker({ folders, value, onChange, disabled, label, without }: {
+export function FolderPicker({ folders, value, onChange, disabled, label, without, top = true, action, draft, className = "max-h-[210px]" }: {
   folders: DocFolder[];
   value: string;
   onChange: (path: string) => void;
@@ -30,32 +30,47 @@ export function FolderPicker({ folders, value, onChange, disabled, label, withou
   label: string;
   /** A folder cannot go into itself. */
   without?: string;
+  /** Whether the place above all folders can be chosen. */
+  top?: boolean;
+  /** Shown beside the label. */
+  action?: ReactNode;
+  /** A folder being named, shown inside the chosen one. */
+  draft?: ReactNode;
+  className?: string;
 }) {
   const t = useT();
+  const id = useId();
   const list = useRef<HTMLDivElement>(null);
+  const drafting = !!draft;
   useEffect(() => {
     list.current?.querySelector("input:checked")?.closest("label")?.scrollIntoView?.({ block: "nearest" });
-  }, []);
-  const rows = [[], ...choices(folders)].filter((parts) => {
+  }, [drafting]);
+  const indent = (depth: number) => ({ paddingLeft: 8 + Math.max(0, depth) * 16 });
+  const rows = [...(top ? [[]] : []), ...choices(folders)].filter((parts) => {
     const path = parts.join("/");
     return !without || (path !== without && !path.startsWith(`${without}/`));
   });
   return (
-    <div className="form-field">
-      <span className="text-[13px] font-medium" id="folder-picker-label">{label}</span>
-      <div ref={list} role="radiogroup" aria-labelledby="folder-picker-label" className="max-h-[210px] overflow-y-auto rounded-lg border border-border-strong p-1">
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <div className="flex min-h-7 items-center justify-between gap-2">
+        <span className="text-[13px] font-semibold" id={id}>{label}</span>
+        {action}
+      </div>
+      <div ref={list} role="radiogroup" aria-labelledby={id} className={`overflow-y-auto rounded-lg border border-border p-1 ${className}`}>
         {rows.map((parts) => {
           const path = parts.join("/");
           return (
-            <label
-              key={path}
-              style={{ paddingLeft: 8 + Math.max(0, parts.length - 1) * 18 }}
-              className="relative flex cursor-pointer items-center gap-2 rounded-md py-1.5 pr-2 text-[13px] hover:bg-subtle has-[:checked]:bg-accent-soft has-[:checked]:font-semibold has-[:checked]:text-accent has-[:focus-visible]:outline-2 has-[:focus-visible]:-outline-offset-2 has-[:focus-visible]:outline-accent"
-            >
-              <input type="radio" name="folder" className="sr-only" value={path} checked={value === path} disabled={disabled} onChange={() => onChange(path)} />
-              {parts.length ? <FolderIcon /> : <Icon name="docs" size={15} className="flex-none text-muted" />}
-              <span className="min-w-0 [overflow-wrap:anywhere]">{folderName(parts, t)}</span>
-            </label>
+            <Fragment key={path}>
+              <label
+                style={indent(parts.length - 1)}
+                className="relative flex cursor-pointer items-center gap-2 rounded-md py-1.5 pr-2 text-[13px] hover:bg-subtle has-[:checked]:bg-accent-soft has-[:checked]:font-semibold has-[:checked]:text-accent has-[:focus-visible]:outline-2 has-[:focus-visible]:-outline-offset-2 has-[:focus-visible]:outline-accent"
+              >
+                <input type="radio" name={id} className="sr-only" value={path} checked={value === path} disabled={disabled} onChange={() => onChange(path)} />
+                {parts.length ? <FolderIcon open={value === path} /> : <Icon name="home" size={15} className="flex-none !text-current" />}
+                <span className="min-w-0 [overflow-wrap:anywhere]">{folderName(parts, t)}</span>
+              </label>
+              {draft && value === path && <div style={indent(parts.length)} className="flex items-center gap-2 py-1 pr-1">{draft}</div>}
+            </Fragment>
           );
         })}
       </div>
@@ -186,11 +201,14 @@ export function DocUpload({ projectId, docs, folders, parent: start, initial, au
     return before.get(parts.join("/"))?.names.has(item.file.name) ? t("Đã có sẵn", "Already here") : "";
   };
   const nowhere = rows.some(({ item }) => !target(item).length);
+  // A file has to be in a folder. Only whole folders can go to the top level.
+  const top = rows.length > 0 && rows.every(({ item }) => item.folder);
   const pending = rows.filter(({ item, state }) => state !== "done" && !skipReason(item));
   const done = rows.filter(({ state }) => state === "done").length;
   const failed = rows.some(({ state }) => typeof state === "object");
   const locked = running || done > 0;
-  const fresh = pending.find(({ item }) => target(item).length && !before.has(target(item).join("/")));
+  const known = new Set(choices(folders).map((parts) => parts.join("/")));
+  const fresh = pending.some(({ item }) => target(item).length && !known.has(target(item).join("/")));
   const isRestricted = restricted ?? inherited(docs, base);
 
   const add = (items: UploadItem[]) => setRows((now) => {
@@ -243,97 +261,132 @@ export function DocUpload({ projectId, docs, folders, parent: start, initial, au
     if (pending.length) void send();
   });
 
+  const input = (
+    <input
+      type="file"
+      multiple
+      className="sr-only"
+      aria-label={t("Tệp tải lên", "Files to upload")}
+      onChange={(e) => {
+        const items = pickedItems(e.target.files ?? []);
+        e.target.value = "";
+        add(items);
+      }}
+    />
+  );
+  const list = (
+    <ul aria-label={t("Tệp sẽ tải lên", "Files to send")} className="m-0 min-h-0 flex-1 list-none divide-y divide-border overflow-y-auto p-0">
+      {rows.map(({ item, state }, i) => {
+        const skip = state === "done" ? "" : skipReason(item);
+        return (
+          <li key={`${item.folder}/${item.file.name}`} className="flex items-center gap-2.5 px-3 py-2">
+            <Icon name="file" size={16} className="flex-none text-muted" />
+            <div className="min-w-0 flex-1">
+              <div className={`text-[13px] [overflow-wrap:anywhere] ${skip ? "text-muted" : "text-text"}`}>{item.file.name}</div>
+              <div className="text-[11.5px] text-muted [overflow-wrap:anywhere]">
+                {item.folder && `${folderParts(item.folder).join(" / ")} · `}{fileSize(item.file.size)}
+                {skip && <span className="text-warn"> · {t("Bỏ qua", "Skipped")}: {skip}</span>}
+              </div>
+              {typeof state === "object" && <div className="text-[12px] text-error">{state.error}</div>}
+            </div>
+            {state === "done" ? <Icon name="circleCheck" size={16} className="flex-none !text-ok" />
+              : state === "sending" ? <span className="flex-none text-[12px] text-muted">{t("Đang tải…", "Uploading…")}</span>
+                : !running && (
+                  <Button small variant="quiet" className="flex-none !px-1.5" aria-label={t(`Bỏ ${item.file.name}`, `Remove ${item.file.name}`)} onClick={() => setRows((now) => now.filter((_, at) => at !== i))}>
+                    <Icon name="close" size={13} />
+                  </Button>
+                )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+  const place = folderNames(base, t).join(" / ") || t("ngoài cùng", "the top level");
+
   return (
     <Dialog
       dirty={false}
       title={t("Tải tệp lên", "Upload files")}
       onClose={() => { if (!running) onClose(); }}
-      className="!w-[640px]"
+      className={auto ? "!w-[560px]" : "!w-[860px]"}
     >
       <ErrorMessage error={error} />
-      {!auto && (
-        <>
-          <FolderPicker label={t("Lưu vào thư mục", "Save in folder")} folders={folders} value={parent} disabled={locked} onChange={setParent} />
-          {below === null ? (
-            <Button small variant="quiet" className="self-start" disabled={locked} onClick={() => setBelow("")}>
-              <Icon name="directoryPlus" size={14} />{t("Tạo thư mục mới tại đây", "New folder here")}
-            </Button>
-          ) : (
-            <div className="flex items-center gap-2">
-              <input
-                autoFocus
-                className="input min-w-0 flex-1"
-                maxLength={200}
-                aria-label={t("Tên thư mục mới", "New folder name")}
-                placeholder={t("Tên thư mục mới", "New folder name")}
-                value={below}
-                disabled={locked}
-                onChange={(e) => setBelow(e.target.value)}
-              />
-              <Button small disabled={locked} onClick={() => setBelow(null)}>{t("Bỏ", "Remove")}</Button>
+      {auto ? <div className="flex max-h-[46dvh] flex-col rounded-lg border border-border">{list}</div> : (
+        <div className="grid gap-x-5 gap-y-4 md:grid-cols-2">
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <div className="flex min-h-7 items-center justify-between gap-2">
+              <span className="text-[13px] font-semibold">{t("Tệp", "Files")}{rows.length > 0 && <span className="ml-1.5 font-normal text-muted">{rows.length}</span>}</span>
+              {rows.length > 0 && !locked && (
+                <label className="btn btn--small btn--quiet relative cursor-pointer has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent">
+                  {input}
+                  <Icon name="plus" size={13} />{t("Thêm tệp", "Add files")}
+                </label>
+              )}
             </div>
-          )}
-          {!locked && (
-            <label
-              onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+            <div
+              onDragOver={(e) => { if (!locked) { e.preventDefault(); setDragging(true); } }}
               onDragLeave={() => setDragging(false)}
-              onDrop={(e) => { e.preventDefault(); setDragging(false); void droppedItems(e.dataTransfer).then(add, setError); }}
-              className={`flex cursor-pointer items-center gap-3 rounded-lg border border-dashed p-3.5 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent ${dragging ? "border-accent bg-accent/8" : "border-border-strong bg-subtle/40 hover:bg-subtle"}`}
+              onDrop={(e) => { e.preventDefault(); setDragging(false); if (!locked) void droppedItems(e.dataTransfer).then(add, setError); }}
+              className={`flex h-[150px] flex-col md:h-[clamp(150px,38dvh,320px)] overflow-hidden rounded-lg border ${dragging ? "border-accent bg-accent/8" : "border-border"} ${rows.length ? "" : "border-dashed !border-border-strong"}`}
             >
-              <input
-                type="file"
-                multiple
-                className="sr-only"
-                aria-label={t("Tệp tải lên", "Files to upload")}
-                onChange={(e) => {
-                  const items = pickedItems(e.target.files ?? []);
-                  e.target.value = "";
-                  add(items);
-                }}
-              />
-              <Icon name="upload" size={18} className="flex-none text-accent" />
-              <span className="flex min-w-0 flex-col gap-0.5">
-                <b className="text-[13px] font-semibold">{t("Kéo tệp hoặc thư mục vào đây, hoặc bấm để chọn tệp", "Drop files or a folder here, or click to choose files")}</b>
-                <small className="text-[12px] text-muted">{t("Mọi loại tệp, mỗi tệp tối đa 25 MB", "Any file type, up to 25 MB each")}</small>
-              </span>
-            </label>
-          )}
-        </>
-      )}
-      {rows.length > 0 && (
-        <ul aria-label={t("Tệp sẽ tải lên", "Files to send")} className="max-h-[34dvh] min-h-[56px] divide-y divide-border overflow-y-auto rounded-lg border border-border">
-          {rows.map(({ item, state }, i) => {
-            const skip = state === "done" ? "" : skipReason(item);
-            return (
-              <li key={`${item.folder}/${item.file.name}`} className="flex items-center gap-2.5 px-3 py-1.5">
-                <Icon name="file" size={15} className="flex-none text-muted" />
-                <div className="min-w-0 flex-1">
-                  <div className={`text-[13px] [overflow-wrap:anywhere] ${skip ? "text-muted" : "text-text"}`}>{item.file.name}</div>
-                  <div className="text-[11.5px] text-muted [overflow-wrap:anywhere]">
-                    {item.folder && `${folderParts(item.folder).join(" / ")} · `}{fileSize(item.file.size)}
-                  </div>
-                  {typeof state === "object" && <div className="text-[12px] text-error">{state.error}</div>}
-                </div>
-                <span className={`flex-none text-[12px] ${state === "done" ? "text-ok" : skip ? "text-warn" : "text-muted"}`}>
-                  {state === "done" ? <Icon name="circleCheck" size={15} /> : state === "sending" ? t("Đang tải…", "Uploading…")
-                    : skip ? `${t("Bỏ qua", "Skipped")}: ${skip}` : typeof state === "object" ? t("Lỗi", "Failed") : ""}
-                </span>
-                {!running && state !== "done" && (
-                  <Button small variant="quiet" className="!px-1.5" aria-label={t(`Bỏ ${item.file.name}`, `Remove ${item.file.name}`)} onClick={() => setRows((now) => now.filter((_, at) => at !== i))}>
+              {rows.length ? list : (
+                <label className="relative flex flex-1 cursor-pointer flex-col items-center justify-center gap-2 p-4 text-center hover:bg-subtle/60 has-[:focus-visible]:outline-2 has-[:focus-visible]:-outline-offset-2 has-[:focus-visible]:outline-accent">
+                  {input}
+                  <Icon name="upload" size={24} className="text-accent" />
+                  <b className="text-[13.5px] font-semibold">{t("Kéo tệp hoặc thư mục vào đây", "Drop files or a folder here")}</b>
+                  <span className="text-[12.5px] text-muted">{t("hoặc bấm để chọn tệp", "or click to choose files")}</span>
+                  <span className="text-[12px] text-muted">{t("Mọi loại tệp, mỗi tệp tối đa 25 MB", "Any file type, up to 25 MB each")}</span>
+                </label>
+              )}
+            </div>
+          </div>
+          <FolderPicker
+            label={t("Lưu vào thư mục", "Save in folder")}
+            folders={folders}
+            value={parent}
+            top={top}
+            disabled={locked}
+            onChange={setParent}
+            className="h-[210px] md:h-[clamp(150px,38dvh,320px)]"
+            action={below === null && !locked && (
+              <Button small variant="quiet" onClick={() => setBelow("")}>
+                <Icon name="directoryPlus" size={14} />{t("Thư mục mới", "New folder")}
+              </Button>
+            )}
+            draft={below !== null && (
+              <>
+                <FolderIcon />
+                <input
+                  autoFocus
+                  className="input !h-8 min-w-0 flex-1 !text-[13px]"
+                  maxLength={200}
+                  aria-label={t("Tên thư mục mới", "New folder name")}
+                  placeholder={t("Tên thư mục mới", "New folder name")}
+                  value={below}
+                  disabled={locked}
+                  onChange={(e) => setBelow(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key !== "Escape") return;
+                    e.preventDefault();
+                    setBelow(null);
+                  }}
+                />
+                {!locked && (
+                  <Button small variant="quiet" className="flex-none !px-1.5" aria-label={t("Bỏ thư mục mới", "Cancel new folder")} onClick={() => setBelow(null)}>
                     <Icon name="close" size={13} />
                   </Button>
                 )}
-              </li>
-            );
-          })}
-        </ul>
+              </>
+            )}
+          />
+        </div>
       )}
-      {!auto && fresh && <RestrictField checked={isRestricted} disabled={locked} onChange={setRestricted} />}
+      {!auto && fresh && !nowhere && <RestrictField checked={isRestricted} disabled={locked} onChange={setRestricted} />}
       <div className="form-actions flex flex-wrap items-center justify-end gap-2">
         <span className="mr-auto min-w-0 text-[12.5px] text-muted [overflow-wrap:anywhere]" role="status">
-          {nowhere ? t("Hãy chọn một thư mục", "Choose a folder")
+          {!rows.length ? "" : nowhere ? t("Hãy chọn thư mục để lưu", "Choose a folder to save in")
             : running || done || failed ? t(`Đã tải ${done}/${done + pending.length}`, `Uploaded ${done} of ${done + pending.length}`)
-              : rows.length ? t(`${pending.length} tệp vào ${folderNames(base, t).join(" / ") || "ngoài cùng"}`, `${pending.length} ${pending.length === 1 ? "file" : "files"} to ${folderNames(base, t).join(" / ") || "the top level"}`) : ""}
+              : t(`${pending.length} tệp vào ${place}`, `${pending.length} ${pending.length === 1 ? "file" : "files"} to ${place}`)}
         </span>
         <Button disabled={running} onClick={onClose}>{done || !pending.length && auto ? t("Đóng", "Close") : t("Hủy", "Cancel")}</Button>
         {(!auto || pending.length > 0) && (

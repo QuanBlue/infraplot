@@ -36,8 +36,7 @@ InfraPlot organizes day-to-day infrastructure operations into three clear areas 
 - Any file type can be uploaded, up to 25 MB each, into a folder you choose or create on the spot. A whole folder can be uploaded with its subfolders.
 - A folder with everything inside it can be downloaded as a ZIP, renamed, moved into another folder, or deleted.
 - Description, status, tags, pinning and restricted access belong to the folder. A new folder starts with the access of the folder it is in.
-- **View** opens a file in a window that can fill the screen. Word, Excel, PDF, image, Markdown and text files can be read there. Other types are download only.
-- **Replace** uploads a new version of the same file type.
+- Clicking a file name opens it in a window that can fill the screen. Word, Excel, PDF, image, Markdown and text files can be read there. Other types are download only.
 - **Quick edit** changes the text of Word paragraphs, Excel cells, and Markdown or text files. Word paragraphs with pictures or footnotes, and Excel formulas, dates and table headings, are edited in Office instead.
 - Saving keeps the contents it replaces. The last five versions of a file can be downloaded or restored.
 

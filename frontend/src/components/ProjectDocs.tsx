@@ -730,39 +730,33 @@ function FolderTreeItem({ folder, level, isOpen, onToggle, selected, onSelect }:
   const open = isOpen(folder.key);
   const name = folderName(folder.parts, t);
   const active = selected === folder.key;
+  const nested = folder.folders.length > 0;
   const { doc } = folder;
   return (
     <li>
-      <div className={`flex items-center rounded-md ${active ? "bg-accent-soft/60" : "hover:bg-subtle"}`} style={{ paddingLeft: Math.min(level, 8) * 16 }}>
-        {folder.folders.length ? (
-          <button
-            type="button"
-            aria-expanded={open}
-            aria-label={open ? t(`Thu gọn ${name}`, `Collapse ${name}`) : t(`Mở rộng ${name}`, `Expand ${name}`)}
-            onClick={() => onToggle(folder.key)}
-            className="grid size-7 flex-none cursor-pointer place-items-center rounded-md border-0 bg-transparent p-0 text-muted hover:text-text"
-          >
-            <Icon name={open ? "down" : "right"} size={13} />
-          </button>
-        ) : <span className="w-7 flex-none" />}
-        <button
-          type="button"
-          data-folder={folder.key}
-          aria-current={active || undefined}
-          onClick={() => onSelect(folder)}
-          className={`flex min-w-0 flex-1 cursor-pointer items-center gap-2 border-0 bg-transparent py-1.5 pr-2 pl-0 text-left text-[13px] ${active ? "font-semibold text-accent" : "text-text"}`}
-        >
-          <FolderIcon />
-          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-            {doc?.pinned && <span className="mr-1 text-accent" title={t("Đã ghim", "Pinned")}>★</span>}
-            {name}
-          </span>
-          {doc && doc.status !== "published" && <Status tone={docStatusMeta(doc.status, t)[1]}>{docStatusMeta(doc.status, t)[0]}</Status>}
-          {doc?.restricted && <span title={t("Chỉ Admin, Owner và BO xem được", "Only Admin, Owner and BO can view")}><Icon name="lock" size={12} className="flex-none !text-warn" /></span>}
-          <span className="flex-none text-[12px] font-normal tabular-nums text-muted">{folder.count}</span>
-        </button>
-      </div>
-      {open && folder.folders.length > 0 && (
+      <button
+        type="button"
+        data-folder={folder.key}
+        aria-current={active || undefined}
+        aria-expanded={nested ? open : undefined}
+        // The first click opens the folder, another one folds it.
+        onClick={() => {
+          if (nested && (active || !open)) onToggle(folder.key);
+          if (!active) onSelect(folder);
+        }}
+        style={{ paddingLeft: 8 + Math.min(level, 8) * 16 }}
+        className={`flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-md border-0 py-1.5 pr-2 text-left text-[13px] transition-colors ${active ? "bg-accent-soft font-semibold text-accent" : "bg-transparent text-text hover:bg-subtle"}`}
+      >
+        <FolderIcon open={nested ? open : active} />
+        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+          {doc?.pinned && <span className="mr-1 text-accent" title={t("Đã ghim", "Pinned")}>★</span>}
+          {name}
+        </span>
+        {doc && doc.status !== "published" && <Status tone={docStatusMeta(doc.status, t)[1]}>{docStatusMeta(doc.status, t)[0]}</Status>}
+        {doc?.restricted && <span title={t("Chỉ Admin, Owner và BO xem được", "Only Admin, Owner and BO can view")}><Icon name="lock" size={12} className="flex-none !text-warn" /></span>}
+        <span className="flex-none text-[12px] font-normal tabular-nums text-muted">{folder.count}</span>
+      </button>
+      {open && nested && (
         <ul className="mt-0.5 flex flex-col gap-0.5">
           {folder.folders.map((inner) => (
             <FolderTreeItem key={inner.key} folder={inner} level={level + 1} isOpen={isOpen} onToggle={onToggle} selected={selected} onSelect={onSelect} />

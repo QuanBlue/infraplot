@@ -23,6 +23,7 @@ import { ago, dateTime, fileSize, matches } from "../lib/format";
 import { useT } from "../lib/i18n";
 import { MarkdownView, diffLines, sanitizeWikiHtml } from "../lib/markdown";
 import { useMe } from "../me";
+import { DocFiles } from "./DocFiles";
 import { Dropdown } from "./Dropdown";
 import { Icon } from "./Icon";
 import { Skeleton } from "./Skeleton";
@@ -80,8 +81,19 @@ function docStatusMeta(status: DocStatus, t: <T>(vi: T, en: T) => T): [string, "
   }
 }
 
-function isPreviewableMime(mime: string): boolean {
-  return mime === "application/pdf" || mime.startsWith("image/");
+/** Documents by category: the usual ones first, then the project's own. */
+function groupByCategory(docs: ProjectDocRow[]) {
+  const groups = new Map<string, ProjectDocRow[]>(DOC_CATEGORIES.map((c) => [c.key, []]));
+  for (const doc of docs) {
+    const key = doc.category || "other";
+    const list = groups.get(key);
+    if (list) list.push(doc);
+    else groups.set(key, [doc]);
+  }
+  const usual = new Set<string>(DOC_CATEGORIES.map((c) => c.key));
+  return Array.from(groups, ([key, items]) => ({ key, items }))
+    .filter((group) => group.items.length > 0)
+    .sort((a, b) => Number(!usual.has(a.key)) - Number(!usual.has(b.key)) || (usual.has(a.key) ? 0 : a.key.localeCompare(b.key, "vi")));
 }
 
 type TreeNode = {
@@ -133,13 +145,11 @@ export function ProjectDocs({ project }: { project: Project }) {
 
   const [sourceFilter, setSourceFilter] = useState<"all" | "internal" | "wikihub">("all");
   const [search, setSearch] = useState("");
-  const [categoryFilter, setCategoryFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState<"all" | DocStatus>("all");
 
   const [selectedWikiPageId, setSelectedWikiPageId] = useState<string | null>(null);
   const [editorMode, setEditorMode] = useState<null | { mode: "create" } | { mode: "edit"; detail: ProjectDocDetail }>(null);
   const [revisionsDocId, setRevisionsDocId] = useState<string | null>(null);
-  const [previewFile, setPreviewFile] = useState<ProjectDocFile | null>(null);
   const [bindingDialogOpen, setBindingDialogOpen] = useState(false);
   const [createWikiDialogOpen, setCreateWikiDialogOpen] = useState(false);
   const [uploadingFile, setUploadingFile] = useState(false);
@@ -147,7 +157,8 @@ export function ProjectDocs({ project }: { project: Project }) {
   const remove = useUndoDelete();
   const [actionError, setActionError] = useState<unknown>(null);
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const leaveFiles = useRef<((action: () => void) => void) | null>(null);
+  const [closedCategories, setClosedCategories] = useState<ReadonlySet<string>>(new Set());
 
   const docsQuery = useKept(useQuery({
     queryKey: ["project-docs", project.id],
@@ -203,12 +214,16 @@ export function ProjectDocs({ project }: { project: Project }) {
   };
 
   const selectWikiPage = (pageId: string) => {
-    setSelectedWikiPageId(pageId);
-    if (params.has("doc")) {
-      const next = new URLSearchParams(params);
-      next.delete("doc");
-      setParams(next, { replace: true });
-    }
+    const open = () => {
+      setSelectedWikiPageId(pageId);
+      if (params.has("doc")) {
+        const next = new URLSearchParams(params);
+        next.delete("doc");
+        setParams(next, { replace: true });
+      }
+    };
+    if (leaveFiles.current) leaveFiles.current(open);
+    else open();
   };
 
   const allCategories = useMemo(() => {
@@ -225,7 +240,6 @@ export function ProjectDocs({ project }: { project: Project }) {
 
   const filteredDocs = useMemo(() => {
     return docs.filter((doc) => {
-      if (categoryFilter !== "all" && doc.category !== categoryFilter) return false;
       if (statusFilter !== "all" && doc.status !== statusFilter) return false;
       if (search.trim()) {
         const hay = `${doc.title} ${doc.category} ${doc.tags.join(" ")} ${doc.excerpt} ${doc.updated_by}`;
@@ -233,7 +247,8 @@ export function ProjectDocs({ project }: { project: Project }) {
       }
       return true;
     });
-  }, [docs, categoryFilter, statusFilter, search]);
+  }, [docs, statusFilter, search]);
+  const groups = useMemo(() => groupByCategory(filteredDocs), [filteredDocs]);
 
   const wikiTree = useMemo(() => {
     const pages = wikiPagesQuery.data?.pages ?? [];
@@ -331,21 +346,6 @@ export function ProjectDocs({ project }: { project: Project }) {
               </div>
 
               {showInternal && (
-                <>
-                  <select
-                    className="input !h-8 !w-auto !text-[12.5px]"
-                    value={categoryFilter}
-                    onChange={(e) => setCategoryFilter(e.target.value)}
-                    aria-label={t("Lọc theo phân loại", "Filter by category")}
-                  >
-                    <option value="all">{t("Mọi phân loại", "All categories")}</option>
-                    {allCategories.map((cat) => (
-                      <option key={cat} value={cat}>
-                        {docCategoryLabel(cat, t)}
-                      </option>
-                    ))}
-                  </select>
-
                   <select
                     className="input !h-8 !w-auto !text-[12.5px]"
                     value={statusFilter}
@@ -357,7 +357,6 @@ export function ProjectDocs({ project }: { project: Project }) {
                     <option value="draft">{t("Nháp", "Draft")}</option>
                     <option value="deprecated">{t("Lỗi thời", "Deprecated")}</option>
                   </select>
-                </>
               )}
             </div>
 
@@ -398,7 +397,7 @@ export function ProjectDocs({ project }: { project: Project }) {
                 </div>
                 <span className="text-[11px] text-muted" title={t("Mã hóa AES-256-GCM trong PostgreSQL", "AES-256-GCM encrypted in PostgreSQL")}>
                   <Icon name="lock" size={11} className="mr-0.5 inline" />
-                  E2E
+                  {t("Đã mã hóa", "Encrypted")}
                 </span>
               </div>
               <div className="profile-card__body !p-2">
@@ -411,58 +410,42 @@ export function ProjectDocs({ project }: { project: Project }) {
                       : t("Không có tài liệu nào khớp bộ lọc.", "No docs match the current filters.")}
                   </div>
                 ) : (
-                  <div className="flex flex-col gap-1">
-                    {filteredDocs.map((doc) => {
-                      const active = selectedInternalId === doc.id && !selectedWikiPageId;
-                      const [statusLabel, statusTone] = docStatusMeta(doc.status, t);
+                  <ul className="flex flex-col gap-0.5" aria-label={t("Tài liệu theo phân loại", "Documents by category")}>
+                    {groups.map(({ key, items }) => {
+                      const expanded = !!search.trim() || !closedCategories.has(key);
                       return (
-                        <button
-                          key={doc.id}
-                          type="button"
-                          onClick={() => selectInternalDoc(doc.id)}
-                          className={`flex w-full cursor-pointer flex-col gap-1 rounded-md border px-3 py-2.5 text-left transition-colors ${
-                            active
-                              ? "border-accent/60 bg-accent-soft/40"
-                              : "border-transparent bg-transparent hover:border-border hover:bg-subtle/60"
-                          }`}
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <span className="line-clamp-2 text-[13px] font-semibold text-text">
-                              {doc.pinned && <span className="mr-1 text-accent" title={t("Đã ghim", "Pinned")}>★</span>}
-                              {doc.title}
-                            </span>
-                            {doc.restricted && (
-                              <span
-                                className="inline-flex flex-none items-center gap-0.5 rounded bg-warn/15 px-1.5 py-0.5 text-[11px] font-semibold text-warn"
-                                title={t("Nội bộ Admin / Owner / BO", "Restricted to Admin / Owner / BO")}
-                              >
-                                <Icon name="lock" size={10} />
-                                {t("Hạn chế", "Restricted")}
-                              </span>
-                            )}
-                          </div>
-                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted">
-                            <span className="tag !py-0 !text-[11px]">{docCategoryLabel(doc.category, t)}</span>
-                            <Status tone={statusTone}>{statusLabel}</Status>
-                            {doc.kind === "file" && <span className="tag !py-0 !text-[11px]">File</span>}
-                            {doc.file_count > 0 && (
-                              <span>
-                                · {doc.file_count} {t("tệp", "files")}
-                              </span>
-                            )}
-                            <span className="ml-auto tabular-nums">v{doc.version}</span>
-                          </div>
-                          {doc.excerpt && (
-                            <p className="line-clamp-2 text-[11.5px] text-muted">{doc.excerpt}</p>
+                        <li key={key}>
+                          <button
+                            type="button"
+                            aria-expanded={expanded}
+                            onClick={() => setClosedCategories((before) => {
+                              const next = new Set(before);
+                              if (!next.delete(key)) next.add(key);
+                              return next;
+                            })}
+                            className="flex w-full cursor-pointer items-center gap-1.5 rounded-md border-0 bg-transparent px-1.5 py-1.5 text-left text-[12.5px] font-semibold text-text hover:bg-subtle"
+                          >
+                            <Icon name={expanded ? "down" : "right"} size={13} className="flex-none text-muted" />
+                            <span className="min-w-0 flex-1 truncate">{docCategoryLabel(key, t)}</span>
+                            <span className="flex-none text-[11.5px] font-normal tabular-nums text-muted">{items.length}</span>
+                          </button>
+                          {expanded && (
+                            <ul className="ml-3 flex flex-col gap-0.5 border-l border-border pl-2">
+                              {items.map((doc) => (
+                                <li key={doc.id}>
+                                  <DocTreeItem
+                                    doc={doc}
+                                    active={selectedInternalId === doc.id && !selectedWikiPageId}
+                                    onSelect={() => selectInternalDoc(doc.id)}
+                                  />
+                                </li>
+                              ))}
+                            </ul>
                           )}
-                          <div className="flex items-center justify-between gap-2 text-[11px] text-muted">
-                            <span className="truncate">{doc.updated_by}</span>
-                            <span className="flex-none">{ago(doc.updated_at)}</span>
-                          </div>
-                        </button>
+                        </li>
                       );
                     })}
-                  </div>
+                  </ul>
                 )}
               </div>
             </section>
@@ -598,16 +581,16 @@ export function ProjectDocs({ project }: { project: Project }) {
               <div className="p-6"><ErrorMessage error={detailQuery.error} /></div>
             ) : detailQuery.data ? (
               <InternalDocReader
+                key={detailQuery.data.doc.id}
                 detail={detailQuery.data}
                 canEdit={canEdit}
                 uploadingFile={uploadingFile}
-                fileInputRef={fileInputRef}
+                leave={leaveFiles}
                 onEdit={() => setEditorMode({ mode: "edit", detail: detailQuery.data })}
                 onOpenHistory={() => setRevisionsDocId(detailQuery.data.doc.id)}
                 onDelete={() => void handleDeleteDoc(detailQuery.data.doc)}
                 onUploadFile={(file) => void handleAttachFile(detailQuery.data.doc.id, file)}
                 onDeleteFile={handleDeleteFile}
-                onPreviewFile={(file) => setPreviewFile(file)}
               />
             ) : null
           ) : (
@@ -651,42 +634,6 @@ export function ProjectDocs({ project }: { project: Project }) {
         />
       )}
 
-      {/* Inline PDF / Image Preview Dialog */}
-      {previewFile && (
-        <Dialog title={previewFile.name} onClose={() => setPreviewFile(null)} className="!w-[960px]">
-          <div className="flex flex-col gap-3">
-            <div className="flex items-center justify-between text-[12px] text-muted">
-              <span>
-                {previewFile.mime} · {fileSize(previewFile.size)}
-              </span>
-              <a
-                href={`/api/v1/doc-files/${previewFile.id}`}
-                download={previewFile.name}
-                className="btn btn--small"
-              >
-                <Icon name="download" size={13} />
-                {t("Tải xuống", "Download")}
-              </a>
-            </div>
-            {previewFile.mime === "application/pdf" ? (
-              <iframe
-                title={previewFile.name}
-                src={`/api/v1/doc-files/${previewFile.id}?inline=true`}
-                className="h-[72vh] w-full rounded-lg border border-border bg-subtle"
-              />
-            ) : (
-              <div className="flex max-h-[72vh] items-center justify-center overflow-auto rounded-lg border border-border bg-subtle p-3">
-                <img
-                  src={`/api/v1/doc-files/${previewFile.id}?inline=true`}
-                  alt={previewFile.name}
-                  className="max-h-[68vh] max-w-full rounded object-contain"
-                />
-              </div>
-            )}
-          </div>
-        </Dialog>
-      )}
-
       {/* WikiHub Project Binding Dialog */}
       {bindingDialogOpen && binding && (
         <WikiHubBindingDialog
@@ -720,171 +667,120 @@ export function ProjectDocs({ project }: { project: Project }) {
   );
 }
 
+function DocTreeItem({ doc, active, onSelect }: { doc: ProjectDocRow; active: boolean; onSelect: () => void }) {
+  const t = useT();
+  const [statusLabel, statusTone] = docStatusMeta(doc.status, t);
+  return (
+    <button
+      type="button"
+      aria-current={active || undefined}
+      title={doc.title}
+      onClick={onSelect}
+      className={`flex w-full cursor-pointer flex-col gap-0.5 rounded-md border-0 px-2 py-1.5 text-left transition-colors ${
+        active ? "bg-accent-soft/60" : "bg-transparent hover:bg-subtle"
+      }`}
+    >
+      <span className={`line-clamp-2 text-[12.5px] leading-[1.45] [overflow-wrap:anywhere] ${active ? "font-semibold text-accent" : "text-text"}`}>
+        {doc.pinned && <span className="mr-1 text-accent" title={t("Đã ghim", "Pinned")}>★</span>}
+        {doc.title}
+      </span>
+      <span className="flex flex-wrap items-center gap-x-2 text-[11.5px] text-muted">
+        <span>{ago(doc.updated_at)}</span>
+        {doc.file_count > 1 && <span>{doc.file_count} {t("tệp", "files")}</span>}
+        {doc.status !== "published" && <Status tone={statusTone}>{statusLabel}</Status>}
+        {doc.restricted && (
+          <span className="inline-flex items-center gap-0.5 text-warn" title={t("Chỉ Admin, Owner và BO xem được", "Only Admin, Owner and BO can view")}>
+            <Icon name="lock" size={10} />
+            {t("Hạn chế", "Restricted")}
+          </span>
+        )}
+      </span>
+    </button>
+  );
+}
+
 function InternalDocReader({
   detail,
   canEdit,
   uploadingFile,
-  fileInputRef,
+  leave,
   onEdit,
   onOpenHistory,
   onDelete,
   onUploadFile,
   onDeleteFile,
-  onPreviewFile,
 }: {
   detail: ProjectDocDetail;
   canEdit: boolean;
   uploadingFile: boolean;
-  fileInputRef: React.RefObject<HTMLInputElement | null>;
+  leave: React.RefObject<((action: () => void) => void) | null>;
   onEdit: () => void;
   onOpenHistory: () => void;
   onDelete: () => void;
   onUploadFile: (file: File) => void;
   onDeleteFile: (file: ProjectDocFile) => void;
-  onPreviewFile: (file: ProjectDocFile) => void;
 }) {
   const t = useT();
   const { doc, files, revision_count } = detail;
   const [statusLabel, statusTone] = docStatusMeta(doc.status, t);
+  const isFile = doc.kind === "file";
 
   return (
-    <div className="flex flex-col">
-      <div className="profile-card__head flex-wrap !items-start gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="!text-[17px] !leading-6">{doc.title}</h2>
-            <span className="tag">{docCategoryLabel(doc.category, t)}</span>
+    <div className="flex min-w-0 flex-col">
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 px-4 py-3">
+        <div className="min-w-0 flex-1 basis-[280px]">
+          <h2 className="!text-[16px] !leading-6 [overflow-wrap:anywhere]">{doc.title}</h2>
+          <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] text-muted">
             <Status tone={statusTone}>{statusLabel}</Status>
-            {doc.pinned && <span className="tag !border-accent/40 !text-accent">★ {t("Đã ghim", "Pinned")}</span>}
+            <span>{docCategoryLabel(doc.category, t)}</span>
+            {doc.pinned && <span className="text-accent">★ {t("Đã ghim", "Pinned")}</span>}
             {doc.restricted && (
-              <span className="tag !border-warn/40 !text-warn">
+              <span className="inline-flex items-center gap-1 text-warn">
                 <Icon name="lock" size={11} />
                 {t("Chỉ Admin / Owner / BO", "Admin / Owner / BO only")}
               </span>
             )}
+            <span>{t("Cập nhật", "Updated")} {dateTime(doc.updated_at)} · {doc.updated_by}</span>
+            {doc.tags.map((tag) => <span key={tag}>#{tag}</span>)}
           </div>
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-muted">
-            <span>
-              {t("Phiên bản", "Version")} <strong className="text-text">v{doc.version}</strong>
-            </span>
-            <span>·</span>
-            <span>
-              {t("Cập nhật bởi", "Updated by")} <strong className="text-text">{doc.updated_by}</strong> ({dateTime(doc.updated_at)})
-            </span>
-          </div>
-          {doc.tags.length > 0 && (
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {doc.tags.map((tag) => (
-                <span key={tag} className="rounded bg-subtle px-2 py-0.5 text-[11px] font-medium text-muted">
-                  #{tag}
-                </span>
-              ))}
-            </div>
-          )}
         </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Button small onClick={onOpenHistory}>
+        <div className="flex flex-none items-center gap-1.5">
+          <Button small variant="quiet" onClick={onOpenHistory} title={t(`Lịch sử thông tin (${revision_count})`, `Details history (${revision_count})`)}>
             <Icon name="restore" size={13} />
-            {t(`Lịch sử (${revision_count})`, `History (${revision_count})`)}
+            {t("Lịch sử", "History")}
           </Button>
           {canEdit && (
             <>
-              <Button small onClick={onEdit}>
-                <Icon name="edit" size={13} />
-                {t("Chỉnh sửa", "Edit")}
+              <Button small variant="quiet" onClick={onEdit}>
+                <Icon name={isFile ? "sliders" : "edit"} size={13} />
+                {isFile ? t("Thông tin", "Details") : t("Chỉnh sửa", "Edit")}
               </Button>
-              <Button small variant="danger" onClick={onDelete}>
+              <Button small variant="quiet" onClick={onDelete} aria-label={t("Xóa tài liệu", "Delete document")} title={t("Xóa tài liệu", "Delete document")}>
                 <Icon name="trash" size={13} />
-                {t("Xóa", "Delete")}
               </Button>
             </>
           )}
         </div>
       </div>
 
-      <div className="profile-card__body flex flex-col gap-5">
-        {doc.content.trim() ? (
-          <MarkdownView content={doc.content} />
-        ) : (
-          <p className="text-[13px] italic text-muted">
-            {doc.kind === "file"
-              ? t("Tài liệu dạng tệp đính kèm — xem hoặc tải các tệp bên dưới.", "File-based document — preview or download the attachments below.")
-              : t("Tài liệu này chưa có nội dung Markdown.", "This document has no Markdown content yet.")}
-          </p>
-        )}
+      {doc.content.trim() ? (
+        <div className="border-t border-border px-4 py-3"><MarkdownView content={doc.content} /></div>
+      ) : !isFile && (
+        <p className="border-t border-border px-4 py-3 text-[13px] text-muted">
+          {t("Tài liệu này chưa có nội dung.", "This document has no content yet.")}
+        </p>
+      )}
 
-        {/* Attachments Section */}
-        <div className="rounded-lg border border-border bg-subtle/35 p-3.5">
-          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <h3 className="text-[13px] font-semibold text-text">
-                {t("Tệp đính kèm", "Attachments")}
-              </h3>
-              <span className="proj-count-pill">{files.length}</span>
-            </div>
-            {canEdit && (
-              <>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept={ACCEPTED_FILE_EXTENSIONS}
-                  className="hidden"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    e.target.value = "";
-                    if (file) onUploadFile(file);
-                  }}
-                />
-                <Button small disabled={uploadingFile} onClick={() => fileInputRef.current?.click()}>
-                  <Icon name="upload" size={13} />
-                  {uploadingFile ? t("Đang tải lên…", "Uploading…") : t("Đính kèm tệp (≤25 MB)", "Attach file (≤25 MB)")}
-                </Button>
-              </>
-            )}
-          </div>
-
-          {files.length === 0 ? (
-            <p className="text-[12.5px] text-muted">
-              {t("Chưa có tệp đính kèm nào (hỗ trợ PDF, DOCX, XLSX, PPTX, ảnh, YAML, JSON, SH, SQL…).", "No attachments yet (supports PDF, DOCX, XLSX, PPTX, images, YAML, JSON, SH, SQL…).")}
-            </p>
-          ) : (
-            <div className="divide-y divide-border/70 rounded-md border border-border/80 bg-surface">
-              {files.map((file) => (
-                <div key={file.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-[13px] font-medium text-text">{file.name}</div>
-                    <div className="text-[11.5px] text-muted">
-                      {fileSize(file.size)} · {file.uploaded_by} · {ago(file.created_at)}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    {isPreviewableMime(file.mime) && (
-                      <Button small variant="quiet" onClick={() => onPreviewFile(file)}>
-                        <Icon name="eye" size={13} />
-                        {t("Xem nhanh", "Preview")}
-                      </Button>
-                    )}
-                    <a
-                      href={`/api/v1/doc-files/${file.id}`}
-                      download={file.name}
-                      className="btn btn--small"
-                    >
-                      <Icon name="download" size={13} />
-                      {t("Tải", "Download")}
-                    </a>
-                    {canEdit && (
-                      <Button small variant="quiet" onClick={() => onDeleteFile(file)} title={t("Xóa tệp", "Delete file")}>
-                        <Icon name="trash" size={13} />
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
+      <DocFiles
+        docId={doc.id}
+        files={files}
+        canEdit={canEdit}
+        uploading={uploadingFile}
+        accept={ACCEPTED_FILE_EXTENSIONS}
+        onUpload={onUploadFile}
+        onDelete={onDeleteFile}
+        leave={leave}
+      />
     </div>
   );
 }

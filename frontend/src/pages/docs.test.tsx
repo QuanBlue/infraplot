@@ -175,6 +175,7 @@ test("ProjectDocs enforces read-only UI for members and allows edits & WikiHub p
         name: "topology.pdf",
         mime: "application/pdf",
         size: 10240,
+        version: 1,
         uploaded_by: "owner@example.com",
         created_at: "2026-12-30T00:00:00Z",
       },
@@ -347,7 +348,7 @@ test("document snippets are guarded and delete confirmation closes without a sec
   client.setQueryData(["project-wikihub", sampleProject.id], { configured: false });
   render(<ProjectDocs project={sampleProject} />, ownerMe);
   const click = (text: string) => act(() => Array.from(box.querySelectorAll("button")).find((button) => button.textContent === text)!.click());
-  click("Delete");
+  act(() => box.querySelector<HTMLButtonElement>('[aria-label="Delete document"]')!.click());
   expect(box.querySelector("dialog")?.textContent).toContain("Delete document");
   await act(async () => box.querySelector<HTMLButtonElement>('dialog [aria-label="Close"]')!.click());
   expect(box.querySelector("dialog")).toBeNull();
@@ -395,4 +396,58 @@ test("a file is checked before upload, and a failed upload leaves no empty docum
     `POST /api/v1/projects/${sampleProject.id}/docs`, "POST /api/v1/docs/new/files?name=failover%20plan.pdf", "DELETE /api/v1/docs/new",
   ]);
   expect(box.querySelector("dialog")).not.toBeNull();
+});
+
+test("documents are grouped by category, and a file is read and edited in place", async () => {
+  const doc = (id: string, category: string): ProjectDocRow => ({
+    id, project_id: sampleProject.id, title: `Doc ${id}`, category, tags: [], kind: "file", status: "published", pinned: false,
+    restricted: false, version: 1, created_by: "Owner", updated_by: "Owner", created_at: "2026-12-30T00:00:00Z",
+    updated_at: "2026-12-30T00:00:00Z", file_count: 1, revision_count: 1, excerpt: "",
+  });
+  const rows = [doc("a", "Mạng"), doc("b", "deployment"), doc("c", "runbook")];
+  const file = { id: "f1", doc_id: "a", name: "notes.txt", mime: "text/plain; charset=utf-8", size: 9, version: 3, uploaded_by: "o@example.com", created_at: "2026-12-30T00:00:00Z" };
+  let saved = file;
+  let body = "one\r\ntwo";
+  let conflict = true;
+  const { box, render, fetchMock } = setup(async (url, init) => {
+    if (url.endsWith("/wikihub")) return Response.json({ configured: false });
+    if (url === `/api/v1/projects/${sampleProject.id}/docs`) return Response.json(rows);
+    if (url.startsWith("/api/v1/docs/")) return Response.json({ doc: { ...rows[0], content: "" }, files: [saved], revision_count: 1 });
+    if (init?.method === "PUT") {
+      if (conflict) return Response.json({ code: "stale", message: "", field: null }, { status: 409 });
+      body = new TextDecoder().decode(await (init.body as Blob).arrayBuffer());
+      saved = { ...file, version: 4 };
+      return Response.json(saved);
+    }
+    return new Response(body);
+  });
+  const button = (text: string) => Array.from(box.querySelectorAll("button")).find((el) => el.textContent === text);
+  render(<ProjectDocs project={sampleProject} />, ownerMe);
+  await vi.waitFor(() => expect(box.querySelector("pre")?.textContent).toBe("one\ntwo"));
+  const groups = Array.from(box.querySelectorAll("[aria-expanded]"));
+  expect(groups.map((el) => el.textContent)).toEqual(["Runbook1", "Deployment1", "Mạng1"]);
+  act(() => (groups[0] as HTMLElement).click());
+  expect(box.textContent).not.toContain("Doc c");
+
+  act(() => button("Quick edit")!.click());
+  const area = box.querySelector("textarea")!;
+  expect(button("Save")!.disabled).toBe(true);
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(area, "one\nthree");
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  act(() => button("Save")!.click());
+  // A conflict keeps what was typed.
+  await vi.waitFor(() => expect(box.textContent).toContain("Someone else has just changed this file"));
+  expect(box.querySelector("textarea")!.value).toBe("one\nthree");
+  conflict = false;
+  act(() => button("Save")!.click());
+  await vi.waitFor(() => expect(box.querySelector("pre")?.textContent).toBe("one\nthree"));
+  expect(fetchMock).toHaveBeenCalledWith("/api/v1/doc-files/f1?version=3", expect.objectContaining({ method: "PUT" }));
+  expect(body).toBe("one\r\nthree");
+  expect(button("Versions")).toBeTruthy();
+
+  render(<ProjectDocs project={sampleProject} />, memberMe);
+  expect(button("Quick edit")).toBeUndefined();
+  expect(button("Add file")).toBeUndefined();
 });

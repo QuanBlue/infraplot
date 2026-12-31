@@ -1,5 +1,5 @@
 import { tx } from "../lib/i18n";
-import type { ErrorBody, ExportRequest } from "./types";
+import type { ErrorBody, ExportRequest, ProjectDocFile } from "./types";
 
 export class ApiError extends Error {
   readonly status: number;
@@ -77,6 +77,15 @@ export async function exportReport(request: ExportRequest, name: string) {
   const response = await send("POST", "/reports/export", JSON.stringify(request), "application/json");
   const day = new Date().toLocaleDateString("sv");
   saveFile(await response.blob(), `${name.replace(/[\\/:*?"<>|]/g, " ")} ${day}.${request.format}`);
+}
+
+export async function download(path: string): Promise<ArrayBuffer> {
+  return (await send("GET", path)).arrayBuffer();
+}
+
+/** Saves edited contents over a document file. The server refuses when `version` is no longer the latest. */
+export async function replaceFile(id: string, version: number, body: Blob): Promise<ProjectDocFile> {
+  return (await send("PUT", `/doc-files/${id}?version=${version}`, body, "application/octet-stream")).json();
 }
 
 export async function upload(path: string, file: File) {

@@ -81,6 +81,9 @@ pub async fn same_origin_only(request: Request, next: Next) -> Response {
     response
 }
 
+/// Set by a handler whose response the app shows in a frame. It never leaves the server.
+pub const FRAMED_BY_APP: &str = "x-framed-by-app";
+
 pub async fn response_headers(
     State(state): State<AppState>,
     request: Request,
@@ -88,6 +91,8 @@ pub async fn response_headers(
 ) -> Response {
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
+    // The document reader shows PDF files in a frame on its own pages.
+    let framed = headers.remove(FRAMED_BY_APP).is_some();
     for (name, value) in [
         (
             header::CONTENT_SECURITY_POLICY,
@@ -98,6 +103,12 @@ pub async fn response_headers(
         (header::REFERRER_POLICY, "same-origin"),
     ] {
         headers.insert(name, HeaderValue::from_static(value));
+    }
+    if framed {
+        headers.insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static("frame-ancestors 'self'"),
+        );
     }
     if state.secure_cookies {
         headers.insert(

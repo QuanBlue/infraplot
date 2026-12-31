@@ -372,7 +372,12 @@ export type ProjectDoc = { id: string, project_id: string, title: string, catego
 
 export type ProjectDocDetail = { doc: ProjectDoc, files: Array<ProjectDocFile>, revision_count: number, };
 
-export type ProjectDocFile = { id: string, doc_id: string, name: string, mime: string, size: number, uploaded_by: string, created_at: string, };
+export type ProjectDocFile = { id: string, doc_id: string, name: string, mime: string, size: number, version: number, uploaded_by: string, created_at: string, };
+
+/**
+ * Contents of a file from before an edit.
+ */
+export type ProjectDocFileVersion = { version: number, size: number, uploaded_by: string, created_at: string, };
 
 export type ProjectDocInput = { title: string, category: string, tags: Array<string>, kind: DocKind, content: string, status: DocStatus, pinned: boolean, restricted: boolean, summary: string, };
 

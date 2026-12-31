@@ -378,6 +378,13 @@ pub(crate) const TABLES: &[Layout] = &[
         indexes: &[],
     },
     Layout {
+        table: "project_doc_file_versions",
+        keys: &["id"],
+        text: &["uploaded_by"],
+        json: &[],
+        indexes: &[],
+    },
+    Layout {
         table: "wikihub_settings",
         keys: &["id"],
         text: &["public_url", "api_url", "api_token", "site_name"],

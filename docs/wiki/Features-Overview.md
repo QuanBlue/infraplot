@@ -31,6 +31,12 @@ InfraPlot organizes day-to-day infrastructure operations into three clear areas 
 - Track internal/external domains, DNS records, TLS certificate expiry alerts, and encrypted certificate file attachments.
 - **Origin certificates behind a proxy**: for proxied domains (Cloudflare or another CDN) the expiry date comes from the origin server, read hourly at the record's target IP or a typed origin address, or from an uploaded certificate file. The proxy's own certificate is shown but never counted.
 
+### Operational documents
+- Each project keeps uploaded documents in a tree grouped by category.
+- Word, Excel, PDF, image, Markdown and text files are read in place. PowerPoint files are download only.
+- **Quick edit** changes the text of Word paragraphs, Excel cells, and Markdown or text files. Word paragraphs with pictures or footnotes, and Excel formulas, dates and table headings, are edited in Office instead.
+- Saving keeps the contents it replaces. The last five versions of a file can be downloaded or restored.
+
 ---
 
 ## 2. Office Management

@@ -60,6 +60,7 @@ pub(crate) async fn migrate(
         ("users", "totp_pending"),
         ("attachments", "data"),
         ("project_doc_files", "data"),
+        ("project_doc_file_versions", "data"),
         ("users", "avatar_original"),
         ("users", "avatar_cropped"),
         ("contacts", "avatar_original"),

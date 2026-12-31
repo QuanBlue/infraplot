@@ -25,6 +25,8 @@ use crate::{
 };
 
 const MAX_DOC_FILE_BYTES: usize = 25 * 1024 * 1024;
+/// How many replaced contents each file keeps.
+const KEPT_FILE_VERSIONS: i32 = 5;
 const MAX_DOC_CONTENT_CHARS: usize = 200_000;
 
 pub fn routes() -> Router<AppState> {
@@ -38,7 +40,8 @@ pub fn routes() -> Router<AppState> {
 pub fn file_upload_routes() -> Router<AppState> {
     Router::new()
         .route("/docs/{id}/files", post(upload_file))
-        .route("/doc-files/{file_id}", get(download_file).delete(delete_file))
+        .route("/doc-files/{file_id}", get(download_file).put(replace_file).delete(delete_file))
+        .route("/doc-files/{file_id}/versions", get(list_file_versions))
         .layer(DefaultBodyLimit::max(MAX_DOC_FILE_BYTES))
 }
 
@@ -112,6 +115,17 @@ pub struct ProjectDocFile {
     pub doc_id: Uuid,
     pub name: String,
     pub mime: String,
+    pub size: i32,
+    pub version: i32,
+    pub uploaded_by: String,
+    pub created_at: DateTime<Utc>,
+}
+
+/// Contents of a file from before an edit.
+#[derive(Serialize, Deserialize, TS)]
+#[ts(export, export_to = "types.ts")]
+pub struct ProjectDocFileVersion {
+    pub version: i32,
     pub size: i32,
     pub uploaded_by: String,
     pub created_at: DateTime<Utc>,
@@ -295,8 +309,8 @@ async fn load_detail(
     let doc: ProjectDoc = state.cipher.decode("project_docs", raw_doc)?;
     let raw_files = sqlx::query_scalar(
         "SELECT to_jsonb(rec) FROM (
-            SELECT id, doc_id, name, mime, size, uploaded_by, created_at
-            FROM project_doc_files WHERE doc_id = $1 ORDER BY created_at DESC
+            SELECT id, doc_id, name, mime, size, version, uploaded_by, created_at
+            FROM project_doc_files WHERE doc_id = $1 ORDER BY id
          ) rec",
     )
     .bind(doc_id)
@@ -716,34 +730,56 @@ async fn upload_file(
 struct DownloadQuery {
     #[serde(default)]
     inline: Option<bool>,
+    #[serde(default)]
+    version: Option<i32>,
 }
 
 async fn download_file(
     user: User,
     State(state): State<AppState>,
     Path(file_id): Path<Uuid>,
-    Query(DownloadQuery { inline }): Query<DownloadQuery>,
+    Query(DownloadQuery { inline, version }): Query<DownloadQuery>,
 ) -> ApiResult<impl IntoResponse> {
     let mut db = state.db.acquire().await?;
-    let (doc_id, raw_name, raw_mime, data): (Uuid, String, String, Vec<u8>) =
-        sqlx::query_as("SELECT doc_id, name, mime, data FROM project_doc_files WHERE id = $1")
+    let (doc_id, raw_name, raw_mime, current): (Uuid, String, String, i32) =
+        sqlx::query_as("SELECT doc_id, name, mime, version FROM project_doc_files WHERE id = $1")
             .bind(file_id)
             .fetch_optional(&mut *db)
             .await?
             .ok_or(ApiError::NotFound)?;
     load_doc_access(&mut db, &user, doc_id, false).await?;
+    let older = version.filter(|version| *version != current);
+    let (label, data): (String, Vec<u8>) = if let Some(version) = older {
+        let (id, data): (Uuid, Vec<u8>) = sqlx::query_as(
+            "SELECT id, data FROM project_doc_file_versions WHERE file_id = $1 AND version = $2",
+        )
+        .bind(file_id)
+        .bind(version)
+        .fetch_optional(&mut *db)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+        (format!("project_doc_file_versions.data:{id}"), data)
+    } else {
+        let data = sqlx::query_scalar("SELECT data FROM project_doc_files WHERE id = $1")
+            .bind(file_id)
+            .fetch_optional(&mut *db)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        (format!("project_doc_files.data:{file_id}"), data)
+    };
     let name =
         state.cipher.decrypt_text(&format!("project_doc_files.name:{file_id}"), &raw_name)?;
     let mime =
         state.cipher.decrypt_text(&format!("project_doc_files.mime:{file_id}"), &raw_mime)?;
-    let plain = state.cipher.decrypt(&format!("project_doc_files.data:{file_id}"), &data)?;
+    let plain = state.cipher.decrypt(&label, &data)?;
     let safe_name = crate::security::sanitize_filename(&name);
     let disposition = if inline == Some(true) && is_inline_previewable(&mime) {
         format!("inline; filename=\"{safe_name}\"")
     } else {
         format!("attachment; filename=\"{safe_name}\"")
     };
-    Ok((
+    let framed = inline == Some(true) && mime == "application/pdf";
+    let mut response = (
         [
             (header::CONTENT_TYPE, mime),
             (header::CONTENT_DISPOSITION, disposition),
@@ -751,7 +787,138 @@ async fn download_file(
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
         ],
         plain,
-    ))
+    )
+        .into_response();
+    if framed {
+        response
+            .headers_mut()
+            .insert(crate::security::FRAMED_BY_APP, header::HeaderValue::from_static("1"));
+    }
+    Ok(response)
+}
+
+async fn list_file_versions(
+    user: User,
+    State(state): State<AppState>,
+    Path(file_id): Path<Uuid>,
+) -> ApiResult<Json<Vec<ProjectDocFileVersion>>> {
+    let mut db = state.db.acquire().await?;
+    let doc_id = sqlx::query_scalar("SELECT doc_id FROM project_doc_files WHERE id = $1")
+        .bind(file_id)
+        .fetch_optional(&mut *db)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    load_doc_access(&mut db, &user, doc_id, false).await?;
+    let rows = sqlx::query_scalar(
+        "SELECT to_jsonb(v) - 'data' FROM project_doc_file_versions v
+         WHERE v.file_id = $1 ORDER BY v.version DESC",
+    )
+    .bind(file_id)
+    .fetch_all(&mut *db)
+    .await?;
+    Ok(Json(state.cipher.decode_all("project_doc_file_versions", rows)?))
+}
+
+#[derive(Deserialize)]
+struct ReplaceFileQuery {
+    version: i32,
+}
+
+/// Saves edited contents over a file and keeps what they replace.
+async fn replace_file(
+    user: User,
+    State(state): State<AppState>,
+    Path(file_id): Path<Uuid>,
+    Query(ReplaceFileQuery { version }): Query<ReplaceFileQuery>,
+    data: Bytes,
+) -> ApiResult<Json<ProjectDocFile>> {
+    let mut tx = state.db.begin().await?;
+    let doc_id: Uuid = sqlx::query_scalar("SELECT doc_id FROM project_doc_files WHERE id = $1")
+        .bind(file_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let (project_id, _) = load_doc_access(&mut tx, &user, doc_id, true).await?;
+    let (raw_name, raw_mime, current, old_size, old_data, old_by, old_at): (
+        String,
+        String,
+        i32,
+        i32,
+        Vec<u8>,
+        String,
+        DateTime<Utc>,
+    ) = sqlx::query_as(
+        "SELECT name, mime, version, size, data, uploaded_by, created_at
+         FROM project_doc_files WHERE id = $1 FOR UPDATE",
+    )
+    .bind(file_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    if current != version {
+        return Err(ApiError::Stale);
+    }
+    let cipher = &state.cipher;
+    let name = cipher.decrypt_text(&format!("project_doc_files.name:{file_id}"), &raw_name)?;
+    let mime = cipher.decrypt_text(&format!("project_doc_files.mime:{file_id}"), &raw_mime)?;
+    if detect_doc_file_mime(&name, &data) != Some(mime.as_str()) {
+        return Err(ApiError::invalid("file", "Nội dung mới không đúng loại tệp ban đầu."));
+    }
+
+    let kept = Uuid::now_v7();
+    let old_plain = cipher.decrypt(&format!("project_doc_files.data:{file_id}"), &old_data)?;
+    let old_by =
+        cipher.decrypt_text(&format!("project_doc_files.uploaded_by:{file_id}"), &old_by)?;
+    sqlx::query(
+        "INSERT INTO project_doc_file_versions (id, file_id, version, size, data, uploaded_by, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+    )
+    .bind(kept)
+    .bind(file_id)
+    .bind(current)
+    .bind(old_size)
+    .bind(cipher.encrypt(&format!("project_doc_file_versions.data:{kept}"), &old_plain)?)
+    .bind(cipher.encrypt_text(&format!("project_doc_file_versions.uploaded_by:{kept}"), &old_by)?)
+    .bind(old_at)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM project_doc_file_versions WHERE file_id = $1 AND version <= $2")
+        .bind(file_id)
+        .bind(current - KEPT_FILE_VERSIONS)
+        .execute(&mut *tx)
+        .await?;
+
+    let raw = sqlx::query_scalar(
+        "UPDATE project_doc_files
+         SET data = $2, size = $3, uploaded_by = $4, version = version + 1, created_at = now()
+         WHERE id = $1
+         RETURNING to_jsonb(project_doc_files) - 'data'",
+    )
+    .bind(file_id)
+    .bind(cipher.encrypt(&format!("project_doc_files.data:{file_id}"), &data)?)
+    .bind(data.len() as i32)
+    .bind(cipher.encrypt_text(&format!("project_doc_files.uploaded_by:{file_id}"), &user.email)?)
+    .fetch_one(&mut *tx)
+    .await?;
+    let actor_label = if user.name.trim().is_empty() { &user.email } else { &user.name };
+    sqlx::query("UPDATE project_docs SET updated_at = now(), updated_by = $2 WHERE id = $1")
+        .bind(doc_id)
+        .bind(cipher.encrypt_text(&format!("project_docs.updated_by:{doc_id}"), actor_label)?)
+        .execute(&mut *tx)
+        .await?;
+    let file: ProjectDocFile = cipher.decode("project_doc_files", raw)?;
+    audit::record(
+        cipher,
+        &mut tx,
+        Some(&user),
+        "update",
+        "project_doc",
+        doc_id,
+        json!({ "project_id": project_id, "file": name, "size": data.len(), "file_version": file.version }),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(file))
 }
 
 async fn delete_file(

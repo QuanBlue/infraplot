@@ -2513,6 +2513,43 @@ async fn project_docs_crud_revisions_files_and_restricted_rbac(db: PgPool) {
     assert!(
         dl_res.headers()[header::CONTENT_DISPOSITION].to_str().unwrap().starts_with("attachment;")
     );
+    let policy = |res: &axum::response::Response| {
+        res.headers()[header::CONTENT_SECURITY_POLICY].to_str().unwrap().to_owned()
+    };
+    assert_eq!(policy(&inline_res), "frame-ancestors 'self'");
+    assert!(policy(&dl_res).contains("frame-ancestors 'none'"));
+
+    // Editing a file keeps what it replaces, refuses stale or mistyped contents, and needs edit access.
+    let replace = |who: &str, version: i32, body: &str| {
+        Request::put(format!("/api/v1/doc-files/{pdf_id}?version={version}"))
+            .header(header::COOKIE, who)
+            .body(Body::from(body.to_owned()))
+            .unwrap()
+    };
+    app.send(replace(&member, 1, "%PDF-2")).await.expect(StatusCode::FORBIDDEN);
+    app.send(replace(&owner, 1, "plain text")).await.expect(StatusCode::UNPROCESSABLE_ENTITY);
+    for version in 1..=6 {
+        let saved = app
+            .send(replace(&owner, version, &format!("%PDF-{}", version + 1)))
+            .await
+            .expect(StatusCode::OK);
+        assert_eq!(saved["version"], version + 1);
+    }
+    app.send(replace(&owner, 1, "%PDF-stale")).await.expect(StatusCode::CONFLICT);
+    let versions =
+        app.get(&member, &format!("/doc-files/{pdf_id}/versions")).await.expect(StatusCode::OK);
+    let kept: Vec<_> =
+        versions.as_array().unwrap().iter().map(|v| v["version"].as_i64().unwrap()).collect();
+    assert_eq!(kept, [6, 5, 4, 3, 2]);
+    for (query, expected) in [("", "%PDF-7"), ("?version=7", "%PDF-7"), ("?version=3", "%PDF-3")] {
+        let request = Request::get(format!("/api/v1/doc-files/{pdf_id}{query}"))
+            .header(header::COOKIE, &member)
+            .body(Body::empty())
+            .unwrap();
+        let response = app.router.clone().oneshot(request).await.unwrap();
+        let body = axum::body::to_bytes(response.into_body(), 1000).await.unwrap();
+        assert_eq!(body, expected.as_bytes());
+    }
 
     // Create a RESTRICTED doc + attach file: only SuperAdmin, ProjectAdmin, Owner, Infra BO, App BO can see it.
     let secret_doc = app
@@ -2573,6 +2610,9 @@ async fn project_docs_crud_revisions_files_and_restricted_rbac(db: PgPool) {
             )
             .await;
         assert_eq!(f_res.status, StatusCode::FORBIDDEN);
+        app.get(denied, &format!("/doc-files/{secret_file_id}/versions"))
+            .await
+            .expect(StatusCode::FORBIDDEN);
         let hits = app.get(denied, "/search?q=Breakglass").await.expect(StatusCode::OK);
         assert!(hits.as_array().unwrap().is_empty());
         // Standard doc IS searchable for members.

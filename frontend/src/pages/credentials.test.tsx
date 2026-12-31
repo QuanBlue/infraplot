@@ -82,6 +82,9 @@ test("domain title stays outside the scrolling body and monitoring precedes deta
   render(<DomainDetailPanel item={item} onClose={vi.fn()} onEdit={vi.fn()} />);
   const body = box.querySelector(".quick-panel__head + .quick-panel__body")!;
   expect(box.querySelector(".quick-panel__head h2")?.textContent).toContain(item.name);
+  expect(box.querySelector('.quick-panel__head [aria-label="Copy"]')).not.toBeNull();
+  expect(box.querySelector('.quick-panel__head [aria-label="Delete sample.test"]')).not.toBeNull();
+  expect(body.querySelector('[aria-label="Delete sample.test"]')).toBeNull();
   expect(body.textContent).toMatch(/Monitoring.*Project.*Encrypted Cert Vault/);
   render(<DomainDetailPanel item={{ ...item, kind: "license" }} onClose={vi.fn()} onEdit={vi.fn()} />);
   expect(body.textContent).not.toContain("Monitoring");

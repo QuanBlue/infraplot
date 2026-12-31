@@ -494,37 +494,40 @@ export function DomainDetailPanel({
     <QuickPanel
       label={address}
       title={address}
-      status={expiryDate(item) && <ExpiryBadge expiresOn={expiryDate(item)} license={item.kind === "license"} />}
+      status={
+        <>
+          <span className="tag">{t(KIND_LABELS[item.kind][0], KIND_LABELS[item.kind][1])}</span>
+          {expiryDate(item) && <ExpiryBadge expiresOn={expiryDate(item)} license={item.kind === "license"} />}
+        </>
+      }
+      actions={
+        <>
+        <CopyButton small value={address} />
+        {editable && (
+          <Button small onClick={onEdit}>
+            <Icon name="edit" size={13} />
+            {t("Sửa", "Edit")}
+          </Button>
+        )}
+        {editable && (
+          <ActionButton
+            small
+            variant="danger"
+            aria-label={t(`Xóa ${item.name}`, `Delete ${item.name}`)}
+            ask={item.file_count > 0 ? t(`Xóa "${item.name}" cùng toàn bộ file cert đính kèm?`, `Delete "${item.name}" and all attached cert files?`) : undefined}
+            action={async () => {
+              remove({ id: item.id, path: `/domains/${item.id}`, name: item.name });
+              onClose();
+            }}
+          >
+            <Icon name="trash" size={13} />
+          </ActionButton>
+        )}
+        </>
+      }
       onClose={onClose}
       width={380}
     >
-      <div className="cluster justify-between">
-        <span className="tag">{t(KIND_LABELS[item.kind][0], KIND_LABELS[item.kind][1])}</span>
-        <div className="cluster">
-          <CopyButton small value={address} />
-          {editable && (
-            <Button small onClick={onEdit}>
-              <Icon name="edit" size={13} />
-              {t("Sửa", "Edit")}
-            </Button>
-          )}
-          {editable && (
-            <ActionButton
-              small
-              variant="danger"
-              aria-label={t(`Xóa ${item.name}`, `Delete ${item.name}`)}
-              ask={item.file_count > 0 ? t(`Xóa "${item.name}" cùng toàn bộ file cert đính kèm?`, `Delete "${item.name}" and all attached cert files?`) : undefined}
-              action={async () => {
-                remove({ id: item.id, path: `/domains/${item.id}`, name: item.name });
-                onClose();
-              }}
-            >
-              <Icon name="trash" size={13} />
-            </ActionButton>
-          )}
-        </div>
-      </div>
-
       {item.kind !== "license" && <MonitorPanel item={item} editable={editable} canFiles={canFiles} />}
       <div className={item.kind !== "license" ? "border-t border-border pt-3" : undefined}>
         {item.project_id && (

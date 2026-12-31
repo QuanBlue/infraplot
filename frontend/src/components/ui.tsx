@@ -680,6 +680,7 @@ export function QuickPanel({
   label,
   title,
   status,
+  actions,
   onClose,
   children,
   width = 320,
@@ -687,6 +688,8 @@ export function QuickPanel({
   label: string;
   title: ReactNode;
   status?: ReactNode;
+  /** Buttons that stay in the pinned header, on one row with the status. */
+  actions?: ReactNode;
   onClose: () => void;
   children: ReactNode;
   width?: number;
@@ -701,14 +704,22 @@ export function QuickPanel({
   }, [onClose]);
   return (
     <aside className="panel quick-panel flex flex-none flex-col" aria-label={label} style={{ width }}>
-      <div className="quick-panel__head flex items-start gap-2">
-        <div className="min-w-0 flex-1">
-          <h2 className="!text-[17px] !leading-6 [overflow-wrap:anywhere]">{title}</h2>
-          {status}
+      <div className="quick-panel__head">
+        <div className="flex items-start gap-2">
+          <div className="min-w-0 flex-1">
+            <h2 className="!text-[17px] !leading-6 [overflow-wrap:anywhere]">{title}</h2>
+            {!actions && status}
+          </div>
+          <IconButton label={t("Đóng", "Close")} className="-mt-1 -mr-2" onClick={onClose}>
+            <Icon name="close" />
+          </IconButton>
         </div>
-        <IconButton label={t("Đóng", "Close")} className="-mt-1 -mr-2" onClick={onClose}>
-          <Icon name="close" />
-        </IconButton>
+        {actions && (
+          <div className="cluster mt-2">
+            {status}
+            <div className="cluster ml-auto">{actions}</div>
+          </div>
+        )}
       </div>
       <div className="quick-panel__body flex flex-col gap-4">{children}</div>
     </aside>

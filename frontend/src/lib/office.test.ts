@@ -73,7 +73,7 @@ test("a Word file keeps its other parts when it is saved", async () => {
     "word/media/image1.png": "picture",
   });
   const file = await openDocx(data);
-  const marked = await JSZip.loadAsync(await file.marked());
+  const marked = await JSZip.loadAsync((await file.marked(null)).data);
   expect(await marked.file("word/document.xml")!.async("string")).toContain('w:name="infraplot-paragraph-0"');
   setParagraphText(file.paragraphs[0]!, "New & improved");
   const saved = await JSZip.loadAsync(await file.bytes());

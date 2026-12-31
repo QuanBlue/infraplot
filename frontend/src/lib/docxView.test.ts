@@ -28,7 +28,7 @@ test("a Word page keeps its default font and thick and thin frames, and the file
   const root = document.createElement("div");
   const styles = document.createElement("div");
   const { renderAsync } = await import("docx-preview");
-  await renderAsync(await file.marked(), root, styles, { ignoreFonts: true });
+  await renderAsync((await file.marked(new Set())).data, root, styles, { ignoreFonts: true });
   matchWord(root, styles);
 
   const [plain, styled] = Array.from(root.querySelectorAll("p"));

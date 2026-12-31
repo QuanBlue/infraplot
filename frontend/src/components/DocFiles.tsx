@@ -3,7 +3,8 @@ import { flushSync } from "react-dom";
 import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api, download, replaceFile } from "../api/client";
 import type { ProjectDocDetail, ProjectDocFile, ProjectDocFileVersion } from "../api/types";
-import { type DocxFile, editableParagraphs, editedText, openDocx, setParagraphText } from "../lib/docx";
+import { type DocxFile, editableParagraphs, editedParagraph, openDocx, setParagraphText } from "../lib/docx";
+import { finishPages, overflowing } from "../lib/docxPages";
 import { matchWord } from "../lib/docxView";
 import { ago, dateTime, fileSize } from "../lib/format";
 import { useT } from "../lib/i18n";
@@ -65,6 +66,12 @@ const WORD_STYLES = `
 .narrow section div, .narrow section img { max-width: 100% !important; height: auto !important; }
 .narrow section > header, .narrow section > footer { margin: 0 !important; min-height: 0 !important; }
 img { max-width: 100%; }
+.docx p { min-height: 1lh; }
+:where(td) { padding-top: 0; padding-bottom: 0; }
+span[id^="infraplot-"] { display: none; }
+p.continued { counter-increment: none !important; counter-reset: none !important; margin-top: 0 !important; text-indent: 0 !important; }
+p.vanished { height: 0 !important; min-height: 0 !important; margin: 0 !important; overflow: hidden; visibility: hidden; }
+p.continued::before { content: none !important; }
 p[contenteditable] { outline: 1px dashed rgb(99 102 241 / .35); outline-offset: 1px; cursor: text; }
 p[contenteditable]:hover { background: rgb(99 102 241 / .07); }
 p[contenteditable]:focus { outline: 2px solid rgb(99 102 241); background: rgb(99 102 241 / .07); }
@@ -85,16 +92,35 @@ function WordView({ data: latest, editing, onDirty, output }: ViewerProps) {
     void (async () => {
       try {
         const [{ renderAsync }, file] = await Promise.all([import("docx-preview"), openDocx(data)]);
-        const root = document.createElement("div");
-        const styles = document.createElement("div");
+        const shadow = el.shadowRoot ?? el.attachShadow({ mode: "open" });
         const narrow = el.clientWidth < 700;
-        root.className = narrow ? "narrow" : "";
-        await renderAsync(await file.marked(), root, styles, {
-          // Embedded web pages and fonts are left out: the first could run scripts.
-          renderAltChunks: false, ignoreFonts: true, ignoreWidth: narrow, ignoreHeight: true,
-        });
+        const extra = document.createElement("style");
+        extra.textContent = WORD_STYLES;
+        const draw = async (pages: Set<number> | null) => {
+          const root = document.createElement("div");
+          const styles = document.createElement("div");
+          root.className = narrow ? "narrow" : "";
+          const { data: copy, numbers } = await file.marked(pages);
+          await renderAsync(copy, root, styles, {
+            // Embedded web pages and fonts are left out: the first could run scripts.
+            renderAltChunks: false, ignoreFonts: true, ignoreWidth: narrow, ignoreHeight: narrow, ignoreLastRenderedPageBreak: narrow,
+          });
+          matchWord(root, styles);
+          finishPages(root, numbers);
+          return { root, styles };
+        };
+        // A phone shows the text at its own width, where Word's pages mean nothing.
+        let { root, styles } = await draw(narrow ? null : new Set());
         if (!current) return;
-        matchWord(root, styles);
+        if (!narrow) {
+          // Files that Word did not save, or that changed since, are measured instead.
+          root.style.visibility = "hidden";
+          shadow.replaceChildren(styles, extra, root);
+          const more = overflowing(root, file.paged ? 1.15 : 1, file.keepsNext);
+          if (more.size) ({ root, styles } = await draw(more));
+          else root.style.visibility = "";
+          if (!current) return;
+        }
         root.querySelectorAll("a").forEach((link) => {
           const href = link.getAttribute("href") ?? "";
           if (/^(https?:|mailto:)/i.test(href)) {
@@ -102,9 +128,6 @@ function WordView({ data: latest, editing, onDirty, output }: ViewerProps) {
             link.rel = "noopener noreferrer";
           } else link.removeAttribute("href");
         });
-        const extra = document.createElement("style");
-        extra.textContent = WORD_STYLES;
-        const shadow = el.shadowRoot ?? el.attachShadow({ mode: "open" });
         shadow.replaceChildren(styles, extra, root);
         setOpened({ file, root });
       } catch {
@@ -148,7 +171,7 @@ function WordView({ data: latest, editing, onDirty, output }: ViewerProps) {
     output.current = async () => {
       for (const shown of touched) {
         const entry = paragraphs.get(shown);
-        if (entry) setParagraphText(entry.source, editedText(shown, entry.before));
+        if (entry) setParagraphText(entry.source, editedParagraph(entry));
       }
       return (await file.bytes()) as BlobPart;
     };

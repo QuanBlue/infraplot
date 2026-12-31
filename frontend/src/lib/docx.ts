@@ -1,9 +1,9 @@
 import type JSZip from "jszip";
+import { CONTINUED, MARK, markPageFields, matchEmptyParagraphs, paginate, paragraphSetting } from "./docxPages";
 import { markPairedBorders } from "./docxView";
-import { child, mainPart, openZip, readXml, writeXml, zipBytes } from "./office";
+import { all, child, mainPart, openZip, readXml, relations, writeXml, zipBytes } from "./office";
 
 const XML_NS = "http://www.w3.org/XML/1998/namespace";
-const MARK = "infraplot-paragraph-";
 /** Content whose text cannot be matched one to one with what the page shows. */
 const OPAQUE = new Set(["drawing", "pict", "object", "AlternateContent", "sym", "noBreakHyphen", "softHyphen", "cr", "ptab", "footnoteReference", "endnoteReference", "oMath", "oMathPara"]);
 const SKIPPED = new Set(["pPr", "rPr", "del", "sdtPr", "sdtEndPr", "instrText", "fldChar"]);
@@ -101,8 +101,14 @@ export function setParagraphText(paragraph: Element, after: string) {
 
 export type DocxFile = {
   paragraphs: Element[];
-  /** A copy whose paragraphs carry a bookmark, so the rendered ones can be found again. */
-  marked: () => Promise<Uint8Array>;
+  /** Whether Word saved where its pages begin. */
+  paged: boolean;
+  keepsNext: (index: number) => boolean;
+  /**
+   * A copy to draw, whose paragraphs carry a bookmark so the rendered ones can be found again.
+   * With `pages` it is cut into pages: where Word did, and before the paragraphs listed.
+   */
+  marked: (pages: Set<number> | null) => Promise<{ data: Uint8Array; numbers: string[] }>;
   bytes: () => Promise<Uint8Array>;
 };
 
@@ -111,14 +117,29 @@ export async function openDocx(data: ArrayBuffer | Uint8Array): Promise<DocxFile
   const path = await mainPart(zip);
   const xml = await readXml(zip, path);
   if (!xml) throw new Error("Not a Word document");
+  const parts = await relations(zip, path);
+  const stylesPath = parts.find((part) => part.type.endsWith("/styles"))?.path;
+  const styles = stylesPath ? await readXml(zip, stylesPath) : null;
+  const keepsNext = paragraphSetting(styles, "keepNext");
   const find = (source: Document) => Array.from(source.getElementsByTagNameNS(source.documentElement.namespaceURI, "p"));
-  const write = async (source: Document) => {
-    writeXml(zip, path, source);
-    return zipBytes(zip);
+  const paragraphs = find(xml);
+  const paged = all(xml, "lastRenderedPageBreak").length > 0;
+
+  /** Packs a changed copy, then puts the document's own parts back. */
+  const packCopy = async (copies: [path: string, xml: Document][]) => {
+    const own = copies.map(([name]) => [name, zip.files[name]] as const);
+    try {
+      for (const [name, copy] of copies) writeXml(zip, name, copy);
+      return await zipBytes(zip);
+    } finally {
+      for (const [name, entry] of own) if (entry) zip.files[name] = entry;
+    }
   };
   return {
-    paragraphs: find(xml),
-    marked: () => {
+    paragraphs,
+    paged,
+    keepsNext: (index) => Boolean(paragraphs[index] && keepsNext(paragraphs[index])),
+    marked: async (pages) => {
       const copy = xml.cloneNode(true) as Document;
       markPairedBorders(copy);
       find(copy).forEach((paragraph, index) => {
@@ -129,10 +150,37 @@ export async function openDocx(data: ArrayBuffer | Uint8Array): Promise<DocxFile
         const properties = child(paragraph, "pPr");
         if (properties) properties.after(mark);
         else paragraph.prepend(mark);
+        if (pages?.has(index)) {
+          const run = make(paragraph, "r");
+          run.append(make(paragraph, "lastRenderedPageBreak"));
+          mark.after(run);
+        }
       });
-      return write(copy);
+      matchEmptyParagraphs(copy);
+      const copies: [string, Document][] = [[path, copy]];
+      let numbers: string[] = [];
+      if (pages) {
+        numbers = paginate(copy, paragraphSetting(styles, "pageBreakBefore"), paged);
+        // These breaks are in the copy already.
+        for (const el of all(copy, "pageBreakBefore")) el.remove();
+        if (styles && stylesPath && all(styles, "pageBreakBefore").length) {
+          const plain = styles.cloneNode(true) as Document;
+          for (const el of all(plain, "pageBreakBefore")) el.remove();
+          copies.push([stylesPath, plain]);
+        }
+      }
+      for (const part of new Map(parts.filter(({ type }) => /\/(header|footer)$/.test(type)).map((item) => [item.path, item])).values()) {
+        const own = await readXml(zip, part.path);
+        if (!own) continue;
+        markPageFields(own);
+        copies.push([part.path, own]);
+      }
+      return { data: await packCopy(copies), numbers };
     },
-    bytes: () => write(xml),
+    bytes: () => {
+      writeXml(zip, path, xml);
+      return zipBytes(zip);
+    },
   };
 }
 
@@ -150,15 +198,26 @@ export function editedText(root: Node, before: string): string {
   return text;
 }
 
+type Editable = { source: Element; before: string; parts: { el: HTMLElement; before: string }[] };
+
 /** Pairs each rendered paragraph with its source, leaving out those that cannot be edited safely. */
 export function editableParagraphs(root: ParentNode, file: DocxFile) {
-  const out = new Map<HTMLElement, { source: Element; before: string }>();
-  root.querySelectorAll<HTMLElement>(`[id^="${MARK}"]`).forEach((mark) => {
-    const shown = mark.closest("p");
-    const source = file.paragraphs[Number(mark.id.slice(MARK.length))];
-    if (!shown || !source) return;
-    const before = paragraphText(source);
-    if (before !== null && before === renderedText(shown)) out.set(shown, { source, before });
+  const shown = new Map<number, HTMLElement[]>();
+  // A paragraph that runs over a page is drawn in more than one piece.
+  root.querySelectorAll<HTMLElement>(`[id^="${MARK}"], [id^="${CONTINUED}"]`).forEach((mark) => {
+    const el = mark.closest("p");
+    const index = Number(mark.id.split("-").pop());
+    if (el) shown.set(index, [...(shown.get(index) ?? []), el]);
   });
+  const out = new Map<HTMLElement, Editable>();
+  for (const [index, els] of shown) {
+    const source = file.paragraphs[index];
+    const before = source ? paragraphText(source) : null;
+    const parts = els.map((el) => ({ el, before: renderedText(el) }));
+    if (!source || before === null || before !== parts.map((part) => part.before).join("")) continue;
+    for (const el of els) out.set(el, { source, before, parts });
+  }
   return out;
 }
+
+export const editedParagraph = ({ parts }: Editable) => parts.map((part) => editedText(part.el, part.before)).join("");

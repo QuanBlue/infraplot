@@ -48,6 +48,21 @@ export function matchWord(root: HTMLElement, styles: HTMLElement) {
   root.querySelectorAll<HTMLElement>("[style*='line-height']").forEach((el) => {
     if (/^\d+(\.\d+)?$/.test(el.style.lineHeight)) el.style.lineHeight = lineHeight(el.style.lineHeight);
   });
+  // Word makes a line as high as its text; here it is never lower than the paragraph's own size would make it.
+  root.querySelectorAll("p").forEach((paragraph) => {
+    const spans = Array.from(paragraph.querySelectorAll<HTMLElement>("span:not([id])"));
+    const written = spans.filter((span) => Array.from(span.childNodes).some((node) => node.nodeType === Node.TEXT_NODE && node.nodeValue));
+    const sizes = (written.length ? written : spans).map((span) => /^([\d.]+)pt$/.exec(span.style.fontSize)?.[1]);
+    if (sizes.length && sizes.every(Boolean)) paragraph.style.fontSize = `${Math.max(...sizes.map(Number))}pt`;
+  });
+  // A floating table with no room for text beside it has the text below it.
+  root.querySelectorAll<HTMLElement>("article > table").forEach((table) => {
+    if (!table.style.float) return;
+    const page = table.closest<HTMLElement>("section")?.style;
+    const width = Array.from(table.querySelectorAll<HTMLElement>(":scope > colgroup > col")).reduce((sum, col) => sum + (Number.parseFloat(col.style.width) || 0), 0);
+    const room = Number.parseFloat(page?.width ?? "") - Number.parseFloat(page?.paddingLeft ?? "") - Number.parseFloat(page?.paddingRight ?? "");
+    if (!(width < room * 0.7)) table.style.float = "none";
+  });
   const paired = (el: HTMLElement | null | undefined, side: (typeof SIDES)[number][0]) => el?.style[`border${side}Color`] === "rgb(1, 1, 1)";
   root.querySelectorAll<HTMLElement>("table, td").forEach((el) => {
     const table = el.matches("td") ? el.closest("table") : null;

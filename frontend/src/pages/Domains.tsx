@@ -71,8 +71,35 @@ function isCloudflareDomain(item: DomainRow) {
   return item.kind === "domain" && isCloudflare(item.provider);
 }
 
-function proxyLabel(proxied: boolean) {
-  return proxied ? "Proxied" : "DNS only";
+function ProxyStatus({ proxied }: { proxied: boolean }) {
+  const t = useT();
+  const label = proxied ? t("Đi qua Proxy (Cloudflare / CDN)", "Proxied (Cloudflare / CDN)")
+    : t("Chỉ phân giải DNS (không qua Proxy)", "DNS only (direct)");
+  return <span role="img" aria-label={label} title={label} className="inline-flex items-center gap-1.5 align-middle">
+    <Icon name="cloud" className={proxied ? "fill-current text-orange-600" : "text-muted"} />
+    <span className={proxied ? undefined : "text-muted"}>{proxied ? t("Qua Proxy", "Proxied") : t("Chỉ DNS", "DNS only")}</span>
+  </span>;
+}
+
+function ZeroTrustStatus({ enabled }: { enabled: boolean }) {
+  const t = useT();
+  const label = t("Đã bật Cloudflare Zero Trust", "Cloudflare Zero Trust is on");
+  return enabled ? (
+    <span role="img" aria-label={label} title={label} className="inline-flex items-center gap-1.5 rounded-sm bg-indigo-700 px-1.5 py-0.5 text-xs font-medium text-white align-middle">
+      <Icon name="shield" size={12} />
+      {t("Bật", "On")}
+    </span>
+  ) : <span className="text-muted">—</span>;
+}
+
+function ProtocolIcon({ protocol }: { protocol: Scheme }) {
+  const t = useT();
+  const http = protocol === "http";
+  const label = http ? t("HTTP, không mã hóa", "HTTP, not encrypted") : "HTTPS";
+  return <span role="img" aria-label={label} title={label}
+    className={`inline-grid size-4 shrink-0 place-items-center align-middle ${http ? "text-warn" : "text-muted"}`}>
+    <Icon name={http ? "warning" : "lock"} size={14} />
+  </span>;
 }
 
 const isoToday = () => {
@@ -220,7 +247,7 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
         item.provider,
         item.note,
         item.record_type,
-        item.kind === "domain" ? proxyLabel(item.proxied) : null,
+        item.kind === "domain" ? (item.proxied ? "Proxied Qua Proxy" : "DNS only Chỉ DNS") : null,
         item.zero_trust && isCloudflareDomain(item) ? "zero trust zerotrust" : null,
       );
     });
@@ -232,19 +259,22 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
   }, [domains.data, effectiveScope, query, expiry]);
   const filtered = rows[tab];
   const isDomainTab = tab === "domain";
-  const { sorted, sort, toggle: toggleSort } = useSort(filtered, sortValue, null, state.control);
+  const sortControl = isDomainTab && state.control.sort?.key === "provider" ? { ...state.control, sort: null } : state.control;
+  const { sorted, sort, toggle: toggleSort } = useSort(filtered, sortValue, null, sortControl);
   const paged = usePagination(sorted, 25, state.pagination);
   const targetLabel = isDomainTab ? t("Trỏ tới / Giá trị", "Target / Value") : t("Server / Trỏ tới", "Target / Server");
   const expiryLabel = tab === "license" ? t("Hết hạn", "Expires") : t("Hạn SSL", "SSL expiry");
+  const noteColumn = isDomainTab ? "domain_note" : "note";
   const options = useTableOptions(embedded ? "project-domains" : "domains", {
     expires_on: expiryLabel,
     ...(tab === "license" ? {} : { status: t("Trạng thái", "Status") }),
     ...(embedded ? {} : { project: t("Dự án", "Project") }),
     ...(isDomainTab ? { record_type: t("Bản ghi", "Record") } : {}),
-    target: targetLabel, provider: t("Nhà cung cấp", "Provider"),
+    target: targetLabel,
+    ...(isDomainTab ? {} : { provider: t("Nhà cung cấp", "Provider") }),
     ...(isDomainTab ? { proxied: "Proxy", zero_trust: "Zero Trust" } : {}),
-    note: t("Ghi chú", "Note"),
-  }, state);
+    [noteColumn]: t("Ghi chú", "Note"),
+  }, state, undefined, ["record_type", "domain_note"]);
 
   const content = (
     <div className="flex min-h-0 min-w-0 flex-1 items-stretch gap-3">
@@ -322,30 +352,30 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
                 <div className="table-scroll max-[860px]:max-h-[65dvh] max-[860px]:flex-auto max-[860px]:overflow-auto">
                   <table
                     style={options.style}
-                    className={`table max-sm:[&_td]:!px-1 max-sm:[&_th]:!px-1 max-sm:[&_td]:!text-[12px] ${isDomainTab ? (embedded ? "min-w-[1144px]" : "min-w-[1244px]") : (embedded ? "min-w-[964px]" : "min-w-[1074px]")}${options.className}`}
+                    className={`table max-sm:[&_td]:!px-1 max-sm:[&_th]:!px-1 max-sm:[&_td]:!text-[12px] ${isDomainTab ? `[--column-room:155px] ${embedded ? "min-w-[1064px]" : "min-w-[1244px]"}` : embedded ? "min-w-[964px]" : "min-w-[1074px]"}${options.className}`}
                   >
                     <thead>
                       <tr>
-                        <SortTh col="name" sort={sort} onSort={toggleSort} className={`col-flex max-[1180px]:!w-[185px] max-sm:!w-[110px] ${isDomainTab ? (embedded ? "w-[29%]" : "w-[26%]") : "w-[28%]"}${selected ? " max-[1440px]:w-[190px]" : ""}`}>
+                        <SortTh col="name" sort={sort} onSort={toggleSort} className={`col-flex ${isDomainTab ? "" : "w-[28%] max-[1180px]:!w-[185px] max-sm:!w-[110px]"}`}>
                           {isDomainTab ? t("Tên miền", "Domain") : t("Tên chứng chỉ / Bản quyền", "Name")}
                         </SortTh>
-                        {options.show("expires_on") && <SortTh col="expires_on" sort={sort} onSort={toggleSort} className="w-[164px] max-[1180px]:!w-[134px] max-sm:!w-[115px]">{expiryLabel}</SortTh>}
-                        {options.show("status") && <SortTh col="status" sort={sort} onSort={toggleSort} className="w-[120px] max-sm:!w-[105px]">{t("Trạng thái", "Status")}</SortTh>}
+                        {options.show("expires_on") && <SortTh col="expires_on" sort={sort} onSort={toggleSort} className="w-[140px] max-sm:!w-[120px]">{expiryLabel}</SortTh>}
+                        {options.show("status") && <SortTh col="status" sort={sort} onSort={toggleSort} className="w-[166px]">{t("Trạng thái", "Status")}</SortTh>}
                         {options.show("project") && (
-                          <SortTh col="project" sort={sort} onSort={toggleSort} className="w-[106px]">{t("Dự án", "Project")}</SortTh>
+                          <SortTh col="project" sort={sort} onSort={toggleSort} className={isDomainTab ? "w-[196px]" : "w-[106px]"}>{t("Dự án", "Project")}</SortTh>
                         )}
                         {options.show("record_type") && (
                           <SortTh col="record_type" sort={sort} onSort={toggleSort} className="w-[84px]">
                             {t("Bản ghi", "Record")}
                           </SortTh>
                         )}
-                        {options.show("target") && <SortTh col="target" sort={sort} onSort={toggleSort} className="col-flex w-[148px]">{targetLabel}</SortTh>}
+                        {options.show("target") && <SortTh col="target" sort={sort} onSort={toggleSort} className={isDomainTab ? "w-[156px]" : "col-flex w-[148px]"}>{targetLabel}</SortTh>}
                         {options.show("provider") && <SortTh col="provider" sort={sort} onSort={toggleSort} className="w-[112px]">
                           {t("Nhà cung cấp", "Provider")}
                         </SortTh>}
                         {options.show("proxied") && <SortTh col="proxied" sort={sort} onSort={toggleSort} className="w-[116px]">Proxy</SortTh>}
                         {options.show("zero_trust") && <SortTh col="zero_trust" sort={sort} onSort={toggleSort} className="w-[96px]">Zero Trust</SortTh>}
-                        {options.show("note") && <SortTh col="note" sort={sort} onSort={toggleSort} className="col-flex">
+                        {options.show(noteColumn) && <SortTh col="note" sort={sort} onSort={toggleSort} className={isDomainTab ? "w-[154px]" : "col-flex"}>
                           {t("Ghi chú", "Note")}
                         </SortTh>}
                       </tr>
@@ -359,9 +389,14 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
                           onClick={() => select(item.id)}
                         >
                           <th className="mono font-medium max-sm:!whitespace-normal max-sm:![overflow-wrap:anywhere] max-sm:!text-[11px]" title={domainAddress(item)}>
-                            {item.name}
-                            {isDomainTab && item.port && <span className="font-normal text-muted">:{item.port}</span>}
-                            {isDomainTab && item.path && <span className="font-normal text-accent">{item.path}</span>}
+                            {isDomainTab ? <span className="flex items-center gap-1.5">
+                              <ProtocolIcon protocol={item.protocol} />
+                              <span className="min-w-0 max-sm:whitespace-normal sm:truncate">
+                                {item.name}
+                                {item.port && <span className="font-normal text-muted">:{item.port}</span>}
+                                {item.path && <span className="font-normal text-accent">{item.path}</span>}
+                              </span>
+                            </span> : item.name}
                           </th>
                           {options.show("expires_on") && <td>
                             <ExpiryBadge expiresOn={expiryDate(item)} license={item.kind === "license"} />
@@ -370,7 +405,7 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
                           {options.show("project") && (
                             <td>
                               {item.project_id ? (
-                                <Link className="link" to={`/projects/${item.project_id}`} onClick={(e) => e.stopPropagation()}>
+                                <Link className="link" title={item.project_name || item.project || undefined} to={`/projects/${item.project_id}`} onClick={(e) => e.stopPropagation()}>
                                   {item.project}
                                 </Link>
                               ) : (
@@ -388,30 +423,12 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
                           {options.show("target") && <td className="mono text-muted" title={item.target || item.server || undefined}>{item.target || item.server || "—"}</td>}
                           {options.show("provider") && <td title={item.provider}>{item.provider || "—"}</td>}
                           {options.show("proxied") && (
-                            <td>
-                              <span
-                                className={`tag gap-1 ${item.proxied ? "border-warn/35 bg-warn/12 font-medium text-warn" : "text-muted"}`}
-                                title={item.proxied ? t("Đi qua Proxy (Cloudflare / CDN)", "Proxied (Cloudflare / CDN)") : t("Chỉ phân giải DNS (không qua Proxy)", "DNS only (direct)")}
-                              >
-                                <Icon name={item.proxied ? "cloud" : "globe"} size={12} />
-                                {proxyLabel(item.proxied)}
-                              </span>
-                            </td>
+                            <td><ProxyStatus proxied={item.proxied} /></td>
                           )}
                           {options.show("zero_trust") && (
-                            <td>
-                              {item.zero_trust && isCloudflareDomain(item) ? (
-                                <span
-                                  className="tag gap-1 border-accent/25 bg-accent-soft font-medium text-accent"
-                                  title="Cloudflare Zero Trust"
-                                >
-                                  <Icon name="shield" size={12} />
-                                  {t("Bật", "On")}
-                                </span>
-                              ) : <span className="text-muted">—</span>}
-                            </td>
+                            <td><ZeroTrustStatus enabled={item.zero_trust && isCloudflareDomain(item)} /></td>
                           )}
-                          {options.show("note") && <td className="text-muted" title={item.note || undefined}>
+                          {options.show(noteColumn) && <td className="text-muted" title={item.note || undefined}>
                             <span className="block truncate">{item.note || "—"}</span>
                           </td>}
                         </tr>
@@ -509,7 +526,10 @@ export function DomainDetailPanel({
   return (
     <QuickPanel
       label={domainHost(item)}
-      title={domainHost(item)}
+      title={item.kind === "domain" ? <span className="flex items-start gap-1.5">
+        <span className="mt-1 inline-flex"><ProtocolIcon protocol={item.protocol} /></span>
+        <span className="min-w-0">{domainHost(item)}</span>
+      </span> : domainHost(item)}
       status={
         <>
           <span className="tag">{t(KIND_LABELS[item.kind][0], KIND_LABELS[item.kind][1])}</span>
@@ -582,14 +602,9 @@ export function DomainDetailPanel({
           {item.provider || "—"}
         </Row>
         {item.kind === "domain" && (
-          <Row label="Proxy">
-            <span className={`tag gap-1 ${item.proxied ? "border-warn/35 bg-warn/12 font-medium text-warn" : "text-muted"}`}>
-              <Icon name={item.proxied ? "cloud" : "globe"} size={12} />
-              {proxyLabel(item.proxied)}
-            </span>
-          </Row>
+          <Row label="Proxy"><ProxyStatus proxied={item.proxied} /></Row>
         )}
-        {isCloudflareDomain(item) && <Row label="Zero Trust">{item.zero_trust ? t("Có", "Yes") : t("Không", "No")}</Row>}
+        {isCloudflareDomain(item) && <Row label="Zero Trust"><ZeroTrustStatus enabled={item.zero_trust} /></Row>}
         {item.kind !== "domain" && <>
           <Row label={t("Ngày hết hạn", "Expires on")}>{item.expires_on ? date(item.expires_on) : "—"}</Row>
           <Row label={t("Tự gia hạn", "Auto-renew")}>{item.auto_renew ? t("Có", "Yes") : t("Không", "No")}</Row>

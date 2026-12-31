@@ -1,6 +1,6 @@
-import { useState, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { useT } from "../lib/i18n";
-import { read, usePreference } from "../lib/store";
+import { read, save, usePreference } from "../lib/store";
 import type { Snapshot } from "../lib/tableQuery";
 import { useMe } from "../me";
 import { Icon } from "./Icon";
@@ -8,11 +8,11 @@ import { Button, Dialog, IconButton } from "./ui";
 import "./tableOptions.css";
 
 type View = { name: string; filters: Snapshot };
-type Preferences = { hidden: string[]; compact: boolean; views: View[] };
+type Preferences = { hidden: string[]; compact: boolean; views: View[]; defaultHiddenApplied?: true };
 const defaults: Preferences = { hidden: [], compact: false, views: [] };
 
-function parse(raw: string, snapshot: Snapshot, oldHidden?: () => string[]): Preferences {
-  if (!raw) return { ...defaults, hidden: oldHidden?.() ?? [] };
+function parse(raw: string, snapshot: Snapshot, oldHidden: (() => string[]) | undefined, defaultHidden: readonly string[]): Preferences {
+  if (!raw) return { ...defaults, hidden: [...new Set([...(oldHidden?.() ?? []), ...defaultHidden])] };
   try {
     const data = JSON.parse(raw);
     const views: View[] = [];
@@ -25,30 +25,38 @@ function parse(raw: string, snapshot: Snapshot, oldHidden?: () => string[]): Pre
         views.push({ name: view.name, filters });
       }
     }
+    const hidden: string[] = Array.isArray(data.hidden) ? data.hidden.filter((key: unknown) => typeof key === "string") : [];
     return {
       compact: data.compact === true,
-      hidden: Array.isArray(data.hidden) ? data.hidden.filter((key: unknown) => typeof key === "string") : [],
+      hidden: data.defaultHiddenApplied === true ? hidden : [...new Set([...hidden, ...defaultHidden])],
       views,
+      ...(data.defaultHiddenApplied === true && { defaultHiddenApplied: true }),
     };
   } catch {
-    return defaults;
+    return { ...defaults, hidden: [...defaultHidden] };
   }
 }
 
 // List only optional columns in the current layout. Fixed cells (including the identifier) never disappear.
 export function useTableOptions(table: string, columns: Record<string, string>, query: {
   snapshot: Snapshot; update: (filters: Snapshot) => void;
-}, oldHidden?: () => string[]) {
+}, oldHidden?: () => string[], defaultHidden: readonly string[] = []) {
   const { user } = useMe();
   const key = "table-v1-" + table + "-" + user.id;
   const [stored, persist] = usePreference(key);
   const [fallback, setFallback] = useState<{ key: string; raw: string }>();
   const blocked = fallback?.key === key;
-  const prefs = parse(blocked ? fallback.raw : stored, query.snapshot, oldHidden);
+  const prefs = parse(blocked ? fallback.raw : stored, query.snapshot, oldHidden, defaultHidden);
+  const upgraded = stored && !blocked && defaultHidden.length > 0 && !prefs.defaultHiddenApplied
+    ? JSON.stringify({ ...prefs, defaultHiddenApplied: true }) : "";
+  useEffect(() => {
+    if (upgraded && read(key) === stored) save(key, upgraded);
+  }, [key, stored, upgraded]);
   const change = (patch: (now: Preferences) => Partial<Preferences>) => {
     // Read again: another tab may have saved a filter since this one rendered.
-    const now = parse(blocked ? fallback.raw : read(key), query.snapshot, oldHidden);
-    const raw = JSON.stringify({ ...now, ...patch(now) });
+    const now = parse(blocked ? fallback.raw : read(key), query.snapshot, oldHidden, defaultHidden);
+    // For a fresh table, the first choice also marks its defaults as applied.
+    const raw = JSON.stringify({ ...now, ...patch(now), ...(defaultHidden.length > 0 && { defaultHiddenApplied: true }) });
     persist(raw);
     setFallback(read(key) === raw ? undefined : { key, raw });
   };
@@ -58,13 +66,14 @@ export function useTableOptions(table: string, columns: Record<string, string>, 
     show, count,
     style: { "--shown-columns": count } as CSSProperties,
     className: (prefs.compact ? " dense-rows" : "") + (count < Object.keys(columns).length ? " fewer-columns" : ""),
-    menu: <Options key={key} {...{ columns, prefs, change, query }} blocked={blocked} />,
+    menu: <Options key={key} {...{ columns, prefs, change, query, defaultHidden }} blocked={blocked} />,
   };
 }
 
-function Options({ columns, prefs, change, query, blocked }: {
+function Options({ columns, prefs, change, query, blocked, defaultHidden }: {
   columns: Record<string, string>; prefs: Preferences; change: (patch: (now: Preferences) => Partial<Preferences>) => void;
   query: { snapshot: Snapshot; update: (filters: Snapshot) => void }; blocked: boolean;
+  defaultHidden: readonly string[];
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
@@ -89,7 +98,7 @@ function Options({ columns, prefs, change, query, blocked }: {
         </div>
         <div className="cluster">
           <b className="flex-1">{t("Cột hiển thị", "Visible columns")}</b>
-          <Button small onClick={() => change(() => ({ hidden: [] }))}>{t("Về mặc định", "Reset to default")}</Button>
+          <Button small onClick={() => change(() => ({ hidden: [...defaultHidden] }))}>{t("Về mặc định", "Reset to default")}</Button>
         </div>
         <div className="grid grid-cols-2 gap-2">
           {Object.entries(columns).map(([key, label]) => <label key={key} className="flex items-center gap-2">

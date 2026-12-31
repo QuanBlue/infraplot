@@ -348,6 +348,7 @@ test("inside a project the page keeps its own parameters, columns and saved filt
   expect(panel()).toBeUndefined();
   expect(names()).toHaveLength(25);
   expect(head()).not.toContain("Project");
+  expect(box.querySelector('tbody th [aria-label="HTTPS"]')).not.toBeNull();
   await act(async () => box.querySelector<HTMLElement>("tbody tr")!.click());
   expect(query()).toEqual({ tab: "domains", open: "n01", q: "outer", "domains.open": "n00" });
   await type('input[type="search"]', "n0");
@@ -356,10 +357,10 @@ test("inside a project the page keeps its own parameters, columns and saved filt
   await column("Proxy");
   await type('[aria-label="Filter name"]', "Mine");
   await click("Save filters");
-  expect(widths()).toEqual([8]);
+  expect(widths()).toEqual([5]);
   // The full page starts clean, and a record of another project does not open in this one.
   await open(["/domains"]);
-  expect(widths()).toEqual([10]);
+  expect(widths()).toEqual([7]);
   await click("Table options");
   expect(box.querySelector('[aria-label="Delete Mine"]')).toBeNull();
   await open(["/projects/p?tab=domains&domains.open=cert2"], "p");
@@ -370,10 +371,17 @@ test("inside a project the page keeps its own parameters, columns and saved filt
 test("hidden columns leave no gaps, stay hidden per tab, and the name always shows", async () => {
   const { box, click, column, head, open, widths } = page();
   await open(["/domains"]);
-  expect(head()).toEqual(["Domain", "SSL expiry", "Status", "Project", "Record", "Target / Value", "Provider", "Proxy", "Zero Trust", "Note"]);
+  expect(head()).toEqual(["Domain", "SSL expiry", "Status", "Project", "Target / Value", "Proxy", "Zero Trust"]);
   await click("Table options");
-  expect(Array.from(box.querySelectorAll("dialog label"), (l) => l.textContent?.trim())).not.toContain("Domain");
-  for (const name of ["Record", "Provider", "Proxy", "Note"]) await column(name);
+  const choices = Array.from(box.querySelectorAll("dialog label"), (l) => l.textContent?.trim());
+  expect(choices).not.toContain("Domain");
+  expect(choices).not.toContain("Provider");
+  await column("Record");
+  await column("Note");
+  expect(head()).toContain("Record");
+  expect(head()).toContain("Note");
+  await click("Reset to default");
+  await column("Proxy");
   expect(head()).toEqual(["Domain", "SSL expiry", "Status", "Project", "Target / Value", "Zero Trust"]);
   expect(widths()).toEqual([6]);
   const table = box.querySelector("table")!;
@@ -383,10 +391,67 @@ test("hidden columns leave no gaps, stay hidden per tab, and the name always sho
   await click("Compact");
   expect(table.classList).toContain("dense-rows");
   await open(["/domains?domains.tab=ssl"]);
-  expect(head()).toEqual(["Name", "SSL expiry", "Status", "Project", "Target / Server"]);
+  expect(head()).toEqual(["Name", "SSL expiry", "Status", "Project", "Target / Server", "Provider", "Note"]);
   await click("Table options");
-  for (const name of ["Project", "Target / Server", "SSL expiry", "Status"]) await column(name);
+  for (const name of ["Project", "Target / Server", "SSL expiry", "Status", "Provider", "Note"]) await column(name);
   expect(head()).toEqual(["Name"]);
+});
+
+test("old table options pick up new hidden columns and retain density, filters and later column choices", async () => {
+  const { box, click, column, head, open, query } = page();
+  localStorage.setItem("infraplot-table-v1-domains-me", JSON.stringify({
+    compact: true, hidden: ["target"], views: [{ name: "Earlier", filters: { q: "n1" } }],
+  }));
+  await open(["/domains"]);
+  expect(head()).toEqual(["Domain", "SSL expiry", "Status", "Project", "Proxy", "Zero Trust"]);
+  expect(box.querySelector("table")?.classList.contains("dense-rows")).toBe(true);
+  expect(JSON.parse(localStorage.getItem("infraplot-table-v1-domains-me")!)).toMatchObject({
+    hidden: ["target", "record_type", "domain_note"], defaultHiddenApplied: true,
+  });
+  await click("Table options");
+  await column("Record");
+  await column("Note");
+  await open(["/domains"]);
+  expect(head()).toContain("Record");
+  expect(head()).toContain("Note");
+  expect(head()).not.toContain("Target / Value");
+  expect(box.querySelector("table")?.classList.contains("dense-rows")).toBe(true);
+  await click("Table options");
+  await click("Earlier");
+  expect(query()["domains.q"]).toBe("n1");
+});
+
+test("protocol, proxy and Zero Trust are identifiable in the table and details", async () => {
+  const { box, open } = page([
+    row("secured", { provider: "Cloudflare", proxied: true, zero_trust: true, monitoring: true, healthy: true, uptime: 1 }),
+    row("plain", { protocol: "http" }),
+    row("cert", { kind: "ssl" }),
+  ]);
+  await open(["/domains?open=secured"]);
+  const [secured, plain] = box.querySelectorAll("tbody tr");
+  expect(secured!.querySelector('[aria-label="HTTPS"] svg')?.classList.contains("lucide-lock")).toBe(true);
+  expect(plain!.querySelector('[aria-label="HTTP, not encrypted"]')?.getAttribute("title")).toBe("HTTP, not encrypted");
+  expect(plain!.querySelector('[aria-label="HTTP, not encrypted"]')?.classList.contains("text-warn")).toBe(true);
+  for (const section of [secured!, box.querySelector("aside")!]) {
+    const proxied = section.querySelector('[aria-label="Proxied (Cloudflare / CDN)"]');
+    expect(proxied?.querySelector("svg")?.classList.contains("fill-current")).toBe(true);
+    const trusted = section.querySelector('[aria-label="Cloudflare Zero Trust is on"]');
+    expect(trusted?.querySelector("svg")?.classList.contains("lucide-shield")).toBe(true);
+    expect(trusted?.classList.contains("bg-indigo-700")).toBe(true);
+  }
+  const dns = plain!.querySelector('[aria-label="DNS only (direct)"]');
+  expect(dns?.querySelector("svg")?.classList.contains("lucide-cloud")).toBe(true);
+  expect(dns?.querySelector("svg")?.classList.contains("fill-current")).toBe(false);
+  expect(plain!.querySelector("td:last-child")?.textContent).toBe("—");
+  const uptime = secured!.querySelector('[title="Uptime, last 24 hours"]');
+  expect(uptime?.textContent).toBe("24h 100%");
+  expect(uptime?.parentElement?.classList.contains("items-center")).toBe(true);
+  expect(box.querySelector('aside h2 [aria-label="HTTPS"]')).not.toBeNull();
+  await act(async () => setLang("vi"));
+  expect(plain!.querySelector('[aria-label="HTTP, không mã hóa"]')).not.toBeNull();
+  await open(["/domains?open=cert"]);
+  expect(box.querySelector("tbody th [role=img]")).toBeNull();
+  expect(box.querySelector("aside h2 [role=img]")).toBeNull();
 });
 
 test("a saved filter brings back the search and sort and leaves the tab alone", async () => {

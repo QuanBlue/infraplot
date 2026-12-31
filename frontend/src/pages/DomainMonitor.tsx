@@ -80,11 +80,11 @@ export function HealthCell({ item }: { item: DomainRow }) {
   const t = useT();
   const state = health({ ...item, enabled: item.monitoring });
   const stopped = state === "down" && item.failure_reason === 15;
-  if (state === "off") return <span className="inline-flex min-h-9 items-center text-muted">—</span>;
+  if (state === "off") return <span className="text-muted">—</span>;
   return (
-    <span className="flex min-h-9 flex-col justify-center leading-[18px]">
+    <span className="inline-flex items-center gap-2 align-middle">
       <Status icon={healthIcon(state, stopped)} tone={state === "up" ? "ok" : state === "down" ? "error" : "off"}>{stopped ? t("Đã dừng", "Stopped") : label(state)}</Status>
-      {item.uptime != null && <small className="pl-[22px] text-muted" title={t("Khả dụng 24 giờ", "Uptime, last 24 hours")}>24h {percent(item.uptime)}</small>}
+      {item.uptime != null && <small className="text-muted" title={t("Khả dụng 24 giờ", "Uptime, last 24 hours")}>24h {percent(item.uptime)}</small>}
     </span>
   );
 }

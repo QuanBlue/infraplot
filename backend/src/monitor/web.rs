@@ -230,6 +230,8 @@ pub(super) struct Outcome {
     /// The HTTP status, when it explains the reason.
     pub status: Option<i16>,
     pub cert: Option<Certificate>,
+    /// The certificate behind the proxy, when it was read as well. It never decides about health.
+    pub origin: Option<super::origin::Reading>,
 }
 
 /// A reason code and, when it helps, the HTTP status.
@@ -318,7 +320,7 @@ pub(super) async fn check(target: &Target<'_>) -> Outcome {
         Ok(()) => (if session.untrusted { 4 } else { 0 }, None),
         Err(Fail(reason, status)) => (reason, status.map(|s| s.as_u16() as i16)),
     };
-    Outcome { reason, status, cert: session.cert }
+    Outcome { reason, status, cert: session.cert, origin: None }
 }
 
 impl Session<'_> {

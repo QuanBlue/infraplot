@@ -826,3 +826,73 @@ async fn web_checks_run_on_schedule_and_tls_monitors_stay_as_they_were(db: PgPoo
         assert_eq!(w.row().await["uptime"], 0.5);
     }).await;
 }
+
+#[sqlx::test]
+async fn behind_a_proxy_the_origin_certificate_counts(db: PgPool) {
+    let w = World::new(db.clone()).await;
+    let (edge, _) = secure_site("site.test").await;
+    let (origin, received) = secure_site("site.test").await;
+    let (stranger, _) = secure_site("stranger.test").await;
+    let known = HashMap::from([("site.test", edge), ("10.9.9.9", origin), ("10.9.9.8", stranger)]);
+    let source = async || w.row().await["cert_source"].clone();
+    let check_again = async || {
+        w.make_due().await;
+        sqlx::query("UPDATE tls_monitors SET origin_checked_at=NULL").execute(&db).await.unwrap();
+        assert!(work(&w.state).await.unwrap());
+        w.info(&w.admin).await
+    };
+    HOSTS
+        .scope(known, async {
+            // Without a proxy the site itself shows the certificate that counts.
+            w.edit(&w.admin, json!({"target":"10.9.9.9"})).await.expect(StatusCode::OK);
+            w.save(&w.editor, json!({"enabled":true,"threshold":1})).await.expect(StatusCode::OK);
+            let info = check_again().await;
+            assert_eq!((source().await, &info["origin_cert"]), (json!("live"), &Value::Null));
+
+            // The proxy's certificate never stands in for one that is not known.
+            w.edit(&w.admin, json!({"target":"10.9.9.9","proxied":true}))
+                .await
+                .expect(StatusCode::OK);
+            assert_eq!((source().await, w.row().await["cert_until"].clone()), (Value::Null, Value::Null));
+            let info = check_again().await;
+            assert_eq!(source().await, "origin");
+            assert_eq!((&info["origin_place"], &info["origin_reason"]), (&json!("10.9.9.9:443"), &json!(0)));
+            assert!(info["origin_cert"]["fingerprint"].is_string());
+            assert_ne!(info["origin_cert"]["fingerprint"], info["live"]["fingerprint"]);
+            assert!(received.lock().unwrap().is_empty(), "only the handshake reaches the origin");
+
+            // A typed address replaces the target. A certificate for another site does not count,
+            // and the proxy still decides whether the site is up.
+            w.save(&w.editor, json!({"origin":"10.9.9.8","allow_untrusted":true})).await.expect(StatusCode::OK);
+            assert_eq!(source().await, Value::Null, "the old reading belongs to the old address");
+            let info = check_again().await;
+            assert_eq!((&info["origin_reason"], &info["origin_cert"]), (&json!(3), &Value::Null));
+            assert_eq!((source().await, &info["healthy"]), (Value::Null, &json!(true)));
+            let stored: String = sqlx::query_scalar("SELECT origin FROM tls_monitors").fetch_one(&db).await.unwrap();
+            assert!(!stored.contains("10.9.9.8"));
+
+            settings::forget_tries();
+            let tried = w.app.call(&w.editor, "POST", &format!("{}/monitor/test", w.path), json!({"origin":""})).await.expect(StatusCode::OK);
+            assert_eq!(tried["origin"]["reason"], 0);
+            assert!(tried["origin"]["certificate"]["not_after"].is_string());
+
+            w.save(&w.editor, json!({"origin":"104.16.0.1"})).await.expect(StatusCode::UNPROCESSABLE_ENTITY);
+            w.save(&w.editor, json!({"origin":""})).await.expect(StatusCode::OK);
+            check_again().await;
+            assert_eq!(source().await, "origin");
+            // It is read once an hour, not with every check.
+            w.make_due().await;
+            sqlx::query("UPDATE tls_monitors SET origin_reason=42").execute(&db).await.unwrap();
+            assert!(work(&w.state).await.unwrap());
+            assert_eq!(w.info(&w.admin).await["origin_reason"], 42);
+
+            // An old reading gives way to a file, and stays the last resort without one.
+            sqlx::query("UPDATE tls_monitors SET origin_read_at=now()-interval '3 days'").execute(&db).await.unwrap();
+            assert_eq!(source().await, "origin_stale");
+            sqlx::query("INSERT INTO domain_files(id,domain_id,name,size,data,uploaded_by,parsed,cert_until) VALUES($1,$1,'x',1,'x','x',true,'2050-01-01')")
+                .bind(w.domain).execute(&db).await.unwrap();
+            let until: (String, String) = sqlx::query_as("SELECT cert_source,cert_until::text FROM domain_rows").fetch_one(&db).await.unwrap();
+            assert_eq!(until, ("file".into(), "2050-01-01".into()));
+        })
+        .await;
+}

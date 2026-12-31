@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, test, vi } from "vitest";
-import type { DomainRow, Me, WebCheck } from "../api/types";
+import type { Certificate, DomainRow, Me, WebCheck } from "../api/types";
 import { ResponseChart } from "../components/ResponseChart";
 import { Toaster } from "../components/toast";
 import { setLang } from "../lib/i18n";
@@ -203,4 +203,29 @@ test("the add dialog can turn monitoring on after saving", async () => {
   expect(calls[0]!.body).toMatchObject({ protocol: "http", port: 8080 });
   expect(calls[1]!.body).toMatchObject({ enabled: true, check_type: "http", web: { scheme: "http", login: null } });
   expect(close).toHaveBeenCalledOnce();
+});
+
+test("a proxied domain follows the certificate of its origin server", async () => {
+  const cert = (issuer: string, until: string) => ({ issuer, not_after: `${until}T00:00:00Z`, fingerprint: issuer, sans: [], cn: null }) as unknown as Certificate;
+  const live = cert("Edge CA", "2040-01-01");
+  const proxied = (item: Partial<DomainRow>, monitor: Partial<Monitor>) =>
+    show(<MonitorPanel item={row({ proxied: true, ...item })} editable canFiles />, { check_type: "tls", web: null, login_set: false, live, ...monitor });
+  const known = await proxied({ cert_source: "origin", cert_until: "2041-02-03" },
+    { origin_place: "10.0.0.5:443", origin_reason: 0, origin_cert: cert("Origin CA", "2041-02-03") });
+  expect(known.box.textContent).toContain("TLS · Origin server · 03/02/2041");
+  expect(known.box.textContent).toContain("Issuer · Origin CA");
+  expect(known.box.textContent).toContain("Proxy certificate, not counted · 01/01/2040 · Edge CA");
+
+  const failed = await proxied({}, { origin_place: "10.0.0.5:443", origin_reason: 5 });
+  expect(failed.box.textContent).toContain("Origin certificate expiry unknown");
+  expect(failed.box.textContent).toContain("Could not read the certificate from 10.0.0.5:443: Connection failed");
+  await failed.click("Settings");
+  await failed.type("origin", "10.0.0.6:8443");
+  await failed.click("Save settings");
+  expect(failed.calls[0]!.body).toMatchObject({ origin: "10.0.0.6:8443" });
+
+  const direct = await show(<MonitorPanel item={row({ cert_source: "live", cert_until: "2040-01-01" })} editable canFiles />, { check_type: "tls", web: null, login_set: false, live });
+  expect(direct.box.textContent).not.toContain("Proxy certificate");
+  await direct.click("Settings");
+  expect(direct.has("origin")).toBe(false);
 });

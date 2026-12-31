@@ -1,4 +1,4 @@
-import { expiryDate, expiryIcon } from "../lib/monitor";
+import { behindProxy, expiryDate, expiryIcon } from "../lib/monitor";
 import { useTableOptions } from "../components/TableOptions";
 import { useTableQuery, useTableTab } from "../lib/tableQuery";
 import { useQuery } from "@tanstack/react-query";
@@ -118,6 +118,16 @@ export function ExpiryBadge({ expiresOn, license }: { expiresOn: string | null; 
         : days <= 30 ? t(`Còn ${days} ngày`, `${days}d left`) : date(expiresOn)}
     </Status>
   );
+}
+
+/** The date that counts for a record. A proxied domain without one says so, instead of showing the proxy's. */
+export function RecordExpiry({ item }: { item: DomainRow }) {
+  const t = useT();
+  const expires = expiryDate(item);
+  if (!expires && behindProxy(item) && item.protocol !== "http") {
+    return <span className="text-muted" title={t("Chưa đọc được cert trên server gốc. Cert của proxy không được tính.", "The origin server's certificate has not been read. The proxy's certificate is not counted.")}>{t("Chưa rõ", "Unknown")}</span>;
+  }
+  return <ExpiryBadge expiresOn={expires} license={item.kind === "license"} />;
 }
 
 const KIND_LABELS: Record<DomainKind, [string, string]> = {
@@ -425,7 +435,7 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
                           </th>
                           {options.show("expires_on") && <td>
                             <span className="flex items-center">
-                              <ExpiryBadge expiresOn={expiryDate(item)} license={item.kind === "license"} />
+                              <RecordExpiry item={item} />
                             </span>
                           </td>}
                           {options.show("status") && <td><HealthCell item={item} /></td>}

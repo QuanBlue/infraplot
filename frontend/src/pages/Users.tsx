@@ -115,7 +115,7 @@ function EmailSwitch({ account, guardRef }: { account: AccountRow; guardRef: Rea
         // Saving reloads an open panel, so its unsaved changes come first.
         guardRef.current(() => void toggle());
       }}>
-      <span aria-hidden className={`flex h-4 w-7 flex-none items-center rounded-full p-0.5 transition-colors ${on ? "justify-end bg-ok" : "justify-start bg-muted"}`}>
+      <span aria-hidden className={`flex h-4 w-7 flex-none items-center rounded-full p-0.5 transition-colors ${on ? "justify-end bg-ok" : "justify-start bg-zinc-400"}`}>
         <span className="h-3 w-3 rounded-full bg-white" />
       </span>
       <span className={on ? undefined : "text-muted"}>{on ? t("Đang nhận", "Receiving") : t("Đã tắt", "Muted")}</span>

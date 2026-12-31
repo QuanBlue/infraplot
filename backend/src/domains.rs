@@ -113,7 +113,8 @@ pub struct DomainRow {
     pub live_until: Option<NaiveDate>,
     #[ts(optional = nullable)]
     pub file_until: Option<NaiveDate>,
-    /// Which certificate counts (`live`, `file`, or `stale` for an old live reading) and its last day.
+    /// Which certificate counts and its last day: `live`, `file`, or `stale` for an old live reading.
+    /// Behind a proxy it is `origin`, `file` or `origin_stale`, never the one of the proxy.
     #[ts(optional = nullable)]
     pub cert_source: Option<String>,
     #[ts(optional = nullable)]
@@ -471,6 +472,9 @@ async fn update(
             sqlx::query("UPDATE tls_monitors SET live=NULL,live_until=NULL,read_at=NULL,failing_since=NULL,healthy=NULL,failures=0,lease=NULL,next_check=now() WHERE id=$1").bind(id).execute(&mut *tx).await?;
         }
         monitor::forget(&mut tx, id).await?;
+    }
+    if changed(&["name", "port", "kind", "target", "proxied", "zero_trust"]) {
+        monitor::settings::forget_origin(&mut tx, id).await?;
     }
     // The form sends back the certificate's date. Only a date someone typed is a manual one.
     sqlx::query(

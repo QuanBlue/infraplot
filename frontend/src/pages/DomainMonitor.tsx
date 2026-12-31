@@ -1,4 +1,4 @@
-import { expiryIcon, healthIcon, health, type Health, useReason } from "../lib/monitor";
+import { behindProxy, expiryIcon, healthIcon, health, type Health, useReason } from "../lib/monitor";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { ApiError, api } from "../api/client";
@@ -19,11 +19,14 @@ export type Monitor = {
   check_type: CheckType; web: WebCheck | null; login_set: boolean; stopped: boolean;
   /** Only for people who may use the account. The password is never sent back. */
   username?: string | null;
+  /** Behind a proxy: the typed address, where the certificate is read, what was read, and how the last try went. */
+  origin?: string | null; origin_place?: string | null; origin_cert?: Certificate | null; origin_reason?: number | null;
   live: Certificate | null; uptime: [number | null, number | null]; average: number | null;
   beats: Beat[]; chart: ChartPoint[];
   events?: { id: string; occurred_at: string; event: number; reason: number | null; status?: number | null; since: string | null }[];
 };
-type Tried = { ok: boolean; reason: number; status: number | null; latency: number; certificate: { issuer: string; not_after: string } | null };
+type Tried = { ok: boolean; reason: number; status: number | null; latency: number; certificate: { issuer: string; not_after: string } | null;
+  origin?: { reason: number; certificate: { issuer: string; not_after: string } | null } | null };
 
 const OFF: Monitor = {
   enabled: false, paused: false, port: null, threshold: 3, interval_seconds: 300, allow_untrusted: false, healthy: null,
@@ -143,10 +146,12 @@ export function MonitorPanel({ item, editable, canFiles }: { item: DomainRow; ed
   const source = item.cert_source;
   const file = canFiles && files.data?.flatMap(f => f.certificate ?? [])
     .sort((a, b) => Date.parse(b.not_after) - Date.parse(a.not_after))[0];
-  const cert = source === "file" ? file : source ? m.live : null;
+  const proxied = behindProxy(item);
+  const cert = source === "file" ? file : source?.startsWith("origin") ? m.origin_cert : source ? m.live : null;
   const expiry = item.cert_until ?? (item.kind === "ssl" ? item.expires_on : null);
   const days = daysUntil(expiry ?? "");
-  const sourceLabel = source === "live" ? t("Trực tiếp", "Live") : source === "file" ? t("Tệp", "File")
+  const sourceLabel = source === "origin" ? t("Server gốc", "Origin server")
+    : source === "origin_stale" ? t("Server gốc, lần đọc cuối", "Origin server, last reading") : source === "live" ? t("Trực tiếp", "Live") : source === "file" ? t("Tệp", "File")
     : source === "stale" ? t("Lần đọc cuối", "Last reading") : canFiles ? t("Thủ công", "Manual") : t("Bản ghi", "Record");
   const reload = () => Promise.all([query.refetch(), client.invalidateQueries({ queryKey: ["domains"] })]);
   const send = async (method: string, to: string, body?: unknown, done?: string) => {
@@ -193,6 +198,15 @@ export function MonitorPanel({ item, editable, canFiles }: { item: DomainRow; ed
       <div>TLS · {sourceLabel} · {date(expiry)} · <Status icon={expiryIcon(days)} tone={days <= 14 ? "error" : days <= 30 ? "warn" : "ok"}>{days < 0 ? t(`hết hạn ${-days} ngày`, `expired ${-days} days ago`) : t(`còn ${days} ngày`, `${days} days left`)}</Status></div>
       {cert && <small className="text-muted">{t("Cấp bởi", "Issuer")} · {cert.issuer}</small>}
       {source === "live" && m.live && file && m.live.fingerprint !== file.fingerprint && <small>{t("Chứng chỉ trực tiếp khác tệp đã lưu. CDN như Cloudflare có thể dùng chứng chỉ riêng.", "The live certificate differs from the saved file. A CDN such as Cloudflare may use its own edge certificate.")}</small>}
+    </div>}
+    {proxied && item.protocol !== "http" && <div className="flex flex-col gap-0.5">
+      {!expiry && <b className="font-medium">{t("Chưa biết hạn cert gốc", "Origin certificate expiry unknown")}</b>}
+      {!m.enabled ? !expiry && <small className="text-muted">{t("Bật giám sát để đọc cert trên server gốc, hoặc tải tệp cert lên.", "Turn on monitoring to read the origin server's certificate, or upload the certificate file.")}</small>
+        : !m.origin_place ? <small className="text-muted">{t("Bản ghi không trỏ tới một IP. Hãy nhập Địa chỉ gốc trong Cấu hình, hoặc tải tệp cert lên.", "The record does not point to an IP address. Enter the origin address in Settings, or upload the certificate file.")}</small>
+          : m.origin_reason == null ? <small className="text-muted">{t(`Đang chờ đọc cert từ ${m.origin_place}`, `Waiting to read the certificate from ${m.origin_place}`)}</small>
+            : m.origin_reason > 2 ? <small className="text-warn">{t(`Không đọc được cert từ ${m.origin_place}`, `Could not read the certificate from ${m.origin_place}`)}: {reason(m.origin_reason)}. {t("Hãy kiểm tra Địa chỉ gốc và firewall, hoặc tải tệp cert lên.", "Check the origin address and firewall, or upload the certificate file.")}</small>
+              : <small className="text-muted">{t("Đọc từ", "Read from")} · {m.origin_place}</small>}
+      {m.live && <small className="text-muted">{t("Cert của proxy, không tính hạn", "Proxy certificate, not counted")} · {date(m.live.not_after)} · {m.live.issuer}</small>}
     </div>}
     {editable && <div className="cluster">
       {m.enabled ? <>
@@ -257,7 +271,10 @@ function MonitorForm({ item, m, canFiles, path, onSaved }: {
 
   const body = (form: HTMLFormElement) => {
     const data = new FormData(form);
-    const timing = { interval_seconds: every, threshold: Number(data.get("threshold")) };
+    const timing = {
+      interval_seconds: every, threshold: Number(data.get("threshold")),
+      ...(data.has("origin") && { origin: String(data.get("origin")) }),
+    };
     if (locked) return timing;
     // Values of fields that are not shown must not count.
     const byForm = signIn && login.mode === "form";
@@ -380,11 +397,20 @@ function MonitorForm({ item, m, canFiles, path, onSaved }: {
       {!locked && (type === "tls" || web.scheme === "https") && <label className="flex items-center gap-2"><input type="checkbox" className="checkbox" name="allow_untrusted" defaultChecked={m.allow_untrusted} /> {t("Chấp nhận CA không tin cậy", "Accept untrusted issuer")}</label>}
     </Group>
 
+    {behindProxy(item) && <Group title={t("Cert trên server gốc", "Origin server certificate")}>
+      <Labelled label={t("Địa chỉ gốc", "Origin address")} hint={t("IP hoặc tên máy phía sau proxy mà InfraPlot tới được, có thể kèm cổng. Bỏ trống thì dùng IP ở ô Trỏ tới. Chỉ dùng để đọc cert, mỗi giờ một lần.", "IP or host name behind the proxy that InfraPlot can reach, with an optional port. Leave empty to use the record's target IP. Only used to read the certificate, once an hour.")}>
+        <input className="input mono min-w-0" name="origin" defaultValue={m.origin ?? ""} maxLength={260} autoComplete="off" spellCheck={false}
+          placeholder={(!m.origin && m.origin_place) || "10.20.0.5:443"} aria-invalid={error instanceof ApiError && error.field === "origin" ? true : undefined} />
+      </Labelled>
+    </Group>}
+
     {error && <p role="alert" className="text-error">{error.message}</p>}
     {tried && <div role="status" className={`rounded-lg border p-2.5 ${tried.ok ? "border-ok/40 bg-ok/8" : "border-error/40 bg-error/8"}`}>
       <Status icon={healthIcon(tried.ok ? "up" : "down")} tone={tried.ok ? "ok" : "error"}><b>{tried.ok ? t("Đạt", "Passed") : t("Không đạt", "Failed")}</b></Status>
       <div>{reason(tried.reason, tried.status, tried.ok)} · {millis(tried.latency)}</div>
       {tried.certificate && <small className="text-muted">{t("Chứng chỉ đến", "Certificate until")} {date(tried.certificate.not_after)} · {tried.certificate.issuer}</small>}
+      {tried.origin && <div>{t("Cert gốc", "Origin certificate")} · {tried.origin.certificate
+        ? `${date(tried.origin.certificate.not_after)} · ${tried.origin.certificate.issuer}` : reason(tried.origin.reason)}</div>}
     </div>}
     <div className="cluster">
       <Button small variant="primary" type="submit" disabled={!!busy}>{busy === "save" ? t("Đang lưu…", "Saving…") : m.enabled ? t("Lưu cấu hình", "Save settings") : t("Lưu và bật", "Save and turn on")}</Button>

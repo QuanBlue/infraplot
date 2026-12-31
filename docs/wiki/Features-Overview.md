@@ -29,6 +29,7 @@ InfraPlot organizes day-to-day infrastructure operations into three clear areas 
 
 ### Domains & SSL
 - Track internal/external domains, DNS records, TLS certificate expiry alerts, and encrypted certificate file attachments.
+- **Origin certificates behind a proxy**: for proxied domains (Cloudflare or another CDN) the expiry date comes from the origin server, read hourly at the record's target IP or a typed origin address, or from an uploaded certificate file. The proxy's own certificate is shown but never counted.
 
 ---
 

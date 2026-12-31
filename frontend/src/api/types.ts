@@ -174,7 +174,8 @@ export type DomainRow = { id: string, kind: DomainKind, name: string, project_id
  */
 uptime?: number | null, live_until?: string | null, file_until?: string | null, 
 /**
- * Which certificate counts (`live`, `file`, or `stale` for an old live reading) and its last day.
+ * Which certificate counts and its last day: `live`, `file`, or `stale` for an old live reading.
+ * Behind a proxy it is `origin`, `file` or `origin_stale`, never the one of the proxy.
  */
 cert_source?: string | null, cert_until?: string | null, version: number, created_at: string, updated_at: string, protocol: Scheme, };
 

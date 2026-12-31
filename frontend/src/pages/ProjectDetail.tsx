@@ -1,6 +1,6 @@
 import { personDetail } from "../lib/people";
 import { daysUntil } from "../lib/worklist";
-import { expiryDate, expiryIcon, healthIcon } from "../lib/monitor";
+import { expiryIcon, healthIcon } from "../lib/monitor";
 import { AccountDelivery } from "../components/AccountMail";
 import { ProfileHover } from "../components/ProfileCard";
 import { useQuery } from "@tanstack/react-query";
@@ -20,7 +20,7 @@ import { formatStorage, serverRoleIcon } from "../components/ServerPanel";
 import { isActiveVulnerability, VulnerabilityListView } from "../components/VulnerabilityListView";
 import { formatBandwidthMbps, sumBandwidthMbps } from "../lib/bandwidth";
 import { generateCloudMap, type ProjectDependency } from "../lib/mapGen";
-import { DomainDetailPanel, DomainDialog, Domains, ExpiryBadge } from "./Domains";
+import { DomainDetailPanel, DomainDialog, Domains, RecordExpiry } from "./Domains";
 import { Servers } from "./Servers";
 import { toast } from "../components/toast";
 import {
@@ -532,7 +532,7 @@ export function ProjectDetail() {
                               )}
                             </div>
                           </div>
-                          <ExpiryBadge expiresOn={expiryDate(d)} license={d.kind === "license"} />
+                          <RecordExpiry item={d} />
                         </button>
                       ))}
                     </div>

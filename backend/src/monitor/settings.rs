@@ -1,5 +1,5 @@
 //! Monitor settings, the stored sign-in account, and trying settings out before saving them.
-use super::{CheckType, STOP_AFTER, certificate_json, run_check, sync, web};
+use super::{CheckType, STOP_AFTER, certificate_json, origin, run_check, sync, web};
 use crate::{
     AppState, audit,
     auth::User,
@@ -36,6 +36,8 @@ pub(crate) struct Changes {
     username: Option<String>,
     /// Empty keeps the stored one.
     password: Option<String>,
+    /// Address of the server behind a proxy. Empty removes it.
+    origin: Option<String>,
 }
 fn present<'de, D: Deserializer<'de>>(value: D) -> Result<Option<Option<i32>>, D::Error> {
     Option::deserialize(value).map(Some)
@@ -52,6 +54,7 @@ struct Settings {
     allow_untrusted: bool,
     check_type: CheckType,
     web: Option<web::WebCheck>,
+    origin: Option<String>,
 }
 impl Settings {
     /// Heartbeats and the live certificate belong to one endpoint.
@@ -103,16 +106,20 @@ async fn plan(
         allow_untrusted: false,
         check_type: CheckType::Tls,
         web: None,
+        origin: None,
     };
     let mut old = None;
     if let Some((enabled, paused, interval_seconds, threshold, port, allow_untrusted, check_type)) =
         row
     {
-        let (config, username, password): (Option<Value>, Option<String>, Option<String>) =
-            sqlx::query_as("SELECT config,username,password FROM tls_monitors WHERE id=$1")
+        type Sealed = (Option<Value>, Option<String>, Option<String>, Option<String>);
+        let (config, username, password, origin): Sealed =
+            sqlx::query_as("SELECT config,username,password,origin FROM tls_monitors WHERE id=$1")
                 .bind(id)
                 .fetch_one(&mut *db)
                 .await?;
+        let origin =
+            state.cipher.decrypt_opt(&format!("tls_monitors.origin:{id}"), origin.as_deref())?;
         let web = open_config(state, id, config)?;
         before = Settings {
             enabled,
@@ -123,6 +130,7 @@ async fn plan(
             allow_untrusted,
             check_type,
             web,
+            origin,
         };
         old = open_account(state, id, username, password)?;
     }
@@ -136,6 +144,10 @@ async fn plan(
         allow_untrusted: s.allow_untrusted.unwrap_or(before.allow_untrusted),
         check_type: s.check_type.unwrap_or(before.check_type),
         web: s.web.or_else(|| before.web.clone()),
+        origin: match s.origin {
+            Some(origin) => origin::clean(&origin)?,
+            None => before.origin.clone(),
+        },
     };
     if !(60..=86400).contains(&after.interval_seconds)
         || !(1..=10).contains(&after.threshold)
@@ -273,11 +285,12 @@ pub(crate) async fn configure(
     let rejections = if account_changed { 0 } else { STOP_AFTER - 1 };
     let n = sqlx::query(
         "INSERT INTO tls_monitors(id,enabled,paused,interval_seconds,threshold,port,allow_untrusted,
-             check_type,config,username,password,next_check)
-         SELECT id,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,now()+random()*interval '15 seconds'
+             check_type,config,username,password,origin,next_check)
+         SELECT id,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$15,now()+random()*interval '15 seconds'
          FROM domain_rows WHERE id=$1 AND kind<>'license'
          ON CONFLICT(id) DO UPDATE SET enabled=$2,paused=$3,interval_seconds=$4,threshold=$5,port=$6,
            allow_untrusted=$7,check_type=$8,config=$9,username=$10,password=$11,
+           origin=$15,
            next_check=excluded.next_check,
            live=CASE WHEN $12 THEN tls_monitors.live END,
            live_until=CASE WHEN $12 THEN tls_monitors.live_until END,
@@ -302,10 +315,14 @@ pub(crate) async fn configure(
     .bind(same)
     .bind(retry)
     .bind(rejections)
+    .bind(seal("origin", after.origin.as_deref())?)
     .execute(&mut *tx)
     .await?;
     if n.rows_affected() == 0 {
         return Err(ApiError::NotFound);
+    }
+    if !same || before.origin != after.origin {
+        forget_origin(&mut tx, id).await?;
     }
     sync(&mut tx, id).await?;
     if before != after || account_changed {
@@ -339,6 +356,19 @@ pub(crate) async fn configure(
     }
     tx.commit().await?;
     Ok(Json(json!(after)))
+}
+
+/// Drops what was read behind the proxy, after a change of where to read it.
+pub(crate) async fn forget_origin(db: &mut PgConnection, id: Uuid) -> ApiResult<()> {
+    sqlx::query(
+        "UPDATE tls_monitors SET origin_cert=NULL,origin_until=NULL,origin_read_at=NULL,
+            origin_checked_at=NULL,origin_reason=NULL,lease=NULL,next_check=now()
+         WHERE id=$1",
+    )
+    .bind(id)
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 /// Called when the address or the project of a record changes under a stored account.
@@ -437,14 +467,16 @@ pub(crate) async fn test(
     if new.is_some() && !user.can_access_domain_files(project) {
         return Err(ApiError::Forbidden);
     }
-    let (port, path): (Option<i32>, String) = sqlx::query_as(
-        "SELECT coalesce($2,port),path FROM domain_rows WHERE id=$1 AND kind<>'license'",
+    let (port, path, target, proxied): (Option<i32>, String, String, bool) = sqlx::query_as(
+        "SELECT coalesce($2,port),path,target,kind='domain' AND (proxied OR zero_trust) FROM domain_rows WHERE id=$1 AND kind<>'license'",
     )
     .bind(id)
     .bind(after.port)
     .fetch_one(&mut *tx)
     .await?;
     let host = domain_name(&state, &mut tx, id).await?;
+    let target = state.cipher.decrypt_text(&format!("domains.target:{id}"), &target)?;
+    let place = proxied.then(|| origin::place(after.origin.as_deref(), &target, port)).flatten();
     if !may_try(id, new.is_some()) {
         return Err(ApiError::TooManyRequests);
     }
@@ -473,6 +505,10 @@ pub(crate) async fn test(
     let outcome =
         run_check(&host, port, &path, after.allow_untrusted, after.web.as_ref(), account).await;
     let latency = started.elapsed().as_millis() as i32;
+    let behind = match place {
+        Some(place) => Some(origin::read(&host, place).await),
+        None => None,
+    };
     sqlx::query("UPDATE tls_monitors SET lease=NULL,lease_until=NULL WHERE id=$1 AND lease=$2")
         .bind(id)
         .bind(token)
@@ -482,5 +518,8 @@ pub(crate) async fn test(
         "ok": outcome.ok(after.allow_untrusted), "reason": outcome.reason,
         "status": outcome.status, "latency": latency,
         "certificate": outcome.cert.as_ref().map(certificate_json),
+        "origin": behind.map(|(reason, cert)| json!({
+            "reason": reason, "certificate": cert.as_ref().map(certificate_json),
+        })),
     })))
 }

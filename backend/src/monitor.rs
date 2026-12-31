@@ -34,6 +34,7 @@ use x509_parser::prelude::*;
 
 mod form;
 pub(crate) mod notices;
+mod origin;
 pub(crate) mod settings;
 pub(crate) mod web;
 
@@ -218,15 +219,16 @@ impl ServerCertVerifier for Capture {
     ) -> Result<ServerCertVerified, Error> {
         let validated = self.verifier.verify_server_cert(leaf, chain, name, ocsp, now);
         if let Some(cert) = der(leaf, true) {
-            let reason = if cert.not_after < Utc::now() {
-                1
-            } else if cert.not_before > Utc::now() {
-                2
-            } else if rustls::server::ParsedCertificate::try_from(leaf)
+            // The name comes first: the dates of another site's certificate do not matter.
+            let reason = if rustls::server::ParsedCertificate::try_from(leaf)
                 .and_then(|parsed| rustls::client::verify_server_name(&parsed, name))
                 .is_err()
             {
                 3
+            } else if cert.not_after < Utc::now() {
+                1
+            } else if cert.not_before > Utc::now() {
+                2
             } else {
                 match &validated {
                     Ok(_) => 0,
@@ -337,7 +339,7 @@ async fn run_check(
         }
         None => {
             let (reason, cert) = probe(host, port.unwrap_or(443)).await;
-            web::Outcome { reason, cert, status: None }
+            web::Outcome { reason, cert, ..Default::default() }
         }
     }
 }
@@ -385,7 +387,7 @@ pub(crate) async fn check_now(
         return Err(ApiError::invalid("monitor", message));
     }
     let n = sqlx::query(
-        "UPDATE tls_monitors SET requested=now(),next_check=now()
+        "UPDATE tls_monitors SET requested=now(),next_check=now(),origin_checked_at=NULL
          WHERE id=$1 AND enabled AND NOT paused
            AND (requested IS NULL OR requested<now()-interval '1 minute')
            AND (lease_until IS NULL OR lease_until<now())",
@@ -416,6 +418,8 @@ pub(crate) async fn details(
             'stopped',coalesce(m.check_type='login' AND m.rejections>=$4,false),
             'project_id',r.project_id,
             'live',m.live,'healthy',m.healthy,'failures',m.failures,
+            'origin',m.origin,'origin_cert',m.origin_cert,'origin_reason',m.origin_reason,
+            'target',r.target,'endpoint',coalesce(m.port,r.port),
             'beats',ARRAY(SELECT to_jsonb(h) FROM (
                 SELECT checked_at,ok,latency,reason,status FROM tls_heartbeats
                 WHERE domain_id=r.id ORDER BY checked_at DESC LIMIT 48) h),
@@ -454,7 +458,16 @@ pub(crate) async fn details(
     if !trusted {
         fields.remove("username");
     }
+    let target = fields.remove("target").unwrap_or_default();
+    let port = fields.remove("endpoint").and_then(|p| p.as_i64()).map(|p| p as i32);
     row = state.cipher.open_record("tls_monitors", row)?;
+    let target = state
+        .cipher
+        .decrypt_text(&format!("domains.target:{id}"), target.as_str().unwrap_or_default())?;
+    row["origin_place"] =
+        json!(origin::place(row["origin"].as_str(), &target, port).map(|(host, port)| {
+            if host.contains(':') { format!("[{host}]:{port}") } else { format!("{host}:{port}") }
+        }));
     let mut web = row["config"].take();
     row.as_object_mut().unwrap().remove("config");
     if !trusted && !web.is_null() {
@@ -487,6 +500,10 @@ struct Errand {
     config: Option<Value>,
     username: Option<String>,
     password: Option<String>,
+    origin: Option<String>,
+    target: String,
+    /// The certificate behind the proxy is read once an hour, however often the site is checked.
+    origin_due: bool,
 }
 fn health(previous: Option<bool>, failures: i32, threshold: i32, ok: bool) -> (Option<bool>, i32) {
     if ok {
@@ -500,9 +517,22 @@ async fn work(state: &AppState) -> ApiResult<bool> {
     let token = Uuid::now_v7();
     // Atomically claim one job. The token fences late results after expiry or reconfiguration.
     // A sign-in also waits for its own minimum pause, however often the monitor is edited.
-    let Some(Errand { job, name, port, path, config, username, password }) = sqlx::query_as(
+    let Some(Errand {
+        job,
+        name,
+        port,
+        path,
+        config,
+        username,
+        password,
+        origin,
+        target,
+        origin_due,
+    }) = sqlx::query_as(
         "WITH due AS (
-           SELECT m.id,r.name,coalesce(m.port,r.port) AS endpoint,r.path
+           SELECT m.id,r.name,coalesce(m.port,r.port) AS endpoint,r.path,r.target,
+                  r.kind='domain' AND (r.proxied OR r.zero_trust)
+                    AND coalesce(m.origin_checked_at<=now()-interval '1 hour',true) AS origin_due
            FROM tls_monitors m JOIN domain_rows r ON r.id=m.id
            WHERE r.kind<>'license' AND m.enabled AND NOT m.paused AND m.next_check<=now()
              AND (m.lease_until IS NULL OR m.lease_until<now())
@@ -514,7 +544,8 @@ async fn work(state: &AppState) -> ApiResult<bool> {
             last_login=CASE WHEN m.check_type='login' THEN now() END
          FROM due WHERE m.id=due.id RETURNING m.id,due.name,due.endpoint AS port,due.path,
               m.allow_untrusted,m.threshold,m.healthy,m.failures,m.live,m.failing_since,
-              m.check_type,m.rejections,m.config,m.username,m.password",
+              m.check_type,m.rejections,m.config,m.username,m.password,m.origin,due.target,
+              due.origin_due",
     )
     .bind(token)
     .bind(STOP_AFTER)
@@ -529,8 +560,17 @@ async fn work(state: &AppState) -> ApiResult<bool> {
     let account = settings::open_account(state, id, username, password)?;
     let account = account.as_ref().map(|a| (a.username.as_str(), a.password.as_str()));
     let started = Instant::now();
-    let outcome = run_check(&host, port, &path, job.allow_untrusted, web.as_ref(), account).await;
+    let mut outcome =
+        run_check(&host, port, &path, job.allow_untrusted, web.as_ref(), account).await;
     let latency = started.elapsed().as_millis() as i32;
+    if origin_due {
+        let origin =
+            state.cipher.decrypt_opt(&format!("tls_monitors.origin:{id}"), origin.as_deref())?;
+        let target = state.cipher.decrypt_text(&format!("domains.target:{id}"), &target)?;
+        if let Some(place) = origin::place(origin.as_deref(), &target, port) {
+            outcome.origin = Some(origin::read(&host, place).await);
+        }
+    }
     persist(state, job, token, outcome, latency).await?;
     Ok(true)
 }
@@ -544,7 +584,7 @@ async fn persist(
 ) -> ApiResult<()> {
     let id = job.id;
     let ok = outcome.ok(job.allow_untrusted);
-    let web::Outcome { mut reason, status, cert } = outcome;
+    let web::Outcome { mut reason, status, cert, origin } = outcome;
     let (mut healthy, mut failures) = health(job.healthy, job.failures, job.threshold, ok);
     // Other failures in between neither count nor reset: only a good sign-in proves the password.
     let rejections = match reason {
@@ -591,6 +631,23 @@ async fn persist(
     .await?;
     if n.rows_affected() == 0 {
         return Ok(());
+    }
+    if let Some((reason, cert)) = origin {
+        let ctx = format!("tls_monitors.origin_cert:{id}");
+        let stored =
+            cert.as_ref().map(|c| state.cipher.encrypt_json(&ctx, &json!(c))).transpose()?;
+        sqlx::query(
+            "UPDATE tls_monitors SET origin_checked_at=now(),origin_reason=$2,
+                origin_cert=coalesce($3,origin_cert),origin_until=coalesce($4,origin_until),
+                origin_read_at=CASE WHEN $3 IS NULL THEN origin_read_at ELSE now() END
+             WHERE id=$1",
+        )
+        .bind(id)
+        .bind(reason)
+        .bind(stored)
+        .bind(cert.as_ref().map(|c| c.not_after.date_naive()))
+        .execute(&mut *tx)
+        .await?;
     }
     sqlx::query(
         "INSERT INTO tls_heartbeats(domain_id,ok,latency,reason,status) VALUES($1,$2,$3,$4,$5)",
@@ -857,7 +914,7 @@ mod tests {
     }
 
     fn outcome(reason: i16, cert: Option<Certificate>) -> web::Outcome {
-        web::Outcome { reason, cert, status: None }
+        web::Outcome { reason, cert, ..Default::default() }
     }
     fn state(db: &sqlx::PgPool) -> AppState {
         AppState {

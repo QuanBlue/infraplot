@@ -42,6 +42,8 @@ type ViewerProps = {
   output: RefObject<(() => Promise<BlobPart>) | null>;
 };
 
+const Waiting = () => <div className="grid h-full place-items-center p-6"><Loading /></div>;
+
 function Unreadable() {
   const t = useT();
   return (
@@ -71,7 +73,6 @@ p[contenteditable]:focus { outline: 2px solid rgb(99 102 241); background: rgb(9
 function WordView({ data: latest, editing, onDirty, output }: ViewerProps) {
   // After a save the page already shows the new contents, so it is not drawn again.
   const [data] = useState(latest);
-  const t = useT();
   const host = useRef<HTMLDivElement>(null);
   const [opened, setOpened] = useState<{ file: DocxFile; root: HTMLElement } | null>(null);
   const [failed, setFailed] = useState(false);
@@ -164,7 +165,7 @@ function WordView({ data: latest, editing, onDirty, output }: ViewerProps) {
   if (failed) return <Unreadable />;
   return (
     <>
-      {!opened && <div className="p-6"><Loading /><p className="mt-2 text-center text-[12.5px] text-muted">{t("Đang mở tài liệu…", "Opening the document…")}</p></div>}
+      {!opened && <Waiting />}
       <div ref={host} />
     </>
   );
@@ -284,7 +285,7 @@ function ExcelView({ data, editing, onDirty, output }: ViewerProps) {
 
   if (failed) return <Unreadable />;
   const sheet = file?.sheets[index];
-  if (!file || !sheet) return <div className="p-6"><Loading /></div>;
+  if (!file || !sheet) return <Waiting />;
   const cut = sheet.rows > MAX_ROWS || sheet.columns > MAX_COLUMNS;
   return (
     <div className="flex h-full flex-col">
@@ -636,7 +637,7 @@ export function DocFiles({ docId, files, canEdit, single, uploading, onUpload, o
         dirty={false}
         title={file.name}
         onClose={() => { if (!saving) choose(null); }}
-        className={`[&>div>div:last-child]:!gap-0 [&>div>div:last-child]:!overflow-hidden [&>div>div:last-child]:!p-0 [&>div>div:first-child]:!px-4 [&>div>div:first-child]:!py-3 ${
+        className={`[&>div>div:last-child]:!flex-1 [&>div>div:last-child]:!gap-0 [&>div>div:last-child]:!overflow-hidden [&>div>div:last-child]:!p-0 [&>div>div:first-child]:!px-4 [&>div>div:first-child]:!py-3 ${
           fullScreen
             ? "!m-0 !h-dvh !max-h-none !w-screen !max-w-none !rounded-none !border-0"
             : "!h-[92dvh] !max-h-[92dvh] !w-[min(1200px,calc(100vw-24px))] !max-w-none"
@@ -693,7 +694,7 @@ export function DocFiles({ docId, files, canEdit, single, uploading, onUpload, o
           view === "word" ? <WordView key={viewKey} data={contents.data} {...viewer} />
             : view === "excel" ? <ExcelView key={viewKey} data={contents.data} {...viewer} />
               : <TextView key={viewKey} data={contents.data} {...viewer} markdown={view === "markdown"} />
-        ) : contents.error ? null : <div className="p-6"><Loading /></div>}
+        ) : contents.error ? null : <Waiting />}
       </div>
       </Dialog>
       )}

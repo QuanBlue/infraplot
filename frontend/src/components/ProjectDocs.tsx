@@ -900,11 +900,10 @@ function InternalDocReader({
           </div>
         </div>
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          {/* A single file already has its own download button below. */}
-          {(files.length > 1 || (!isFile && !!doc.content.trim())) && (
+          {(files.length > 0 || (!isFile && !!doc.content.trim())) && (
             <Button small variant="quiet" disabled={downloading} onClick={onDownload}>
               <Icon name="download" size={13} />
-              {files.length > 1 ? t("Tải tất cả tệp", "Download all files") : t("Tải", "Download")}
+              {t("Tải tất cả", "Download all")}
             </Button>
           )}
           <Button small variant="quiet" onClick={onOpenHistory} title={t(`Lịch sử thông tin (${revision_count})`, `Details history (${revision_count})`)}>

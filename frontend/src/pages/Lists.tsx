@@ -1,3 +1,4 @@
+import { contactAccount } from "../lib/people";
 import { useMe } from "../me";
 import { type MutableRefObject, useRef, useState } from "react";
 import { Link } from "react-router";
@@ -98,15 +99,6 @@ function ContactAvatar({ id, name, version, size = 28 }: { id: string; name: str
       )}
     </span>
   );
-}
-
-function contactAccount(item: Pick<Contact, "kind" | "username" | "email">): string {
-  if (item.kind === "team") return "";
-  const explicit = item.username?.trim();
-  if (explicit) return explicit;
-  const email = item.email?.trim() ?? "";
-  const at = email.indexOf("@");
-  return at > 0 ? email.slice(0, at).toLowerCase() : "";
 }
 
 function ContactsView({ tabs, guardRef }: { tabs: React.ReactNode; guardRef: MutableRefObject<(action: () => void) => void> }) {

@@ -1,3 +1,4 @@
+import { personLabel } from "../lib/people";
 import { useMemo, useState } from "react";
 import { exportReport } from "../api/client";
 import { type Saved, useInternetLinks, useIps, useNetworks, usePrefixes, useProjects } from "../api/queries";
@@ -93,7 +94,7 @@ export function Ip() {
     let list = allStaffIps;
     if (onlyInactiveStaff) list = list.filter(isInactiveStaffIp);
     if (!staffQuery.trim()) return list;
-    return list.filter((ip) => matches(staffQuery, ip.address, ip.network, ip.contact, ip.contact_code, ip.contact_department, ip.note));
+    return list.filter((ip) => matches(staffQuery, ip.address, ip.network, ip.contact, ip.contact_account, ip.contact_code, ip.contact_department, ip.note));
   }, [allStaffIps, onlyInactiveStaff, staffQuery]);
 
   const { sorted: sortedStaffIps, sort: staffSort, toggle: toggleStaffSort } = useSort(
@@ -107,7 +108,7 @@ export function Ip() {
         case "code":
           return ip.contact_code;
         case "contact":
-          return ip.contact;
+          return personLabel(ip.contact_account, ip.contact);
         case "department":
           return ip.contact_department;
         case "note":
@@ -346,7 +347,7 @@ export function Ip() {
                         <td className="mono text-muted">{ip.contact_code || "—"}</td>
                         <td className="font-medium">
                           <span className="inline-flex max-w-full items-center gap-1.5">
-                            <span className="truncate">{ip.contact}</span>
+                            <span className="truncate" title={ip.contact ?? undefined}>{personLabel(ip.contact_account, ip.contact)}</span>
                             {inactive && (
                               <span
                                 className="inline-flex flex-none items-center gap-1 rounded border border-warn/40 bg-[color-mix(in_srgb,var(--color-warn)_14%,var(--color-surface))] px-1.5 py-0.5 text-[11px] font-semibold leading-none text-warn"

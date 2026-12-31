@@ -1,3 +1,4 @@
+import { personDetail } from "../lib/people";
 import { daysUntil } from "../lib/worklist";
 import { expiryDate, expiryIcon, healthIcon } from "../lib/monitor";
 import { AccountDelivery } from "../components/AccountMail";
@@ -371,17 +372,17 @@ export function ProjectDetail() {
                   <div className="grid grid-cols-2 gap-x-4 gap-y-3 pt-1">
                     {(
                       [
-                        ["Owner", project.owner, project.owner_id],
-                        ["PM", project.pm, project.pm_id],
-                        [t("BO hạ tầng", "Infra BO"), project.bo, project.bo_id],
-                        [t("BO ứng dụng", "App BO"), project.app_bo, project.app_bo_id],
-                        [t("Dev dự án", "Project dev"), project.project_dev, project.project_dev_id],
-                        [t("Dev triển khai", "Deployment dev"), project.deploy_dev, project.deploy_dev_id],
+                        ["Owner", project.owner, project.owner_id, project.owner_account],
+                        ["PM", project.pm, project.pm_id, project.pm_account],
+                        [t("BO hạ tầng", "Infra BO"), project.bo, project.bo_id, project.bo_account],
+                        [t("BO ứng dụng", "App BO"), project.app_bo, project.app_bo_id, project.app_bo_account],
+                        [t("Dev dự án", "Project dev"), project.project_dev, project.project_dev_id, project.project_dev_account],
+                        [t("Dev triển khai", "Deployment dev"), project.deploy_dev, project.deploy_dev_id, project.deploy_dev_account],
                       ] as const
-                    ).map(([label, val, contactId]) => (
+                    ).map(([label, val, contactId, account]) => (
                       <div key={label} className="min-w-0">
                         <div className="text-[11px] font-medium text-muted">{label}</div>
-                        <div className="mt-0.5 truncate text-[13px] font-medium text-text"><ProfileHover contactId={contactId} projectId={project.id} name={val || "—"} /></div>
+                        <div className="mt-0.5 truncate text-[13px] font-medium text-text"><ProfileHover contactId={contactId} projectId={project.id} name={val} account={account} /></div>
                       </div>
                     ))}
                   </div>
@@ -411,7 +412,7 @@ export function ProjectDetail() {
                           </span>
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5">
-                              <span className="truncate text-[12.5px] font-medium"><ProfileHover userId={person.id} projectId={project.id} name={person.name} /></span>
+                              <span className="truncate text-[12.5px] font-medium"><ProfileHover userId={person.id} projectId={project.id} name={person.name} account={person.username} /></span>
                               {person.role !== "member" && <span className="tag !text-[11px]">{projectRoles[person.role][0]}</span>}
                             </div>
                             <div className="truncate text-[11px] text-muted">{person.email}</div>
@@ -881,13 +882,13 @@ function Members({ id, selected, onClose }: { id: string; selected: ProjectMembe
                   className="input"
                   type="search"
                   aria-label={t("Tìm người", "Search people")}
-                  placeholder={t("Tên hoặc email", "Name or email")}
+                  placeholder={t("Tên, tài khoản hoặc email", "Name, account, or email")}
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
                 />
                 <div className="max-h-80 overflow-y-auto">
                   {data
-                    .filter((person) => matches(query, person.name, person.email))
+                    .filter((person) => matches(query, person.name, person.username, person.email))
                     .map((person) => {
                       const role = roles.get(person.id);
                       const checked = role !== undefined;
@@ -908,7 +909,7 @@ function Members({ id, selected, onClose }: { id: string; selected: ProjectMembe
                               }}
                             />
                             <span className="truncate font-medium">{person.name}</span>
-                            <span className="truncate text-muted">{person.email}</span>
+                            <span className="truncate text-muted">{personDetail(person.username, person.email)}</span>
                           </label>
                           {checked &&
                             (!locked ? (

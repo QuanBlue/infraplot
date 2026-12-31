@@ -40,6 +40,8 @@ struct Options {
 struct Profile {
     user_id: Option<Uuid>,
     username: Option<String>,
+    #[ts(optional)]
+    account: Option<String>,
     name: String,
     email: String,
     role: Option<Role>,
@@ -156,7 +158,7 @@ async fn profile(
                     let uname = if !c.username.trim().is_empty() {
                         c.username.trim().to_lowercase()
                     } else {
-                        c.name.trim().to_lowercase()
+                        crate::directory::legacy_login_name(&c.name).to_lowercase()
                     };
                     (None, None, Some(uname))
                 }
@@ -170,7 +172,9 @@ async fn profile(
     };
     let account = sqlx::query_as::<_, Account>(
         "SELECT id,username,name,email,role,active,avatar_version FROM users
-         WHERE id=$1 OR lower(email)=lower($2) OR username=$3",
+         WHERE id=$1 OR ($2 <> '' AND lower(email)=lower($2)) OR ($3 <> '' AND username=$3)
+         ORDER BY (id=$1) DESC NULLS LAST, (lower(email)=lower($2)) DESC NULLS LAST, id
+         LIMIT 1",
     )
     .bind(account_id)
     .bind(email)
@@ -249,6 +253,15 @@ async fn profile(
     let mut result = Profile {
         user_id,
         username: user.map(|u| u.username.clone()),
+        account: match (&kind, &contact) {
+            (Target::Contact, Some(c)) => crate::directory::contact_account(
+                c.kind,
+                &c.username,
+                user.map(|u| u.username.as_str()),
+                &c.email,
+            ),
+            _ => user.map(|u| u.username.clone()),
+        },
         role: user.map(|u| u.role),
         active,
         name,

@@ -376,6 +376,10 @@ pub struct IpRow {
     asset: Option<String>,
     contact_id: Option<Uuid>,
     contact: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    #[sqlx(default)]
+    contact_account: Option<String>,
     contact_code: Option<String>,
     contact_department: Option<String>,
     #[serde(default)]
@@ -397,6 +401,15 @@ async fn list(user: User, State(state): State<AppState>) -> ApiResult<Json<Vec<I
     .fetch_all(&state.db)
     .await?;
     let mut rows: Vec<IpRow> = state.cipher.decode_all("ip_addresses", rows)?;
+    let accounts = crate::directory::contact_accounts(
+        &mut *state.db.acquire().await?,
+        &state.cipher,
+        rows.iter().filter_map(|row| row.contact_id).collect(),
+    )
+    .await?;
+    for row in &mut rows {
+        row.contact_account = row.contact_id.and_then(|id| accounts.get(&id)).cloned();
+    }
     rows.sort_by_key(|r| r.network.clone());
     Ok(Json(rows))
 }

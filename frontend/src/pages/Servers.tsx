@@ -1,3 +1,5 @@
+import { personLabel } from "../lib/people";
+import { ProfileHover } from "../components/ProfileCard";
 import { useTableOptions } from "../components/TableOptions";
 import { useTableQuery } from "../lib/tableQuery";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -88,7 +90,7 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
 
   const state = useTableQuery(embedded ? "servers." : "", {
     q: null, env: Object.keys(ENVIRONMENTS), status: Object.keys(statuses),
-  }, ["name", "ip", "vmid", "project", "role", "env", "status", "bandwidth"]);
+  }, ["name", "ip", "vmid", "project", "role", "env", "status", "bandwidth", "owner", "bo"]);
   const filters = state.values;
   const set = (key: keyof typeof filters, value: string) => state.update({ [key]: value });
   const clearFilters = () => state.update({ q: "", env: "", status: "" });
@@ -101,12 +103,12 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
       (!filters.env || server.environment === filters.env) &&
       // Retired servers stay out of the way until someone asks for them.
       (filters.status ? server.status === filters.status : server.status !== "retired" || !!filters.q) &&
-      matches(filters.q, server.name, server.ips, server.elastic_ip, server.vmid, server.role, server.services, server.note),
+      matches(filters.q, server.name, server.ips, server.elastic_ip, server.vmid, server.role, server.services, server.note, server.owner, server.owner_account, server.bo, server.bo_account),
   );
   const group = grouped === "1" && !scope;
   const { sorted, sort, toggle: toggleSort } = useSort(
     found,
-    (server, key: "name" | "ip" | "vmid" | "project" | "role" | "env" | "status" | "bandwidth") => {
+    (server, key: "name" | "ip" | "vmid" | "project" | "role" | "env" | "status" | "bandwidth" | "owner" | "bo") => {
       switch (key) {
         case "name":
           return server.name;
@@ -122,6 +124,9 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
           return server.role;
         case "env":
           return ENVIRONMENTS[server.environment];
+        case "owner":
+        case "bo":
+          return personLabel(server[`${key}_account`], server[key]);
         case "status":
           return statuses[server.status][0];
       }
@@ -187,8 +192,9 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
       vmid: "VMID", ...(!embedded ? { project: t("Dự án", "Project") } : {}),
       role: t("Chức năng", "Role"), services: t("Dịch vụ", "Services"),
     }),
+    owner: "Owner", bo: t("BO hạ tầng", "Infra BO"),
     env: t("Môi trường", "Environment"), status: t("Trạng thái", "Status"),
-  }, state, oldHiddenColumns);
+  }, state, oldHiddenColumns, ["owner", "bo"]);
 
   const liveInScope = inScope.filter((s) => s.status !== "retired");
   const activeCount = liveInScope.filter((s) => s.status === "active").length;
@@ -367,6 +373,8 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
                           {options.show("ip") && <th className={`col-flex ${showGroupCol ? "w-[20%]" : "w-[21%]"}`}>IP / VIP</th>}
                           {options.show("specs") && <th className="hide-mobile w-[14%]">{t("Cấu hình", "Specs")}</th>}
                           {options.show("bandwidth") && <SortTh col="bandwidth" sort={sort} onSort={toggleSort} className="hide-mobile w-[11%]">{t("Băng thông", "Bandwidth")}</SortTh>}
+                          {options.show("owner") && <SortTh col="owner" sort={sort} onSort={toggleSort} className="hide-mobile">{"Owner"}</SortTh>}
+                          {options.show("bo") && <SortTh col="bo" sort={sort} onSort={toggleSort} className="hide-mobile">{t("BO hạ tầng", "Infra BO")}</SortTh>}
                           {options.show("env") && <th className="hide-mobile w-[11%]">{t("Môi trường", "Environment")}</th>}
                           {options.show("group") && showGroupCol && <th className="hide-mobile w-[14%]">{t("Nhóm", "Group")}</th>}
                           {options.show("status") && <th className="w-[15%]">{t("Trạng thái", "Status")}</th>}
@@ -434,6 +442,8 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
                                         {specParts.length ? specParts.join(" · ") : "—"}
                                       </td>}
                                       {options.show("bandwidth") && <td className="hide-mobile text-muted" title={serverBandwidthLabel(server)}>{serverBandwidthLabel(server) || "—"}</td>}
+                                      {options.show("owner") && <td className="hide-mobile"><ProfileHover contactId={server.owner_id} projectId={server.project_id} name={server.owner} account={server.owner_account} /></td>}
+                                      {options.show("bo") && <td className="hide-mobile"><ProfileHover contactId={server.bo_id} projectId={server.project_id} name={server.bo} account={server.bo_account} /></td>}
                                       {options.show("env") && <td className="hide-mobile">
                                         <span className="tag">{ENVIRONMENTS[server.environment]}</span>
                                       </td>}
@@ -494,6 +504,8 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
                       {options.show("project") && <SortTh col="project" sort={sort} onSort={toggleSort} className="col-proj w-[10%]">{t("Dự án", "Project")}</SortTh>}
                       {options.show("role") && <SortTh col="role" sort={sort} onSort={toggleSort} className="col-func w-[8%]">{t("Chức năng", "Role")}</SortTh>}
                       {options.show("services") && <th className="col-flex col-services w-[18%]">{t("Dịch vụ", "Services")}</th>}
+                      {options.show("owner") && <SortTh col="owner" sort={sort} onSort={toggleSort} className="hide-mobile">{"Owner"}</SortTh>}
+                      {options.show("bo") && <SortTh col="bo" sort={sort} onSort={toggleSort} className="hide-mobile">{t("BO hạ tầng", "Infra BO")}</SortTh>}
                       {options.show("env") && <SortTh col="env" sort={sort} onSort={toggleSort} className="col-env w-[10%]">{t("Môi trường", "Env")}</SortTh>}
                       {options.show("status") && <SortTh col="status" sort={sort} onSort={toggleSort} className="w-[122px]">{t("Trạng thái", "Status")}</SortTh>}
                     </tr>
@@ -559,6 +571,8 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
                           {options.show("services") && <td className="col-services">
                             {server.services ? <ServiceTags value={server.services} limit={3} /> : "—"}
                           </td>}
+                          {options.show("owner") && <td className="hide-mobile"><ProfileHover contactId={server.owner_id} projectId={server.project_id} name={server.owner} account={server.owner_account} /></td>}
+                          {options.show("bo") && <td className="hide-mobile"><ProfileHover contactId={server.bo_id} projectId={server.project_id} name={server.bo} account={server.bo_account} /></td>}
                           {options.show("env") && <td className="col-env">
                             <span className="tag">{ENVIRONMENTS[server.environment]}</span>
                           </td>}

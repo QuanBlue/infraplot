@@ -11,7 +11,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use ts_rs::TS;
 use uuid::Uuid;
 
@@ -77,6 +77,9 @@ pub struct Contact {
     #[serde(default)]
     #[ts(optional, as = "Option<String>")]
     pub username: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub account: Option<String>,
     pub name: String,
     pub email: String,
     pub phone: String,
@@ -101,17 +104,28 @@ impl Resource for Contact {
     fn may_edit(user: &User) -> ApiResult<()> {
         may_edit(user)
     }
+    async fn enrich_list(state: &AppState, rows: &mut [Value]) -> ApiResult<()> {
+        let mut db = state.db.acquire().await?;
+        let ids =
+            rows.iter().filter_map(|row| serde_json::from_value(row["id"].clone()).ok()).collect();
+        let accounts = contact_accounts(&mut db, &state.cipher, ids).await?;
+        for row in rows {
+            if let Ok(id) = serde_json::from_value::<Uuid>(row["id"].clone())
+                && let Some(account) = accounts.get(&id)
+            {
+                row["account"] = json!(account);
+            }
+        }
+        Ok(())
+    }
     fn clean(&mut self) -> ApiResult<()> {
+        self.account = None;
         self.employee_code = text("employee_code", &self.employee_code, 0, 40)?;
         self.name = text("name", &self.name, 1, 200)?;
         self.email = text("email", &self.email, 0, 254)?.to_lowercase();
         self.username = text("username", &self.username, 0, 60)?.to_lowercase();
         if self.kind == ContactKind::Team {
             self.username.clear();
-        } else if self.username.is_empty()
-            && let Some(local) = email_local(&self.email)
-        {
-            self.username = local;
         }
         self.phone = text("phone", &self.phone, 0, 50)?;
         self.department = text("department", &self.department, 0, 200)?;
@@ -214,12 +228,123 @@ pub(crate) fn is_full_name(name: &str) -> bool {
     name.split_whitespace().count() >= 2
 }
 
-fn email_local(email: &str) -> Option<String> {
+pub(crate) fn email_local(email: &str) -> Option<String> {
     let (local, domain) = email.trim().split_once('@')?;
     if local.is_empty() || domain.is_empty() {
         return None;
     }
     Some(local.to_ascii_lowercase())
+}
+
+/// The account component of a compact label. Callers fall back to the existing name.
+pub(crate) fn contact_account(
+    kind: ContactKind,
+    username: &str,
+    login: Option<&str>,
+    email: &str,
+) -> Option<String> {
+    if kind == ContactKind::Team {
+        return None;
+    }
+    [Some(username), login]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|value| !value.is_empty())
+        .map(str::to_owned)
+        .or_else(|| email_local(email))
+}
+
+pub(crate) fn legacy_login_name(name: &str) -> &str {
+    let name = name.trim();
+    if is_full_name(name) { "" } else { name }
+}
+
+/// Load only the contacts already referenced by a visible response. Email is decrypted
+/// only when the stored username is absent and never included in the returned map.
+pub(crate) async fn contact_accounts(
+    db: &mut PgConnection,
+    cipher: &Cipher,
+    mut ids: Vec<Uuid>,
+) -> ApiResult<HashMap<Uuid, String>> {
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows: Vec<(Uuid, String, String, String)> = sqlx::query_as(
+        "SELECT id, username, email, name FROM contacts WHERE id = ANY($1) AND kind = 'person'",
+    )
+    .bind(&ids)
+    .fetch_all(&mut *db)
+    .await?;
+    let mut accounts = HashMap::new();
+    let mut pending = Vec::new();
+    let mut emails = HashSet::new();
+    let mut usernames = HashSet::new();
+    for (id, username, email, name) in rows {
+        if let Some(account) = contact_account(ContactKind::Person, &username, None, "") {
+            accounts.insert(id, account);
+            continue;
+        }
+        let email = cipher.decrypt_text(&format!("contacts.email:{id}"), &email)?;
+        let email = email.trim().to_lowercase();
+        let legacy = if email.is_empty() {
+            let name = cipher.decrypt_text(&format!("contacts.name:{id}"), &name)?;
+            legacy_login_name(&name).to_lowercase()
+        } else {
+            String::new()
+        };
+        if !email.is_empty() {
+            emails.insert(email.clone());
+        }
+        if !legacy.is_empty() {
+            usernames.insert(legacy.clone());
+        }
+        pending.push((id, email, legacy));
+    }
+    let mut by_email = HashMap::new();
+    let mut by_username = HashMap::new();
+    if !emails.is_empty() || !usernames.is_empty() {
+        let users: Vec<(String, String)> = sqlx::query_as(
+            "SELECT username, lower(email) FROM users
+             WHERE lower(email) = ANY($1) OR username = ANY($2) ORDER BY id",
+        )
+        .bind(emails.into_iter().collect::<Vec<_>>())
+        .bind(usernames.into_iter().collect::<Vec<_>>())
+        .fetch_all(db)
+        .await?;
+        for (username, email) in users {
+            by_email.entry(email).or_insert_with(|| username.clone());
+            by_username.insert(username.clone(), username);
+        }
+    }
+    for (id, email, legacy) in pending {
+        let login = by_email.get(&email).or_else(|| by_username.get(&legacy));
+        if let Some(account) =
+            contact_account(ContactKind::Person, "", login.map(String::as_str), &email)
+        {
+            accounts.insert(id, account);
+        }
+    }
+    Ok(accounts)
+}
+
+pub(crate) async fn user_accounts(
+    db: &mut PgConnection,
+    mut ids: Vec<Uuid>,
+) -> ApiResult<HashMap<Uuid, String>> {
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows: Vec<(Uuid, String)> =
+        sqlx::query_as("SELECT id, username FROM users WHERE id = ANY($1)")
+            .bind(ids)
+            .fetch_all(db)
+            .await?;
+    Ok(rows.into_iter().collect())
 }
 
 fn resolve_contact_names(

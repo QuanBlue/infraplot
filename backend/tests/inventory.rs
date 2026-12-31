@@ -1562,6 +1562,53 @@ async fn profiles_scope_related_resources(db: PgPool) {
 }
 
 #[sqlx::test]
+async fn project_and_hover_contact_accounts_share_precedence(db: PgPool) {
+    let s = Setup::new(db).await;
+    let (user, _) = s.app.account(&s.admin, "directory-label@example.org", "user").await;
+    sqlx::query("UPDATE users SET username='linked-login' WHERE id=$1::text::uuid")
+        .bind(user)
+        .execute(&s.app.db)
+        .await
+        .unwrap();
+
+    let cases = [
+        ("person", "direct-label", "direct@example.org", "Vũ Hải My", Some("direct-label")),
+        ("person", "", "directory-label@example.org", "Đỗ An Bình", Some("linked-login")),
+        ("person", "", "email-label@example.org", "Phạm Ngọc Ly", Some("email-label")),
+        ("person", "", "", "Bùi Khánh Vy", None),
+        ("team", "team-account", "team@example.org", "North Team", None),
+    ];
+    for (kind, username, email, name, account) in cases {
+        let mut body = contact(name, email);
+        body["kind"] = json!(kind);
+        body["username"] = json!(username);
+        let entry = s.post("/contacts", body).await.expect(StatusCode::CREATED);
+        let contact_id = id(&entry);
+        sqlx::query("UPDATE projects SET owner_id=$1::text::uuid WHERE id=$2::text::uuid")
+            .bind(contact_id)
+            .bind(&s.project)
+            .execute(&s.app.db)
+            .await
+            .unwrap();
+        let rows = s.app.get(&s.admin, "/projects").await.expect(StatusCode::OK);
+        let project = rows.as_array().unwrap().iter().find(|p| p["id"] == s.project).unwrap();
+        assert_eq!(project["owner"], name);
+        assert_eq!(project["owner_account"], json!(account));
+
+        let profile = s
+            .app
+            .get(&s.admin, &format!("/profiles/contact/{contact_id}"))
+            .await
+            .expect(StatusCode::OK);
+        assert_eq!(profile["name"], name);
+        assert_eq!(profile["account"], json!(account));
+        if email == "direct@example.org" || email == "email-label@example.org" {
+            assert!(profile["user_id"].is_null());
+        }
+    }
+}
+
+#[sqlx::test]
 async fn credential_permissions_cannot_be_assigned_to_groups(db: PgPool) {
     let s = Setup::new(db).await;
     let group = s

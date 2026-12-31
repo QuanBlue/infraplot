@@ -1,3 +1,4 @@
+import { contactAccount, personDetail, personLabel } from "../lib/people";
 import { useTableOptions } from "../components/TableOptions";
 import { useTableQuery, useTableTab } from "../lib/tableQuery";
 import { ProfileHover } from "../components/ProfileCard";
@@ -56,7 +57,7 @@ export function Assets() {
       (!type || asset.type === type) &&
       (!department || asset.department === department) &&
       (!status || asset.status === status) &&
-      matches(query, asset.tag, asset.model, asset.serial, asset.holder, asset.location),
+      matches(query, asset.tag, asset.model, asset.serial, asset.holder, asset.holder_account, asset.location),
   );
   const { sorted, sort, toggle: toggleSort } = useSort(
     found,
@@ -69,7 +70,7 @@ export function Assets() {
         case "model":
           return asset.model;
         case "holder":
-          return asset.holder;
+          return personLabel(asset.holder_account, asset.holder);
         case "status":
           return statuses[asset.status][0];
         case "warranty":
@@ -209,7 +210,7 @@ export function Assets() {
                               </th>
                               {options.show("type") && <td>{asset.type}</td>}
                               {options.show("model") && <td title={asset.model}>{asset.model}</td>}
-                              {options.show("holder") && <td>{asset.holder ? <ProfileHover contactId={asset.holder_id} name={asset.holder} /> : <span className="text-muted">{t("Chưa giao", "Unassigned")}</span>}</td>}
+                              {options.show("holder") && <td>{asset.holder ? <ProfileHover contactId={asset.holder_id} name={asset.holder} account={asset.holder_account} /> : <span className="text-muted">{t("Chưa giao", "Unassigned")}</span>}</td>}
                               {options.show("status") && <td>
                                 <AssetStatusLabel status={asset.status} />
                               </td>}
@@ -317,7 +318,7 @@ function AssetPanel({ id, editable, onClose }: { id: string; editable: boolean; 
         <Row label="Serial" mono>
           {asset.serial}
         </Row>
-        <Row label={t("Người giữ", "Holder")}><ProfileHover contactId={asset.holder_id} name={asset.holder} /></Row>
+        <Row label={t("Người giữ", "Holder")}><ProfileHover contactId={asset.holder_id} name={asset.holder} account={asset.holder_account} /></Row>
         <Row label={t("Phòng ban", "Department")}>{asset.department}</Row>
         <Row label={t("Vị trí", "Location")}>{asset.location}</Row>
         <Row label={t("Ngày mua", "Purchase date")}>{date(asset.purchased_on)}</Row>
@@ -353,7 +354,7 @@ function AssetPanel({ id, editable, onClose }: { id: string; editable: boolean; 
         <h3 className="pb-1">{t("Người đã giữ", "Assignment history")}</h3>
         {assignments.map((item) => (
           <div key={item.id} className="border-b border-border py-1.5">
-            <b><ProfileHover contactId={item.contact_id} name={item.contact} /></b>
+            <b><ProfileHover contactId={item.contact_id} name={item.contact} account={item.contact_account} /></b>
             <span className="block text-muted">
               {date(item.assigned_at)}{" "}
               {item.returned_at
@@ -432,7 +433,7 @@ function HandOverDialog({ asset, onClose, onDone }: { asset: AssetRow; onClose: 
           required
           value={contact}
           onChange={setContact}
-          options={(contacts.data ?? []).filter((item) => item.active).map((item) => ({ id: item.id, name: item.name, detail: item.department || item.email }))}
+          options={(contacts.data ?? []).filter((item) => item.active).map((item) => ({ id: item.id, name: item.name, detail: personDetail(contactAccount(item), item.department || item.email) }))}
           hint={t("Nếu người này có tài khoản, họ tự xác nhận đã nhận ở mục Thiết bị của tôi.", "If this person has an account, they can confirm receipt under My devices.")}
         />
         <TextField label={t("Ghi chú", "Note")} name="note" rows={3} placeholder={t("vd: Kèm sạc và túi", "e.g. With charger and bag")} />

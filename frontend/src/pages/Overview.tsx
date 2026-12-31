@@ -60,7 +60,7 @@ export function Overview() {
   const activeProjectCount = scope ? 1 : (projects.data ?? []).filter((project) => !project.archived).length;
   const serversByProject = new Map<string, ServerRow[]>();
   for (const server of live) {
-    if (!matches(query, server.name, server.ips, server.elastic_ip, server.vmid, server.owner, server.project, server.project_name)) continue;
+    if (!matches(query, server.name, server.ips, server.elastic_ip, server.vmid, server.owner, server.owner_account, server.bo, server.bo_account, server.project, server.project_name)) continue;
     const rows = serversByProject.get(server.project_id);
     if (rows) rows.push(server);
     else serversByProject.set(server.project_id, [server]);
@@ -69,7 +69,9 @@ export function Overview() {
   const groups = (projects.data ?? [])
     .filter((project) => !scope || project.id === scope)
     .map((project) => ({ project, servers: serversByProject.get(project.id) ?? [] }))
-    .filter((group) => group.servers.length || (!filtering && !group.project.archived));
+    .filter(({ project, servers }) => servers.length || (!project.archived && (
+      !filtering || (tab === "all" && matches(query, project.owner, project.owner_account))
+    )));
   if (byMissing) {
     const missing = (id: string) => scores.data?.[id]?.missing ?? 0;
     groups.sort((a, b) => missing(b.project.id) - missing(a.project.id));
@@ -229,8 +231,8 @@ export function Overview() {
                                 </Link>
                               </div>
                             </th>
-                            <td className="project-tree-owner truncate text-muted" title={project.owner || undefined}>
-                              <ProfileHover contactId={project.owner_id} projectId={project.id} name={project.owner || "—"} />
+                            <td className="project-tree-owner truncate text-muted">
+                              <ProfileHover contactId={project.owner_id} projectId={project.id} name={project.owner} account={project.owner_account} />
                             </td>
                             <td className="project-tree-total">
                               <div className="project-tree-total-set">
@@ -336,9 +338,9 @@ function ServerLine({ server, last, selected, onPick, onOpen }: {
         <span className="project-tree-compact-label" aria-hidden="true">{t("Môi trường", "Env")}</span>
         <span className="tag">{ENVIRONMENTS[server.environment]}</span>
       </td>
-      <td className="truncate" title={server.owner || undefined}>
+      <td className="truncate">
         <span className="project-tree-compact-label" aria-hidden="true">Owner</span>
-        <ProfileHover contactId={server.owner_id} projectId={server.project_id} name={server.owner} />
+        <ProfileHover contactId={server.owner_id} projectId={server.project_id} name={server.owner} account={server.owner_account} />
       </td>
       <td>
         <span className="project-tree-compact-label" aria-hidden="true">{t("Trạng thái", "Status")}</span>

@@ -1,3 +1,4 @@
+import { contactAccount, personDetail } from "../lib/people";
 import { useTableOptions } from "../components/TableOptions";
 import { useTableQuery, useTableTab } from "../lib/tableQuery";
 import { AccountDelivery, RequestInbox, useInbox } from "../components/AccountMail";
@@ -283,7 +284,7 @@ function AddUserDialog({
     if (!found) return;
     setName(found.name);
     if (found.email) setEmail(found.email);
-    const local = found.username?.trim() || (found.email.includes("@") ? found.email.split("@")[0] ?? "" : "");
+    const local = contactAccount(found);
     if (local) setUsername(local.toLowerCase());
   };
 
@@ -319,7 +320,7 @@ function AddUserDialog({
             options={people.map((c) => ({
               id: c.id,
               name: c.name,
-              detail: [c.username || c.email.split("@")[0], c.email, c.department].filter(Boolean).join(" · "),
+              detail: personDetail(contactAccount(c), c.email, c.department),
             }))}
           />
         )}
@@ -972,7 +973,7 @@ function GroupDialog({ group, onClose }: { group: GroupRow | null; onClose: () =
               .map((account) => (
                 <label key={account.id} className="flex min-w-0 cursor-pointer items-center gap-2 py-1" title={account.email}>
                   <input type="checkbox" checked={members.includes(account.id)} onChange={() => setMembers(toggle(members, account.id))} />
-                  <span className="truncate">{account.name}</span>
+                  <span className="truncate">{[account.name, `@${account.username}`].join(" · ")}</span>
                 </label>
               ))}
           </div>

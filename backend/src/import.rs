@@ -208,6 +208,7 @@ impl Row<'_> {
                 let id = Uuid::now_v7();
                 let email = if name.contains('@') { name.to_lowercase() } else { String::new() };
                 let contact = crate::directory::Contact {
+                    account: None,
                     kind: crate::directory::ContactKind::Person,
                     employee_code: String::new(),
                     username: email.split('@').next().unwrap_or("").to_string(),

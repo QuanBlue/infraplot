@@ -198,6 +198,18 @@
   font-size: 12px;
 }
 
+.project-tree-fact {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--color-text);
+}
+
+.project-tree-fact > span:first-child {
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
 .project-tree-meta > * {
   min-width: 0;
   max-width: 100%;

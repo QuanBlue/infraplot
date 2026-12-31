@@ -9,7 +9,9 @@ export class ApiError extends Error {
   constructor(status: number, body: ErrorBody) {
     super(body.code === "invalid_domain"
       ? tx("Nhập tên miền hợp lệ (vd: api.company.vn) hoặc URL HTTP/HTTPS.", "Enter a valid domain name (e.g. api.company.vn) or HTTP/HTTPS URL.")
-      : body.message);
+      : body.code === "view_only"
+        ? tx("Đang xem bằng tài khoản khác nên không thể thay đổi hay mở dữ liệu bảo mật.", "You are viewing as another account, so nothing can be changed or revealed.")
+        : body.message);
     this.status = status;
     this.code = body.code;
     this.field = body.field;

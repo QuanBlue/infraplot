@@ -750,3 +750,107 @@ async fn account_project_removals_protect_owners_and_bos_per_project(db: PgPool)
         }
     }
 }
+
+#[sqlx::test]
+async fn superadmin_views_the_app_as_another_account(db: PgPool) {
+    let app = App::new(db, TwoFactorPolicy::Optional);
+    let boss = app.admin().await;
+    let shown = app.project(&boss, "SHOWN").await;
+    app.project(&boss, "HIDDEN").await;
+    let (an, an_cookie) = app.account(&boss, "an@example.com", "user").await;
+    let (_, manager) = app.account(&boss, "manager@example.com", "project_admin").await;
+    let projects = json!({ "project_ids": [id(&shown)] });
+    app.call(&boss, "PUT", &format!("/users/{an}/projects"), projects)
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    let me = app.get(&boss, "/auth/me").await.expect(StatusCode::OK);
+    let boss_id = id(&me["user"]).to_owned();
+    assert!(me.get("viewer").is_none());
+
+    let view = json!({ "user_id": an });
+    for cookie in [&an_cookie, &manager] {
+        app.call(cookie, "POST", "/auth/view-as", view.clone())
+            .await
+            .expect_error(StatusCode::FORBIDDEN, "forbidden");
+    }
+    app.call(&boss, "POST", "/auth/view-as", json!({ "user_id": boss_id }))
+        .await
+        .expect(StatusCode::UNPROCESSABLE_ENTITY);
+    app.call(&boss, "POST", "/auth/view-as", json!({ "user_id": uuid::Uuid::nil() }))
+        .await
+        .expect(StatusCode::NOT_FOUND);
+
+    // What the viewed person still has to do does not stop the viewer.
+    sqlx::query("UPDATE users SET must_change_password = true WHERE id = $1::uuid")
+        .bind(&an)
+        .execute(&app.db)
+        .await
+        .unwrap();
+    app.call(&boss, "POST", "/auth/view-as", view.clone()).await.expect(StatusCode::NO_CONTENT);
+    let me = app.get(&boss, "/auth/me").await.expect(StatusCode::OK);
+    assert_eq!(me["user"]["id"], an.as_str());
+    assert_eq!(me["viewer"]["id"], boss_id.as_str());
+    assert_eq!(me["next_step"], Value::Null);
+    assert_eq!(me["permissions"], json!([]));
+    let seen = app.get(&boss, "/projects").await.expect(StatusCode::OK);
+    assert_eq!(seen.as_array().unwrap().len(), 1, "{seen}");
+    app.get(&boss, "/users").await.expect(StatusCode::FORBIDDEN);
+
+    // Nothing can be changed in someone else's name, not even by starting another view.
+    for (method, path, body) in [
+        ("PATCH", "/auth/profile", json!({ "name": "X" })),
+        ("POST", "/auth/password", json!({ "current_password": "a", "new_password": "b" })),
+        ("POST", "/auth/view-as", json!({ "user_id": boss_id })),
+        ("POST", "/projects", json!({ "code": "X", "name": "X", "description": "" })),
+        ("DELETE", "/auth/avatar", Value::Null),
+    ] {
+        app.call(&boss, method, path, body).await.expect_error(StatusCode::FORBIDDEN, "view_only");
+    }
+
+    app.call(&boss, "DELETE", "/auth/view-as", Value::Null).await.expect(StatusCode::NO_CONTENT);
+    let me = app.get(&boss, "/auth/me").await.expect(StatusCode::OK);
+    assert_eq!(me["user"]["id"], boss_id.as_str());
+    let log: Vec<(String, uuid::Uuid)> = sqlx::query_as(
+        "SELECT action, actor_id FROM audit_log WHERE action LIKE '%view_as' ORDER BY id",
+    )
+    .fetch_all(&app.db)
+    .await
+    .unwrap();
+    let names: Vec<_> = log.iter().map(|(action, _)| action.as_str()).collect();
+    assert_eq!(names, ["view_as", "end_view_as"]);
+    assert!(log.iter().all(|(_, actor)| actor.to_string() == boss_id));
+
+    // Locking the viewed account ends the view, and a locked account cannot be viewed.
+    app.call(&boss, "POST", "/auth/view-as", view.clone()).await.expect(StatusCode::NO_CONTENT);
+    sqlx::query("UPDATE users SET active = false WHERE id = $1::uuid")
+        .bind(&an)
+        .execute(&app.db)
+        .await
+        .unwrap();
+    let me = app.get(&boss, "/auth/me").await.expect(StatusCode::OK);
+    assert_eq!(me["user"]["id"], boss_id.as_str());
+    app.call(&boss, "POST", "/auth/view-as", view.clone())
+        .await
+        .expect(StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Losing the role ends it too, and signing out works during a view.
+    sqlx::query("UPDATE users SET active = true WHERE id = $1::uuid")
+        .bind(&an)
+        .execute(&app.db)
+        .await
+        .unwrap();
+    app.call(&boss, "POST", "/auth/view-as", view.clone()).await.expect(StatusCode::NO_CONTENT);
+    for role in ["user", "superadmin"] {
+        sqlx::query("UPDATE users SET role = $1 WHERE id = $2::uuid")
+            .bind(role)
+            .bind(&boss_id)
+            .execute(&app.db)
+            .await
+            .unwrap();
+        let me = app.get(&boss, "/auth/me").await.expect(StatusCode::OK);
+        assert_eq!(me["user"]["id"], boss_id.as_str());
+    }
+    app.call(&boss, "POST", "/auth/view-as", view).await.expect(StatusCode::NO_CONTENT);
+    app.call(&boss, "POST", "/auth/logout", Value::Null).await.expect(StatusCode::NO_CONTENT);
+    app.get(&boss, "/auth/me").await.expect(StatusCode::UNAUTHORIZED);
+}

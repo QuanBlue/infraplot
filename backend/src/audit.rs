@@ -38,8 +38,13 @@ pub async fn record(
     action: &str,
     entity: &str,
     entity_id: impl ToString,
-    detail: Value,
+    mut detail: Value,
 ) -> ApiResult<()> {
+    // Someone viewing the app as another account answers for what they do themselves.
+    let viewer = actor.and_then(|user| user.viewer.as_ref());
+    if let (Some(_), Some(user), Some(detail)) = (viewer, actor, detail.as_object_mut()) {
+        detail.insert("view_as".into(), user.email.clone().into());
+    }
     let id: i64 = sqlx::query_scalar("SELECT nextval(pg_get_serial_sequence('audit_log','id'))")
         .fetch_one(&mut *db)
         .await?;
@@ -47,10 +52,10 @@ pub async fn record(
         "INSERT INTO audit_log (id, actor_id, actor_email, action, entity, entity_id, detail)
          OVERRIDING SYSTEM VALUE VALUES ($7,$1, $2, $3, $4, $5, $6)",
     )
-    .bind(actor.map(|user| user.id))
+    .bind(actor.map(|user| viewer.map_or(user.id, |viewer| viewer.id)))
     .bind(cipher.encrypt_text(
         &format!("audit_log.actor_email:{id}"),
-        actor.map_or("system", |user| &user.email),
+        actor.map_or("system", |user| viewer.map_or(&user.email, |viewer| &viewer.email)),
     )?)
     .bind(action)
     .bind(entity)

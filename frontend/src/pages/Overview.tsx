@@ -87,7 +87,7 @@ export function Overview() {
   return (
     <>
       <div className="overview flex min-w-0 flex-[1_1_0] flex-col gap-3">
-        <section className="proj-stats flex-none" aria-label={t("Tổng quan", "Overview")}>
+        <section className="proj-stats proj-stats--brand flex-none" aria-label={t("Tổng quan", "Overview")}>
           <WorkList scope={scope} servers={servers.data} projects={projects.data} />
           <div className="proj-stat">
             <div className="proj-stat__head">

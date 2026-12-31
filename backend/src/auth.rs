@@ -4,7 +4,7 @@ use axum::{
     Json, Router,
     body::Bytes,
     extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, Path, Query, State},
-    http::{HeaderMap, StatusCode, header, request::Parts},
+    http::{HeaderMap, Method, StatusCode, header, request::Parts},
     response::{AppendHeaders, IntoResponse, IntoResponseParts},
     routing::{delete, get, post, put},
 };
@@ -31,6 +31,7 @@ pub fn routes() -> Router<AppState> {
         .route("/auth/login", post(login))
         .route("/auth/logout", post(logout))
         .route("/auth/me", get(me))
+        .route("/auth/view-as", post(start_view_as).delete(end_view_as))
         .route("/auth/profile", axum::routing::patch(update_profile))
         .route("/auth/password", post(change_password))
         .route("/auth/sessions", get(sessions))
@@ -179,6 +180,19 @@ pub struct User {
     pub owner_projects: Vec<Uuid>,
     #[serde(skip)]
     pub bo_projects: Vec<Uuid>,
+    /// The superadmin who is looking at the app as this user, if any.
+    #[serde(skip)]
+    #[sqlx(skip)]
+    pub viewer: Option<Viewer>,
+}
+
+/// The person behind a session that shows the app as someone else.
+#[derive(Clone, Debug, Serialize, TS)]
+#[ts(export, export_to = "types.ts")]
+pub struct Viewer {
+    pub id: Uuid,
+    pub name: String,
+    pub email: String,
 }
 
 impl User {
@@ -355,6 +369,7 @@ impl PendingUser {
         let bo_projects = self.user.bo_projects.clone();
         Me {
             next_step: self.next_step(state.require_two_factor),
+            viewer: self.user.viewer.clone(),
             user: self.user,
             permissions,
             owner_projects,
@@ -370,6 +385,9 @@ impl PendingUser {
         };
         if !self.verified {
             Some(NextStep::EnterCode)
+        } else if self.user.viewer.is_some() {
+            // What the viewed person still has to do is not the viewer's to do.
+            None
         } else if self.user.must_change_password {
             Some(NextStep::ChangePassword)
         } else if required && !self.user.two_factor {
@@ -387,7 +405,19 @@ impl FromRequestParts<AppState> for PendingUser {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> ApiResult<Self> {
-        let token = session_token(&parts.headers, state).ok_or(ApiError::Unauthenticated)?;
+        let session = Self::load(&parts.headers, state).await?;
+        // Every session route goes through here, so nothing can be changed in someone's name.
+        if session.user.viewer.is_some() && !matches!(parts.method, Method::GET | Method::HEAD) {
+            return Err(ApiError::ViewOnly);
+        }
+        Ok(session)
+    }
+}
+
+impl PendingUser {
+    /// Reads the session without the view-only check. Only for ending a view or a session.
+    async fn load(headers: &HeaderMap, state: &AppState) -> ApiResult<Self> {
+        let token = session_token(headers, state).ok_or(ApiError::Unauthenticated)?;
         let token_hash = Sha256::digest(token.as_bytes()).to_vec();
         #[derive(sqlx::FromRow)]
         struct Row {
@@ -395,11 +425,18 @@ impl FromRequestParts<AppState> for PendingUser {
             user: User,
             verified: bool,
             refresh_last_seen: bool,
+            view_ended: bool,
+            viewer_id: Option<Uuid>,
+            viewer_name: String,
+            viewer_email: String,
         }
-        let Row { mut user, verified, refresh_last_seen } = sqlx::query_as(
+        let row: Row = sqlx::query_as(
             "SELECT u.id, u.username, u.email, u.name, u.role, u.must_change_password,
                     u.totp_secret IS NOT NULL AS two_factor, u.receive_emails, u.avatar_version, s.verified,
                     s.last_seen_at < now() - interval '5 minutes' AS refresh_last_seen,
+                    s.view_as IS NOT NULL AND v.id IS NULL AS view_ended,
+                    CASE WHEN v.id IS NOT NULL THEN a.id END AS viewer_id,
+                    a.name AS viewer_name, a.email AS viewer_email,
                     ARRAY(SELECT DISTINCT unnest(g.permissions) FROM permission_groups g
                           JOIN permission_group_members m ON m.group_id = g.id
                           WHERE m.user_id = u.id) AS granted,
@@ -409,16 +446,30 @@ impl FromRequestParts<AppState> for PendingUser {
                     ARRAY(SELECT pm.project_id FROM project_members pm
                           JOIN projects p ON p.id = pm.project_id
                           WHERE pm.user_id = u.id AND pm.role IN ('infra_bo', 'app_bo') AND p.deleted_at IS NULL) AS bo_projects
-             FROM sessions s JOIN users u ON u.id = s.user_id
-             WHERE s.token_hash = $1 AND u.active
+             FROM sessions s JOIN users a ON a.id = s.user_id
+             -- The view ends by itself once either account no longer qualifies.
+             LEFT JOIN users v ON v.id = s.view_as AND v.active AND a.role = 'superadmin'
+             JOIN users u ON u.id = coalesce(v.id, a.id)
+             WHERE s.token_hash = $1 AND a.active
                AND s.expires_at > now() AND s.last_seen_at > now() - interval '8 hours'",
         )
         .bind(&token_hash)
         .fetch_optional(&state.db)
         .await?
         .ok_or(ApiError::Unauthenticated)?;
-
+        let Row { mut user, verified, refresh_last_seen, .. } = row;
         user.name = state.cipher.decrypt_text(&format!("users.name:{}", user.id), &user.name)?;
+        if let Some(id) = row.viewer_id {
+            let name = state.cipher.decrypt_text(&format!("users.name:{id}"), &row.viewer_name)?;
+            user.viewer = Some(Viewer { id, name, email: row.viewer_email });
+        }
+        if row.view_ended {
+            // For good: unlocking the account later must not bring the view back.
+            sqlx::query("UPDATE sessions SET view_as = NULL WHERE token_hash = $1")
+                .bind(&token_hash)
+                .execute(&state.db)
+                .await?;
+        }
         if refresh_last_seen {
             // Concurrent requests for the same session can all see the old value.
             sqlx::query(
@@ -608,6 +659,10 @@ pub struct Me {
     permissions: Vec<Permission>,
     owner_projects: Vec<Uuid>,
     bo_projects: Vec<Uuid>,
+    /// Set while a superadmin looks at the app as `user`. Nothing can be changed then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    viewer: Option<Viewer>,
 }
 
 #[derive(Deserialize)]
@@ -708,15 +763,71 @@ async fn login(
     Ok((set_cookie(&state, &token, 7 * 24 * 60 * 60), Json(session.into_me(&state))))
 }
 
-async fn logout(
-    State(state): State<AppState>,
-    session: PendingUser,
-) -> ApiResult<impl IntoResponse> {
+async fn logout(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<impl IntoResponse> {
+    let session = PendingUser::load(&headers, &state).await?;
     sqlx::query("DELETE FROM sessions WHERE token_hash = $1")
         .bind(session.token_hash)
         .execute(&state.db)
         .await?;
     Ok((StatusCode::NO_CONTENT, set_cookie(&state, "", 0), ()))
+}
+
+#[derive(Deserialize)]
+struct ViewAs {
+    user_id: Uuid,
+}
+
+/// Shows the app exactly as another account sees it, without being able to change anything.
+async fn start_view_as(
+    user: User,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Body(input): Body<ViewAs>,
+) -> ApiResult<StatusCode> {
+    user.require_super_admin()?;
+    let token = session_token(&headers, &state).ok_or(ApiError::Unauthenticated)?;
+    if input.user_id == user.id {
+        return Err(ApiError::invalid("user_id", "Đây là tài khoản của bạn."));
+    }
+    let mut tx = state.db.begin().await?;
+    let (active, email): (bool, String) =
+        sqlx::query_as("SELECT active, email FROM users WHERE id = $1 FOR SHARE")
+            .bind(input.user_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    if !active {
+        return Err(ApiError::invalid("user_id", "Tài khoản này đang bị khóa."));
+    }
+    sqlx::query("UPDATE sessions SET view_as = $1 WHERE token_hash = $2 AND user_id = $3")
+        .bind(input.user_id)
+        .bind(Sha256::digest(token.as_bytes()).to_vec())
+        .bind(user.id)
+        .execute(&mut *tx)
+        .await?;
+    let detail = json!({ "email": email });
+    audit::record(&state.cipher, &mut tx, Some(&user), "view_as", "user", input.user_id, detail)
+        .await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn end_view_as(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<StatusCode> {
+    let PendingUser { user, token_hash, .. } = PendingUser::load(&headers, &state).await?;
+    let mut tx = state.db.begin().await?;
+    let ended = sqlx::query(
+        "UPDATE sessions SET view_as = NULL WHERE token_hash = $1 AND view_as IS NOT NULL",
+    )
+    .bind(token_hash)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    if ended > 0 && user.viewer.is_some() {
+        let detail = json!({ "email": user.email });
+        audit::record(&state.cipher, &mut tx, Some(&user), "end_view_as", "user", user.id, detail)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn me(State(state): State<AppState>, session: PendingUser) -> Json<Me> {

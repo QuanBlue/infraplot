@@ -287,7 +287,11 @@ export type MapVersion = { version: number, saved_by: string, saved_at: string, 
 
 export type MapView = { map: MapSummary, data: MapData, servers: Array<MapServer>, };
 
-export type Me = { user: User, next_step: NextStep | null, permissions: Array<Permission>, owner_projects: Array<string>, bo_projects: Array<string>, };
+export type Me = { user: User, next_step: NextStep | null, permissions: Array<Permission>, owner_projects: Array<string>, bo_projects: Array<string>, 
+/**
+ * Set while a superadmin looks at the app as `user`. Nothing can be changed then.
+ */
+viewer?: Viewer, };
 
 export type MemberEntry = { user_id: string, role: ProjectRole, };
 
@@ -587,6 +591,11 @@ receive_emails: boolean,
  * Incremented whenever the avatar changes, for cache busting (0 = no avatar).
  */
 avatar_version: number, };
+
+/**
+ * The person behind a session that shows the app as someone else.
+ */
+export type Viewer = { id: string, name: string, email: string, };
 
 export type VpcInput = { name: string, provider: string, region: string, vpc_id: string, cidr: string, subnets: string, note: string, };
 

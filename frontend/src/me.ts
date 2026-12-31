@@ -32,6 +32,8 @@ export function useMe() {
   };
   return {
     user: me.user,
+    /** The superadmin looking at the app as `user`, if any. */
+    viewer: me.viewer,
     isSuperAdmin: me.user.role === "superadmin",
     isAdmin: me.user.role !== "user",
     ownerProjects,

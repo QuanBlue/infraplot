@@ -23,6 +23,8 @@ pub enum ApiError {
     PasswordChangeRequired,
     #[error("Bạn không có quyền thực hiện thao tác này.")]
     Forbidden,
+    #[error("Đang xem bằng tài khoản khác nên không thể thay đổi hay mở dữ liệu bảo mật.")]
+    ViewOnly,
     #[error("Không tìm thấy dữ liệu.")]
     NotFound,
     #[error("Thao tác không được hỗ trợ.")]
@@ -77,6 +79,7 @@ impl IntoResponse for ApiError {
                 (StatusCode::FORBIDDEN, "password_change_required", None)
             }
             Self::Forbidden => (StatusCode::FORBIDDEN, "forbidden", None),
+            Self::ViewOnly => (StatusCode::FORBIDDEN, "view_only", None),
             Self::NotFound => (StatusCode::NOT_FOUND, "not_found", None),
             Self::MethodNotAllowed => (StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed", None),
             Self::Stale => (StatusCode::CONFLICT, "stale", None),

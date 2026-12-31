@@ -13,6 +13,7 @@ import { Icon } from "../components/Icon";
 import { Picker } from "../components/Picker";
 import { SearchInput } from "../components/SearchInput";
 import { toast } from "../components/toast";
+import { startViewAs } from "../components/ViewAs";
 import { ActionButton, Button, Dialog, Empty, ErrorMessage, Field, Form, Loaded, Pagination, Panel, PreserveEditor, QuickPanel, Row, SelectField, SortTh, Status, Tabs, usePagination, useSort, useUnsavedGuard } from "../components/ui";
 import { ago, date, dateTime, matches } from "../lib/format";
 import { useI18n, useT } from "../lib/i18n";
@@ -814,6 +815,13 @@ function AccountPanel({
               <Row label={t("Đăng nhập cuối", "Last sign-in")}>{account.last_login_at ? dateTime(account.last_login_at) : t("Chưa có", "Never")}</Row>
             </div>
             {!confirmAction && <ErrorMessage error={actionError} />}
+            {!me && isSuperAdmin && account.active && (
+              <Button disabled={acting} onClick={() => void runAccountAction(() => startViewAs(account.id))}
+                title={t("Xem ứng dụng đúng như người này thấy, không sửa được gì", "See the app exactly as this person does, without changing anything")}>
+                <Icon name="eye" size={14} />
+                {t("Xem bằng tài khoản này", "View as this account")}
+              </Button>
+            )}
             {!me && manages && (
               <>
                 <section className="flex flex-col gap-2.5 border-t border-border pt-3.5">

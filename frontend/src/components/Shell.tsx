@@ -11,6 +11,7 @@ import { useMe } from "../me";
 import { CommandPalette, type PalettePage } from "./CommandPalette";
 import { Icon, type IconName, Logo } from "./Icon";
 import { Toaster } from "./toast";
+import { endViewAs, ViewAsBanner, ViewAsDialog } from "./ViewAs";
 import { IconButton, Popover, TopbarBreadcrumb, useTopbarCrumbs } from "./ui";
 
 type Item = [path: string, name: string, short: string, icon: IconName];
@@ -270,6 +271,7 @@ export function Shell() {
       </a>
       <Sidebar open={wide} onOpen={(open) => setSide(open ? "1" : "0")} />
       <div className="shell-main">
+        <ViewAsBanner />
         <header className="topbar">
           <div className="topbar-left">
             {fallbackCrumbs.length > 0 && <TopbarBreadcrumb items={fallbackCrumbs} />}
@@ -469,8 +471,9 @@ function initials(name: string) {
 
 function UserMenu() {
   const { lang, setLang, t } = useI18n();
-  const { user } = useMe();
+  const { user, viewer, isSuperAdmin } = useMe();
   const [open, setOpen] = useState(false);
+  const [choosing, setChoosing] = useState(false);
   const dark = useDark();
   return (
     <div className="relative w-full">
@@ -529,12 +532,24 @@ function UserMenu() {
               </button>
             </div>
           </div>
+          {viewer ? (
+            <button type="button" className="user-popover__item" onClick={() => void endViewAs()}>
+              <Icon name="eye" size={16} />
+              <span>{t("Trở về tài khoản của tôi", "Back to my account")}</span>
+            </button>
+          ) : isSuperAdmin && (
+            <button type="button" className="user-popover__item" aria-haspopup="dialog" onClick={() => { setOpen(false); setChoosing(true); }}>
+              <Icon name="eye" size={16} />
+              <span>{t("Xem bằng tài khoản khác", "View as another account")}</span>
+            </button>
+          )}
           <button type="button" className="user-popover__item" onClick={signOut}>
             <Icon name="logout" size={16} />
             <span>{t("Đăng xuất", "Sign out")}</span>
           </button>
         </div>
       </Popover>
+      {choosing && <ViewAsDialog onClose={() => setChoosing(false)} />}
     </div>
   );
 }

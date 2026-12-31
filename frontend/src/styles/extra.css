@@ -3063,12 +3063,63 @@
   .proj-stat__metrics > button:is(:hover, :focus-visible) :is(.proj-stat__val, .proj-stat__sub) {
     color: var(--color-accent);
   }
+  .view-as-banner {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 16px;
+    font-size: 13px;
+    color: #1f1300;
+    background: #fbbf24;
+  }
+  .app .view-as-banner .btn {
+    flex: none;
+    border-color: rgba(31, 19, 0, 0.3);
+    color: #1f1300;
+    background: #ffffff;
+  }
+  .view-as-list {
+    max-height: 340px;
+    overflow-y: auto;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+  }
+  .view-as-list li + li {
+    border-top: 1px solid var(--color-border);
+  }
+  .view-as-list button {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 9px 12px;
+    text-align: left;
+    cursor: pointer;
+    outline-offset: -2px;
+  }
+  .view-as-list button:is(:hover, :focus-visible) {
+    background: var(--color-subtle);
+  }
   .proj-stats--brand .proj-stat {
+    --color-text: #ffffff;
+    --color-text-muted: rgba(255, 255, 255, 0.74);
+    --color-border: rgba(255, 255, 255, 0.2);
+    --color-subtle: rgba(255, 255, 255, 0.14);
+    --color-error: #fda4af;
+    --color-warn: #fbbf24;
+    --color-ok: #4ade80;
     background: color-mix(in srgb, var(--color-accent) 32%, #151722);
     color: #ffffff;
   }
   .theme-dark .proj-stats--brand .proj-stat {
     background: color-mix(in srgb, var(--color-accent) 14%, #161923);
+  }
+  .proj-stats--brand .proj-stat__metrics > button:is(:hover, :focus-visible) {
+    background: rgba(255, 255, 255, 0.1);
+  }
+  .proj-stats--brand .proj-stat__metrics > button:is(:hover, :focus-visible) .proj-stat__sub {
+    color: #ffffff;
   }
   .proj-stats--brand .proj-stat__head {
     color: rgba(255, 255, 255, 0.78);

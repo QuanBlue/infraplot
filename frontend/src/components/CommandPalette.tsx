@@ -168,7 +168,7 @@ export function Highlight({ text, words }: { text: string; words: string[] }): R
     let end = i + 1;
     while (end < folded.length && marked[end] === marked[i]) end++;
     const part = text.slice(parts.length ? from[i] : 0, from[end]);
-    parts.push(marked[i] ? <mark key={i} className="rounded-[2px] bg-accent-soft text-accent">{part}</mark> : part);
+    parts.push(marked[i] ? <mark key={i} className="rounded-sm bg-accent-soft text-accent">{part}</mark> : part);
     i = end;
   }
   return parts;

@@ -248,7 +248,6 @@ export function Overview() {
                                     {project.code}
                                   </span>
                                   {project.category && <span className="tag hide-mobile !text-[11px]">{project.category}</span>}
-                                  <span className="hide-mobile flex-1" />
                                   <Link
                                     to={`/projects/${project.id}?missing=1`}
                                     className="flex-none text-inherit no-underline"

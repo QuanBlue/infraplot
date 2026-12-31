@@ -578,7 +578,7 @@ function Editor({ view }: { view: MapView }) {
             <section className="flex-none">
               <button
                 type="button"
-                className="sticky -top-2.5 z-10 flex w-full bg-surface items-center gap-1.5 rounded-[6px] px-2 py-1.5 text-left text-[11.5px] font-semibold text-muted hover:bg-hover hover:text-text"
+                className="sticky -top-2.5 z-10 flex w-full bg-surface items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-[11.5px] font-semibold text-muted hover:bg-hover hover:text-text"
                 aria-expanded={openServers}
                 onClick={() => setOpenServers(!openServers)}
               >
@@ -627,7 +627,7 @@ function Editor({ view }: { view: MapView }) {
             <section className="flex-none">
               <button
                 type="button"
-                className="sticky -top-2.5 z-10 flex w-full bg-surface items-center gap-1.5 rounded-[6px] px-2 py-1.5 text-left text-[11.5px] font-semibold text-muted hover:bg-hover hover:text-text"
+                className="sticky -top-2.5 z-10 flex w-full bg-surface items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-[11.5px] font-semibold text-muted hover:bg-hover hover:text-text"
                 aria-expanded={openBlocks}
                 onClick={() => setOpenBlocks(!openBlocks)}
               >

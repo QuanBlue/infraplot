@@ -531,7 +531,7 @@ function Editor({ id, source, initial }: { id?: string; source?: ReturnType<type
       {/* Server context hero header */}
       <header className="proj-head-card">
         <div className="proj-head-card__top items-center">
-          <div className="proj-hero-icon flex h-12 w-12 flex-none items-center justify-center rounded-[11px] border">
+          <div className="proj-hero-icon flex h-12 w-12 flex-none items-center justify-center rounded-lg border">
             <Icon name={roleIcon} size={22} />
           </div>
 
@@ -1112,7 +1112,7 @@ function Editor({ id, source, initial }: { id?: string; source?: ReturnType<type
             )}
           </FormError>
           </div>
-          <div className="cluster sticky bottom-0 -mx-4 -mb-4 mt-auto rounded-b-[11px] border-t border-border bg-surface px-4 py-3">
+          <div className="cluster sticky bottom-0 -mx-4 -mb-4 mt-auto border-t border-border bg-surface px-4 py-3">
             {sourceChanged && <span role="alert">{t("Server đã chuyển dự án. Hãy tải lại trang.", "This server changed projects. Reload the page.")}</span>}
             {needsAccess && !sourceChanged && (accessFailed ? (
               <Button onClick={() => setAccessFailed(false)}>{t("Tải lại cách truy cập", "Retry loading access instructions")}</Button>

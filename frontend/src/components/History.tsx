@@ -49,7 +49,7 @@ export function ActionBadge({ action, lang }: { action: string; lang: Lang }) {
   const text = label.charAt(0).toUpperCase() + label.slice(1);
   const tone = actionTone(action);
   return (
-    <span className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[11px] font-semibold leading-tight whitespace-nowrap ${TONE_BADGE[tone]}`}>
+    <span className={`inline-flex items-center rounded-sm border px-1.5 py-0.5 text-[11px] font-semibold leading-tight whitespace-nowrap ${TONE_BADGE[tone]}`}>
       {text}
     </span>
   );

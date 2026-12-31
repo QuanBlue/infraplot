@@ -270,7 +270,7 @@ export function ProjectCloudNetwork({ project, editable }: { project: ProjectRow
               return (
                 <div
                   key={vpc.id}
-                  className={`overflow-hidden rounded-[10px] border transition-colors ${expanded ? "border-border-strong bg-surface" : "border-border bg-surface hover:border-border-strong"}`}
+                  className={`overflow-hidden rounded-lg border transition-colors ${expanded ? "border-border-strong bg-surface" : "border-border bg-surface hover:border-border-strong"}`}
                 >
                   <div
                     role="button"
@@ -337,7 +337,7 @@ export function ProjectCloudNetwork({ project, editable }: { project: ProjectRow
 
                     {/* Col 4: Subnets count */}
                     <div className="flex items-center">
-                      <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-subtle px-2 py-0.5 text-[12px] text-muted tabular-nums">
+                      <span className="inline-flex items-center gap-1.5 rounded-sm border border-border bg-subtle px-2 py-0.5 text-[12px] text-muted tabular-nums">
                         <span>{t("Subnet", "Subnets")}</span>
                         <b className="mono text-text">{subnetCount}</b>
                       </span>
@@ -578,7 +578,7 @@ export function ProjectCloudNetwork({ project, editable }: { project: ProjectRow
               return (
                 <div
                   key={sg.id}
-                  className={`overflow-hidden rounded-[10px] border transition-colors ${expanded ? "border-border-strong bg-surface" : "border-border bg-surface hover:border-border-strong"}`}
+                  className={`overflow-hidden rounded-lg border transition-colors ${expanded ? "border-border-strong bg-surface" : "border-border bg-surface hover:border-border-strong"}`}
                 >
                   <div
                     role="button"
@@ -1515,7 +1515,7 @@ function SecurityGroupRulesTable({
                 }`}
               >
                 <span
-                  className={`h-1 w-10 rounded-full transition-colors ${
+                  className={`h-1 w-10 rounded-sm transition-colors ${
                     draggingHeight ? "bg-accent" : "bg-border-strong group-hover:bg-accent/70"
                   }`}
                 />
@@ -1663,7 +1663,7 @@ export function SgServersBadge({ servers }: { servers: ServerRow[] }) {
               width: 280,
               zIndex: 80,
             }}
-            className="overflow-hidden rounded-[10px] border border-border-strong bg-surface shadow-lg"
+            className="overflow-hidden rounded-lg border border-border-strong bg-surface shadow-lg"
           >
             <div className="flex items-center justify-between border-b border-border bg-subtle px-3 py-2">
               <span className="text-[11px] font-semibold uppercase tracking-wide text-muted">

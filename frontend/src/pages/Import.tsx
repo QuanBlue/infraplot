@@ -161,7 +161,7 @@ export function Import() {
         )}
       </p>
       <label
-        className={`flex min-h-32 cursor-pointer flex-col items-center justify-center gap-1.5 rounded-[4px] border border-dashed p-6 text-center transition-colors focus-within:outline-2 focus-within:outline-accent ${
+        className={`flex min-h-32 cursor-pointer flex-col items-center justify-center gap-1.5 rounded-md border border-dashed p-6 text-center transition-colors focus-within:outline-2 focus-within:outline-accent ${
           over ? "border-accent bg-accent-soft" : "border-border-strong"
         }`}
         onDragOver={(event) => {
@@ -249,9 +249,9 @@ export function Import() {
           )}
         </section>
       )}
-      <details open className="rounded-[9px] border border-border bg-subtle px-4 py-3">
+      <details open className="rounded-lg border border-border bg-subtle px-4 py-3">
         <summary className="cursor-pointer font-medium">{t("Các cột trong file", "File columns")}</summary>
-        <div className="table-scroll !flex-none mt-3 max-h-[340px] rounded-[8px] border border-border bg-surface">
+        <div className="table-scroll !flex-none mt-3 max-h-[340px] rounded-lg border border-border bg-surface">
           <table className="table table--wrap">
             <thead>
               <tr>

@@ -292,9 +292,9 @@ function MonitorForm({ item, m, canFiles, path, onSaved }: {
 
   return <form className="grid min-w-0 gap-3 rounded-lg border border-border p-3" onSubmit={e => { e.preventDefault(); void run(e.currentTarget, "save"); }}>
     {locked ? <p className="text-muted">{t("Bạn không có quyền xem tài khoản đăng nhập nên chỉ đổi được chu kỳ và số lần lỗi.", "You may not see the sign-in account, so you can only change the interval and the failure count.")}</p> : <>
-      <div role="radiogroup" aria-label={t("Kiểu kiểm tra", "Check type")} className="grid grid-cols-3 gap-1 rounded-[10px] bg-subtle p-1">
+      <div role="radiogroup" aria-label={t("Kiểu kiểm tra", "Check type")} className="grid grid-cols-3 gap-1 rounded-lg bg-subtle p-1">
         {types.map(([value, label]) => <label key={value}
-          className="relative flex min-h-8 cursor-pointer items-center justify-center rounded-lg border border-transparent px-1 text-center font-medium text-muted hover:text-text has-[:checked]:border-border has-[:checked]:bg-surface has-[:checked]:text-text has-[:checked]:shadow-sm has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent">
+          className="relative flex min-h-8 cursor-pointer items-center justify-center rounded-md border border-transparent px-1 text-center font-medium text-muted hover:text-text has-[:checked]:border-border has-[:checked]:bg-surface has-[:checked]:text-text has-[:checked]:shadow-sm has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent">
           <input type="radio" name="check_type" value={value} checked={type === value} disabled={value === "login" && !canFiles} onChange={() => { setType(value); setTried(null); }} className="sr-only" />
           {label}
         </label>)}

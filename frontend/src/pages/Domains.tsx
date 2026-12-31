@@ -374,7 +374,7 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
                           {options.show("proxied") && (
                             <td>
                               <span
-                                className={`tag gap-1 rounded-full ${item.proxied ? "border-warn/35 bg-warn/12 font-medium text-warn" : "text-muted"}`}
+                                className={`tag gap-1 ${item.proxied ? "border-warn/35 bg-warn/12 font-medium text-warn" : "text-muted"}`}
                                 title={item.proxied ? t("Đi qua Proxy (Cloudflare / CDN)", "Proxied (Cloudflare / CDN)") : t("Chỉ phân giải DNS (không qua Proxy)", "DNS only (direct)")}
                               >
                                 <Icon name={item.proxied ? "cloud" : "globe"} size={12} />
@@ -386,7 +386,7 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
                             <td>
                               {item.zero_trust && isCloudflareDomain(item) ? (
                                 <span
-                                  className="tag gap-1 rounded-full border-accent/25 bg-accent-soft font-medium text-accent"
+                                  className="tag gap-1 border-accent/25 bg-accent-soft font-medium text-accent"
                                   title="Cloudflare Zero Trust"
                                 >
                                   <Icon name="shield" size={12} />
@@ -560,7 +560,7 @@ export function DomainDetailPanel({
         </Row>
         {item.kind === "domain" && (
           <Row label="Proxy">
-            <span className={`tag gap-1 rounded-full ${item.proxied ? "border-warn/35 bg-warn/12 font-medium text-warn" : "text-muted"}`}>
+            <span className={`tag gap-1 ${item.proxied ? "border-warn/35 bg-warn/12 font-medium text-warn" : "text-muted"}`}>
               <Icon name={item.proxied ? "cloud" : "globe"} size={12} />
               {proxyLabel(item.proxied)}
             </span>
@@ -729,7 +729,7 @@ function FilePicker({ label, hint, input }: { label: string; hint: string; input
     <div className="form-field">
       <span className="form-label">{label}</span>
       <label
-        className={`relative flex min-h-[76px] cursor-pointer items-center gap-3 rounded-lg border border-dashed px-3.5 py-3 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent ${over ? "border-accent bg-accent-soft" : "border-border-strong bg-subtle hover:border-accent"}`}
+        className={`relative flex min-h-[76px] cursor-pointer items-center gap-3 rounded-md border border-dashed px-3.5 py-3 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent ${over ? "border-accent bg-accent-soft" : "border-border-strong bg-subtle hover:border-accent"}`}
         onDragOver={(event) => {
           event.preventDefault();
           setOver(true);
@@ -866,7 +866,7 @@ export function DomainDialog({
           onClose();
         }}
       >
-        <div role="radiogroup" aria-label={t("Loại", "Type")} className="grid grid-cols-3 gap-1 rounded-[10px] bg-subtle p-1">
+        <div role="radiogroup" aria-label={t("Loại", "Type")} className="grid grid-cols-3 gap-1 rounded-lg bg-subtle p-1">
           {([
             ["domain", "globe", t("Tên miền", "Domain")],
             ["ssl", "lock", t("Chứng chỉ SSL", "SSL certificate")],
@@ -874,7 +874,7 @@ export function DomainDialog({
           ] as const).map(([value, icon, label]) => (
             <label
               key={value}
-              className="relative flex min-h-9 cursor-pointer items-center justify-center gap-2 rounded-lg border border-transparent px-2 py-1.5 text-center text-[13px] font-medium text-muted hover:text-text has-[:checked]:border-border has-[:checked]:bg-surface has-[:checked]:text-text has-[:checked]:shadow-sm has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent"
+              className="relative flex min-h-9 cursor-pointer items-center justify-center gap-2 rounded-md border border-transparent px-2 py-1.5 text-center text-[13px] font-medium text-muted hover:text-text has-[:checked]:border-border has-[:checked]:bg-surface has-[:checked]:text-text has-[:checked]:shadow-sm has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent"
             >
               <input type="radio" name="kind" data-filter value={value} checked={kind === value} onChange={() => setKind(value)} className="sr-only" />
               <Icon name={icon} size={15} className="flex-none max-[480px]:hidden" />

@@ -133,7 +133,7 @@ export function ProjectCloudServices({
                 .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
               return (
                 <div key={i} className="flex flex-wrap items-center gap-2">
-                  <span className="mono inline-flex items-center whitespace-nowrap rounded-md border border-border bg-subtle px-2 py-0.5 text-[11.5px] font-semibold text-text [overflow-wrap:normal]">
+                  <span className="mono inline-flex items-center whitespace-nowrap rounded-sm border border-border bg-subtle px-2 py-0.5 text-[11.5px] font-semibold text-text [overflow-wrap:normal]">
                     {l.protocol.toUpperCase()} {l.port} → {l.target_port || l.port}
                   </span>
                   <SgServersBadge servers={backends} />

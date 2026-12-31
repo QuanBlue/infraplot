@@ -49,10 +49,10 @@ type ProjectVisual = {
 };
 
 const SIZES = {
-  xs: { box: 20, icon: 12, radius: 5 },
-  sm: { box: 26, icon: 14, radius: 7 },
-  md: { box: 36, icon: 18, radius: 9 },
-  lg: { box: 48, icon: 22, radius: 12 },
+  xs: { box: 20, icon: 12 },
+  sm: { box: 26, icon: 14 },
+  md: { box: 36, icon: 18 },
+  lg: { box: 48, icon: 22 },
 } as const;
 
 export function ProjectIcon({
@@ -64,12 +64,12 @@ export function ProjectIcon({
   size?: keyof typeof SIZES;
   className?: string;
 }) {
-  const { box, icon, radius } = SIZES[size];
+  const { box, icon } = SIZES[size];
   if (project.icon_data) {
     return (
       <span
-        className={`proj-icon proj-icon--img ${className}`}
-        style={{ width: box, height: box, borderRadius: radius }}
+        className={`proj-icon rounded-sm proj-icon--img ${className}`}
+        style={{ width: box, height: box }}
         aria-hidden="true"
       >
         <img src={project.icon_data} alt="" className="size-full object-cover" />
@@ -80,11 +80,10 @@ export function ProjectIcon({
   const color = project.icon_color || undefined;
   return (
     <span
-      className={`proj-icon ${className}`}
+      className={`proj-icon rounded-sm ${className}`}
       style={{
         width: box,
         height: box,
-        borderRadius: radius,
         ...(color
           ? {
               color,

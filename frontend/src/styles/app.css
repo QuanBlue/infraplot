@@ -69,8 +69,8 @@
   }
   .panel {
     background: var(--color-surface);
-    border: 1px solid color-mix(in srgb, var(--color-accent) 10%, var(--color-border-strong));
-    border-radius: 12px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
     box-shadow: var(--shadow-card);
     min-width: 0;
   }
@@ -92,13 +92,12 @@
     align-items: center;
     justify-content: center;
     gap: var(--space-6);
-    height: 34px;
-    min-width: 34px;
+    height: 36px;
+    min-width: 36px;
     padding: 0 13px;
-    border: 1px solid var(--color-border-strong);
-    border-radius: var(--radius);
+    border: 1px solid var(--color-field-border);
+    border-radius: var(--radius-md);
     background: var(--color-surface);
-    box-shadow: 0 1px 2px rgb(15 23 42 / 0.03);
     font-weight: 500;
     cursor: pointer;
     white-space: nowrap;
@@ -108,11 +107,10 @@
     background: var(--color-hover);
   }
   .app .btn.btn--primary {
-    background: linear-gradient(180deg, color-mix(in srgb, #ffffff 8%, var(--color-accent)), var(--color-accent));
+    background: var(--color-accent);
     border-color: var(--color-accent);
     color: var(--color-on-accent);
     font-weight: 600;
-    box-shadow: 0 1px 2px color-mix(in srgb, var(--color-accent) 28%, transparent), 0 4px 12px -4px color-mix(in srgb, var(--color-accent) 44%, transparent);
   }
   .app .btn.is-active {
     background: var(--color-accent-soft);
@@ -153,8 +151,8 @@
     width: 100%;
     height: 36px;
     padding: 0 11px;
-    border: 1px solid var(--color-border-strong);
-    border-radius: var(--radius);
+    border: 1px solid var(--color-field-border);
+    border-radius: var(--radius-md);
     background: var(--color-surface);
     transition: border-color 0.14s ease, box-shadow 0.14s ease, background-color 0.14s ease;
   }
@@ -251,7 +249,10 @@
     color: var(--color-text-muted);
   }
   .status.status--off i {
-    border-radius: 1px;
+    border-radius: var(--radius-sm);
+  }
+  input[type="checkbox"] {
+    border-radius: var(--radius-sm);
   }
   .checkbox {
     width: 15px;
@@ -311,7 +312,7 @@
     min-height: 34px;
     padding: 6px var(--space-10);
     border: 0;
-    border-radius: var(--radius);
+    border-radius: var(--radius-md);
     background: none;
     text-align: left;
     list-style: none;
@@ -338,7 +339,7 @@
     align-items: center;
     gap: 6px;
     border: 1px solid transparent;
-    border-radius: 8px;
+    border-radius: var(--radius-md);
     margin-bottom: 0;
     background: transparent;
     padding: 6px 12px;
@@ -433,7 +434,7 @@
   .skeleton {
     display: block;
     height: 11px;
-    border-radius: 3px;
+    border-radius: var(--radius-sm);
     background: var(--color-border);
   }
   .toast {
@@ -443,7 +444,7 @@
     max-width: 100%;
     padding: var(--space-10) var(--space-16);
     pointer-events: auto;
-    border-radius: var(--radius);
+    border-radius: var(--radius-lg);
     background: var(--color-text);
     color: var(--color-surface);
   }
@@ -481,7 +482,7 @@
     gap: var(--space-10);
     height: 36px;
     padding: 0 var(--space-10);
-    border-radius: var(--radius);
+    border-radius: var(--radius-md);
     font-size: var(--text-sm);
     line-height: 20px;
   }
@@ -504,7 +505,7 @@
     padding: var(--space-6);
     background: var(--color-surface);
     border: 1px solid var(--color-border-strong);
-    border-radius: var(--radius);
+    border-radius: var(--radius-lg);
   }
   .input {
     border-color: var(--color-field-border);
@@ -689,7 +690,7 @@
     gap: var(--space-14);
     background: var(--color-surface);
     border: 1px solid var(--color-border-strong);
-    border-radius: 12px;
+    border-radius: var(--radius-lg);
   }
   .dialog .table tr {
     cursor: pointer;
@@ -719,8 +720,8 @@
     gap: var(--space-10);
     padding: var(--space-8) var(--space-12);
     background: var(--color-surface);
-    border: 1px solid var(--color-border-strong);
-    border-radius: var(--radius);
+    border: 1px solid var(--color-field-border);
+    border-radius: var(--radius-md);
     text-align: left;
     cursor: grab;
     user-select: none;
@@ -761,7 +762,7 @@
     padding: 0;
     background: var(--color-zone);
     border: 1px dashed var(--color-border-strong);
-    border-radius: var(--radius);
+    border-radius: var(--radius-lg);
     text-align: left;
     cursor: grab;
     user-select: none;
@@ -813,7 +814,7 @@
     min-height: 32px;
     padding: var(--space-4) var(--space-8);
     border: 1px solid transparent;
-    border-radius: var(--radius);
+    border-radius: var(--radius-md);
     background: none;
     text-align: left;
     cursor: grab;
@@ -949,7 +950,7 @@
     height: 28px;
     padding: 0;
     border: 1px solid var(--color-border-strong);
-    border-radius: 5px;
+    border-radius: var(--radius-sm);
     background: var(--color-surface);
     cursor: pointer;
     font-size: var(--text-2xs) !important;
@@ -977,7 +978,7 @@
     right: 2px;
     width: 5px;
     height: 5px;
-    border-radius: 999px;
+    border-radius: 0;
     background: var(--color-warn);
   }
   .ip-cell.is-duplicate {
@@ -1022,7 +1023,7 @@
     display: inline-block;
     width: 14px;
     height: 14px;
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     flex: none;
   }
   .ip-legend-swatch--mine {
@@ -1040,7 +1041,7 @@
     right: 1px;
     width: 4px;
     height: 4px;
-    border-radius: 999px;
+    border-radius: 0;
     background: var(--color-warn);
   }
   .ip-legend-swatch--used {

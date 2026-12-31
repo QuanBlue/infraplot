@@ -580,7 +580,7 @@ export function Secret({ value }: { value: string }) {
   const denied = t("Trình duyệt không cho chép. Hãy chọn và chép bằng tay.", "Clipboard access denied. Please select and copy manually.");
   return (
     <div className="flex items-start gap-2">
-      <code className="mono flex-1 rounded-[3px] border border-border bg-subtle px-3 py-1.5 break-all whitespace-pre-wrap select-all">
+      <code className="mono flex-1 rounded-sm border border-border bg-subtle px-3 py-1.5 break-all whitespace-pre-wrap select-all">
         {value}
       </code>
       <Button
@@ -602,7 +602,7 @@ const TONES: Record<Tone, string> = { ok: "status", warn: "status status--warn",
 export function Status({ tone, live, icon, children }: { icon?: IconName; tone: Tone; live?: boolean; children: ReactNode }) {
   return (
     <span className={`${TONES[tone]} ${live && tone === "ok" ? "status--live" : ""}`}>
-      {icon ? <Icon name={icon} size={15} className="flex-none self-start mt-[0.12em] !text-current" /> : <i />}
+      {icon ? <Icon name={icon} size={15} className="flex-none !text-current" /> : <i />}
       {children}
     </span>
   );

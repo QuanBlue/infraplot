@@ -44,7 +44,7 @@ const shapes: Record<SkeletonShape, () => ReactNode> = {
   detail: () => (
     <div className="flex flex-col gap-5">
       <div className="flex items-center gap-3">
-        <Bar width="40px" className="!h-10 flex-none !rounded-[10px]" />
+        <Bar width="40px" className="!h-10 flex-none !rounded-lg" />
         <div className="flex min-w-0 flex-1 flex-col gap-2.5">
           <Bar width="min(260px, 70%)" className="!h-4" />
           <Bar width="min(380px, 90%)" />

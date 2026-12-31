@@ -579,7 +579,7 @@ function AccountPanel({
               />
             </div>
             <RoleField value={role} disabled={me} onChange={setRole} />
-            <label className="flex cursor-pointer items-start gap-2.5 rounded-[7px] border border-border px-3 py-2.5">
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border px-3 py-2.5">
               <input
                 type="checkbox"
                 className="checkbox mt-0.5"
@@ -602,7 +602,7 @@ function AccountPanel({
               <fieldset>
                 <legend className="pb-1 font-semibold">{t("Dự án được xem", "Visible projects")}</legend>
                 {checkRoles && <ErrorMessage error={profile.error} />}
-                <div className="max-h-52 overflow-auto rounded-[7px] border border-border px-2.5 py-1">
+                <div className="max-h-52 overflow-auto rounded-md border border-border px-2.5 py-1">
                   {projects.data?.map((project) => (
                     <label key={project.id} className="flex cursor-pointer items-center gap-2 py-1">
                       <input
@@ -737,7 +737,7 @@ function AccountPanel({
                   )}
                 </div>
                 {confirmAction && (
-                  <div role="alertdialog" className="flex flex-col gap-2.5 rounded-[8px] border border-border bg-subtle p-3">
+                  <div role="alertdialog" className="flex flex-col gap-2.5 rounded-lg border border-border bg-subtle p-3">
                     <p className="text-[13px] leading-relaxed">
                       {confirmAction === "reset-password" &&
                         t(
@@ -966,7 +966,7 @@ function GroupDialog({ group, onClose }: { group: GroupRow | null; onClose: () =
         </div>
         <fieldset>
           <legend className="pb-1 font-semibold">{t("Người trong nhóm", "Group members")}</legend>
-          <div className="grid max-h-44 grid-cols-[repeat(auto-fill,minmax(220px,1fr))] overflow-auto rounded-[3px] border border-border px-2.5 py-1">
+          <div className="grid max-h-44 grid-cols-[repeat(auto-fill,minmax(220px,1fr))] overflow-auto rounded-sm border border-border px-2.5 py-1">
             {accounts.data
               ?.filter((account) => account.role !== "superadmin" && (account.active || members.includes(account.id)))
               .map((account) => (

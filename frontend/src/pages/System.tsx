@@ -341,7 +341,7 @@ function AppearanceSettings() {
           alt="Brand icon"
           width={size}
           height={size}
-          style={{ width: size, height: size, borderRadius: Math.max(3, Math.round(size * 0.22)), objectFit: "cover" }}
+          style={{ width: size, height: size, borderRadius: "var(--radius-sm)", objectFit: "cover" }}
         />
       );
     }
@@ -470,7 +470,7 @@ function AppearanceSettings() {
               }}
             />
             <div className="flex flex-wrap items-center gap-4">
-              <div className="flex h-16 w-16 flex-none items-center justify-center rounded-[12px] border border-border bg-subtle">
+              <div className="flex h-16 w-16 flex-none items-center justify-center rounded-lg border border-border bg-subtle">
                 {renderPreviewIcon(36)}
               </div>
               <div className="min-w-0 flex-1">
@@ -524,7 +524,7 @@ function AppearanceSettings() {
               }}
             />
             <div className="flex flex-wrap items-center gap-4">
-              <div className="flex h-20 w-36 flex-none items-center justify-center overflow-hidden rounded-[10px] border border-border bg-subtle">
+              <div className="flex h-20 w-36 flex-none items-center justify-center overflow-hidden rounded-lg border border-border bg-subtle">
                 {pendingLoginUrl ? (
                   <img src={pendingLoginUrl} alt="" className="h-full w-full object-cover" />
                 ) : current.login_image_version > 0 && !pendingResetLoginImg ? (
@@ -619,7 +619,7 @@ function AppearanceSettings() {
         </section>
 
         {/* Sticky Save / Discard Action Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-border bg-surface px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface px-4 py-3">
           <div className="text-[12.5px]">
             {isDirty ? (
               <span className="inline-flex items-center gap-2 font-medium text-warn">
@@ -652,7 +652,7 @@ function AppearanceSettings() {
           </div>
         </div>
         <div className="profile-card__body !gap-3">
-          <div className="overflow-hidden rounded-[10px] border border-border bg-surface shadow-xs">
+          <div className="overflow-hidden rounded-lg border border-border bg-surface shadow-xs">
             {/* Browser tab strip */}
             <div className="flex items-center gap-2 border-b border-border bg-subtle px-3 py-1.5">
               <div className="flex items-center gap-1">
@@ -702,7 +702,7 @@ function AppearanceSettings() {
                     }}
                   >
                     <span className="flex items-center gap-1.5">
-                      <span className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-white/65 bg-black/20">
+                      <span className="inline-flex h-4 w-4 items-center justify-center rounded-sm border border-white/65 bg-black/20">
                         <Icon name="home" size={9} />
                       </span>
                       {t("Tổng quan", "Overview")}
@@ -710,13 +710,13 @@ function AppearanceSettings() {
                     <span className="rounded-full bg-white/15 px-1.5 text-[11px]">15</span>
                   </div>
                   <div className="flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] text-white/75">
-                    <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-black/15">
+                    <span className="inline-flex h-4 w-4 items-center justify-center rounded-sm bg-black/15">
                       <Icon name="folder" size={9} />
                     </span>
                     {t("Dự án", "Projects")}
                   </div>
                   <div className="flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] text-white/75">
-                    <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-black/15">
+                    <span className="inline-flex h-4 w-4 items-center justify-center rounded-sm bg-black/15">
                       <Icon name="key" size={9} />
                     </span>
                     {t("Tên miền & SSL", "Domains & SSL")}
@@ -751,7 +751,7 @@ function AppearanceSettings() {
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[12.5px] font-semibold text-text">{t("Tổng quan", "Overview")}</span>
                     <span
-                      className="inline-flex items-center gap-1 rounded-[5px] px-2 py-1 text-[11px] font-medium text-white"
+                      className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-white"
                       style={{ background: previewAccent }}
                     >
                       <Icon name="plus" size={10} />
@@ -1136,7 +1136,7 @@ function Backups() {
             </div>
 
             {/* Action & Info Header */}
-            <div className="cluster flex-none rounded-[10px] border border-border bg-subtle px-4 py-3">
+            <div className="cluster flex-none rounded-lg border border-border bg-subtle px-4 py-3">
               <div className="min-w-[240px] flex-1 text-[12.5px] text-muted">
                 {t(
                   "Bản sao lưu gồm toàn bộ dữ liệu và file đính kèm, đã mã hóa. Muốn khôi phục cần file khóa, hãy cất khóa ở nơi khác máy chủ này.",

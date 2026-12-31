@@ -38,7 +38,7 @@ export function IntegrationsSettings() {
               role="tab"
               aria-selected={active}
               onClick={() => setSelected(item.id)}
-              className={`inline-flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-left transition-colors ${
+              className={`inline-flex cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-left transition-colors ${
                 active
                   ? "border-accent/60 bg-accent-soft/45 text-text"
                   : "border-border bg-surface text-muted hover:border-border/80 hover:bg-subtle hover:text-text"

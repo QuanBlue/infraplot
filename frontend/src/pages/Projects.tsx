@@ -296,12 +296,12 @@ export function Projects() {
           <div
             role="group"
             aria-label={t("Chế độ hiển thị", "View mode")}
-            className="inline-flex h-[34px] items-center rounded-[7px] border border-border bg-subtle p-0.5 text-[12.5px]"
+            className="inline-flex h-9 items-center rounded-md border border-border bg-subtle p-0.5 text-[12.5px]"
           >
             <button
               type="button"
               onClick={() => setGroupByCategory(false)}
-              className={`inline-flex h-full cursor-pointer items-center gap-1.5 rounded-[5px] border-0 px-2.5 font-medium transition-colors ${
+              className={`inline-flex h-full cursor-pointer items-center gap-1.5 rounded-md border-0 px-2.5 font-medium transition-colors ${
                 !groupByCategory ? "bg-surface text-text shadow-xs" : "bg-transparent text-muted hover:text-text"
               }`}
             >
@@ -310,7 +310,7 @@ export function Projects() {
             <button
               type="button"
               onClick={() => setGroupByCategory(true)}
-              className={`inline-flex h-full cursor-pointer items-center gap-1.5 rounded-[5px] border-0 px-2.5 font-medium transition-colors ${
+              className={`inline-flex h-full cursor-pointer items-center gap-1.5 rounded-md border-0 px-2.5 font-medium transition-colors ${
                 groupByCategory ? "bg-surface text-text shadow-xs" : "bg-transparent text-muted hover:text-text"
               }`}
             >

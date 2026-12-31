@@ -210,8 +210,6 @@ function Card({ title, note, children, wide }: { title: string; note?: string; c
 
       <section className="auth-stage">
         <div className="auth-stage__dots" aria-hidden="true" />
-        <div className="auth-stage__glow auth-stage__glow--top" aria-hidden="true" />
-        <div className="auth-stage__glow auth-stage__glow--bot" aria-hidden="true" />
         <svg viewBox="0 0 400 400" fill="none" aria-hidden="true" className="auth-stage__motif">
           <path d="M90 150 200 95 310 150 200 205Z" stroke="currentColor" strokeWidth="1.5" strokeDasharray="4 4" />
           <path d="M90 205 200 260 310 205" stroke="currentColor" strokeWidth="1.5" />
@@ -785,7 +783,7 @@ export function TwoFactorForm({
       <div className="flex flex-wrap items-start gap-6">
         <img
           alt={t("Mã QR để thêm InfraPlot vào ứng dụng xác thực", "QR code to add InfraPlot to your authenticator app")}
-          className="size-46 rounded-[3px] border border-border bg-white"
+          className="size-46 rounded-sm border border-border bg-white"
           src={`data:image/svg+xml;utf8,${encodeURIComponent(setup.qr_svg)}`}
         />
         <details className="min-w-0 flex-1">

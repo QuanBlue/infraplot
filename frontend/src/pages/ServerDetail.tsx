@@ -89,7 +89,7 @@ export function ServerDetail() {
       {/* Unified Full-Width Server Header Card */}
       <header className="proj-head-card">
         <div className="proj-head-card__top">
-          <div className="proj-hero-icon flex h-12 w-12 flex-none items-center justify-center rounded-[11px] border">
+          <div className="proj-hero-icon flex h-12 w-12 flex-none items-center justify-center rounded-lg border">
             <Icon name={roleIcon} size={22} />
           </div>
 

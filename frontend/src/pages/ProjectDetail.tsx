@@ -799,7 +799,7 @@ function NewMapDialog({
         }}
       >
         <Field label={t("Tên sơ đồ", "Map name")} name="name" defaultValue={defaultName} required maxLength={100} autoFocus />
-        <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border bg-subtle p-3">
+        <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border bg-subtle p-3">
           <input type="checkbox" className="checkbox mt-0.5" checked={autoGen} onChange={(e) => setAutoGen(e.target.checked)} />
           <div className="min-w-0 flex-1">
             <div className="font-medium text-[13px]">{t("Tự sinh từ Cloud & Network", "Auto-generate from Cloud & Network")}</div>

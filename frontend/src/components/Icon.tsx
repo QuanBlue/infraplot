@@ -192,7 +192,7 @@ export function Logo({ size = 20, animated = false }: { size?: number; animated?
         aria-hidden="true"
         width={size}
         height={size}
-        className={`flex-none rounded-[6px] object-cover ${animated ? "loading-custom" : ""}`}
+        className={`flex-none rounded-md object-cover ${animated ? "loading-custom" : ""}`}
       />
     );
   }

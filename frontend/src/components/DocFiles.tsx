@@ -1,8 +1,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { flushSync } from "react-dom";
 import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api, download, replaceFile } from "../api/client";
 import type { ProjectDocDetail, ProjectDocFile, ProjectDocFileVersion } from "../api/types";
 import { type DocxFile, editableParagraphs, editedText, openDocx, setParagraphText } from "../lib/docx";
+import { MAX_FILE_BYTES } from "../lib/docFolders";
 import { ago, dateTime, fileSize } from "../lib/format";
 import { useT } from "../lib/i18n";
 import { MarkdownView } from "../lib/markdown";
@@ -13,14 +15,18 @@ import { Button, Dialog, Empty, ErrorMessage, Loading, useUnsavedGuard } from ".
 
 type FileView = "word" | "excel" | "pdf" | "image" | "markdown" | "text" | "none";
 
+/** Longer text would freeze the page. */
+const MAX_TEXT_BYTES = 2 * 1024 * 1024;
+
 function fileView(file: ProjectDocFile): FileView {
   const extension = file.name.split(".").at(-1)?.toLowerCase();
+  if (file.mime === "application/octet-stream") return "none";
   if (extension === "docx") return "word";
   if (extension === "xlsx") return "excel";
   if (file.mime === "application/pdf") return "pdf";
   if (file.mime.startsWith("image/")) return "image";
   if (extension === "md") return "markdown";
-  return extension === "pptx" ? "none" : "text";
+  return extension === "pptx" || file.size > MAX_TEXT_BYTES ? "none" : "text";
 }
 
 const FILE_ICONS: Record<FileView, IconName> = {
@@ -119,7 +125,8 @@ function WordView({ data: latest, editing, onDirty, output }: ViewerProps) {
       const shown = target(event);
       if (!shown) return;
       touched.add(shown);
-      onDirty();
+      // React puts off updates from inside a shadow root, so an Escape right after typing would lose the edit.
+      flushSync(onDirty);
     };
     const keydown = (event: KeyboardEvent) => {
       // One paragraph stays one paragraph.
@@ -280,7 +287,7 @@ function ExcelView({ data, editing, onDirty, output }: ViewerProps) {
   if (!file || !sheet) return <div className="p-6"><Loading /></div>;
   const cut = sheet.rows > MAX_ROWS || sheet.columns > MAX_COLUMNS;
   return (
-    <div className="flex max-h-[inherit] flex-col">
+    <div className="flex h-full flex-col">
       <div className="min-h-0 flex-1 overflow-auto">
         <SheetTable
           key={index}
@@ -333,7 +340,7 @@ function TextView({ data, editing, onDirty, output, markdown }: ViewerProps & { 
     : <pre className="mono m-0 overflow-auto whitespace-pre-wrap bg-surface p-4 text-[12.5px] leading-relaxed [overflow-wrap:anywhere]">{text}</pre>;
   if (!editing) return shown;
   return (
-    <div className={`grid h-[min(70vh,720px)] ${markdown ? "divide-border max-md:divide-y md:grid-cols-2 md:divide-x" : ""}`}>
+    <div className={`grid h-full ${markdown ? "divide-border max-md:divide-y md:grid-cols-2 md:divide-x" : ""}`}>
       <textarea
         autoFocus
         spellCheck={false}
@@ -388,12 +395,13 @@ function VersionsDialog({ file, canEdit, busy, onRestore, onClose }: {
 }
 
 /** The files of a document. One is downloaded and shown only when the reader asks for it. */
-export function DocFiles({ docId, files, canEdit, uploading, accept, onUpload, onDelete, leave }: {
+export function DocFiles({ docId, files, canEdit, single, uploading, onUpload, onDelete, leave }: {
   docId: string;
   files: ProjectDocFile[];
   canEdit: boolean;
+  /** An uploaded document is one file: it can be replaced, not added to. */
+  single: boolean;
   uploading: boolean;
-  accept: string;
   onUpload: (file: File) => void;
   onDelete: (file: ProjectDocFile) => void;
   /** Lets the page around ask before it closes an unsaved edit. */
@@ -410,9 +418,12 @@ export function DocFiles({ docId, files, canEdit, uploading, accept, onUpload, o
   const [dirty, setDirty] = useState(false);
   const [round, setRound] = useState(0);
   const [saving, setSaving] = useState(false);
-  const [versionsOpen, setVersionsOpen] = useState(false);
+  const [fullScreen, setFullScreen] = useState(false);
+  const [versionsOf, setVersionsOf] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
   const picker = useRef<HTMLInputElement>(null);
+  const replacer = useRef<HTMLInputElement>(null);
+  const [replacing, setReplacing] = useState<ProjectDocFile | null>(null);
   const output = useRef<(() => Promise<BlobPart>) | null>(null);
   const markDirty = useRef(() => setDirty(true)).current;
 
@@ -467,18 +478,40 @@ export function DocFiles({ docId, files, canEdit, uploading, accept, onUpload, o
       setSaving(false);
     }
   };
-  const restore = async (version: number) => {
-    if (!file) return;
+  const versioned = files.find((item) => item.id === versionsOf);
+  const restore = async (target: ProjectDocFile, version: number) => {
     setSaving(true);
     setError(null);
     try {
-      await store(file, new Blob([await download(`/doc-files/${file.id}?version=${version}`)]));
+      await store(target, new Blob([await download(`/doc-files/${target.id}?version=${version}`)]));
       toast(t(`Đã dùng lại bản ${version}`, `Restored version ${version}`));
     } catch (failure) {
       fail(failure);
     } finally {
       setSaving(false);
-      setVersionsOpen(false);
+      setVersionsOf(null);
+    }
+  };
+
+  const extensionOf = (name: string) => /\.[^.]+$/.exec(name)?.[0].toLowerCase() ?? "";
+  const replace = async (target: ProjectDocFile, next: File) => {
+    if (extensionOf(next.name) !== extensionOf(target.name)) {
+      setError(new Error(t(`Bản mới phải cùng loại ${extensionOf(target.name)} với tệp hiện tại.`, `The new version must also be a ${extensionOf(target.name)} file.`)));
+      return;
+    }
+    if (next.size > MAX_FILE_BYTES) {
+      setError(new Error(t("Tệp vượt quá giới hạn 25 MB.", "File exceeds the 25 MB limit.")));
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      await store(target, next);
+      toast(t(`Đã thay "${target.name}", bản cũ nằm trong Bản trước`, `Replaced "${target.name}", the old one is under Versions`));
+    } catch (failure) {
+      fail(failure);
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -497,12 +530,11 @@ export function DocFiles({ docId, files, canEdit, uploading, accept, onUpload, o
     setChosen(id);
   });
 
-  const attach = canEdit && (
+  const attach = canEdit && (!single || files.length === 0) && (
     <>
       <input
         ref={picker}
         type="file"
-        accept={accept}
         className="hidden"
         aria-label={t("Thêm tệp", "Add file")}
         onChange={(e) => {
@@ -522,30 +554,44 @@ export function DocFiles({ docId, files, canEdit, uploading, accept, onUpload, o
   const viewKey = `${file?.id}:${drawn}:${round}`;
   return (
     <div className="flex min-w-0 flex-col border-t border-border">
+      <input
+        ref={replacer}
+        type="file"
+        className="hidden"
+        aria-label={t("Bản mới của tệp", "New version of the file")}
+        accept={replacing ? extensionOf(replacing.name) : undefined}
+        onChange={(e) => {
+          const next = e.target.files?.[0];
+          e.target.value = "";
+          if (next && replacing) void replace(replacing, next);
+        }}
+      />
+      {!(single && files.length === 1) && (
       <div className="flex items-center justify-between gap-2 px-4 pt-2.5 pb-1">
         <h3 className="text-[13px] font-semibold text-text">
           {t("Tệp", "Files")} <span className="ml-0.5 font-normal text-muted">{files.length}</span>
         </h3>
         {attach}
       </div>
+      )}
+      {error && !file ? <div className="px-4 pt-3"><ErrorMessage error={error} /></div> : null}
       {files.length === 0 ? (
         <p className="px-4 pb-3 text-[12.5px] text-muted">{t("Chưa có tệp nào.", "No files yet.")}</p>
       ) : (
-        <ul className="flex flex-col gap-0.5 px-2 pb-2">
+        <ul className="flex flex-col gap-0.5 p-2">
           {files.map((item) => {
-            const open = item.id === file?.id;
             return (
-              <li key={item.id} className={`flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md px-2 py-1.5 ${open ? "bg-accent-soft/60" : "hover:bg-subtle/70"}`}>
+              <li key={item.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md px-2 py-1.5 hover:bg-subtle/70">
                 <Icon name={fileIcon(item)} size={16} className="flex-none text-muted" />
                 <div className="min-w-0 flex-1 basis-[200px]">
                   <div className="text-[13px] font-medium text-text [overflow-wrap:anywhere]">{item.name}</div>
                   <div className="text-[12px] text-muted [overflow-wrap:anywhere]">{fileSize(item.size)} · {item.uploaded_by} · {ago(item.created_at)}</div>
                 </div>
-                <div className="flex flex-none items-center gap-1.5">
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                   {fileView(item) !== "none" && (
-                    <Button small aria-expanded={open} disabled={saving} onClick={() => choose(open ? null : item.id)}>
-                      <Icon name={open ? "eyeOff" : "eye"} size={13} />
-                      {open ? t("Đóng", "Close") : t("Xem", "View")}
+                    <Button small aria-haspopup="dialog" onClick={() => choose(item.id)}>
+                      <Icon name="eye" size={13} />
+                      {t("Xem", "View")}
                     </Button>
                   )}
                   <a href={`/api/v1/doc-files/${item.id}`} download={item.name} className="btn btn--small">
@@ -553,7 +599,27 @@ export function DocFiles({ docId, files, canEdit, uploading, accept, onUpload, o
                     {t("Tải", "Download")}
                   </a>
                   {canEdit && (
-                    <Button small variant="quiet" disabled={open && editing} aria-label={t("Xóa tệp", "Delete file")} title={t("Xóa tệp", "Delete file")} onClick={() => onDelete(item)}>
+                    <Button
+                      small
+                      disabled={saving}
+                      title={t("Tải bản mới lên thay tệp này, bản cũ vẫn được giữ", "Upload a new version of this file, the old one is kept")}
+                      onClick={() => {
+                        flushSync(() => setReplacing(item));
+                        replacer.current?.click();
+                      }}
+                    >
+                      <Icon name="upload" size={13} />
+                      {t("Thay bản mới", "Replace")}
+                    </Button>
+                  )}
+                  {item.version > 1 && (
+                    <Button small onClick={() => setVersionsOf(item.id)}>
+                      <Icon name="restore" size={13} />
+                      {t("Bản trước", "Versions")}
+                    </Button>
+                  )}
+                  {canEdit && !(single && files.length === 1) && (
+                    <Button small variant="quiet" aria-label={t("Xóa tệp", "Delete file")} title={t("Xóa tệp", "Delete file")} onClick={() => onDelete(item)}>
                       <Icon name="trash" size={13} />
                     </Button>
                   )}
@@ -564,15 +630,25 @@ export function DocFiles({ docId, files, canEdit, uploading, accept, onUpload, o
         </ul>
       )}
 
-      {file && <>
-      {(needsData || file.version > 1) && (
-      <div className="flex min-h-[46px] flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-2">
+      {file && (
+      <Dialog
+        // Unsaved edits are asked about here, where they can also be saved.
+        dirty={false}
+        title={file.name}
+        onClose={() => { if (!saving) choose(null); }}
+        className={`[&>div>div:last-child]:!gap-0 [&>div>div:last-child]:!overflow-hidden [&>div>div:last-child]:!p-0 [&>div>div:first-child]:!px-4 [&>div>div:first-child]:!py-3 ${
+          fullScreen
+            ? "!m-0 !h-dvh !max-h-none !w-screen !max-w-none !rounded-none !border-0"
+            : "!h-[92dvh] !max-h-[92dvh] !w-[min(1200px,calc(100vw-24px))] !max-w-none"
+        }`}
+      >
+      <div className="flex min-h-[46px] flex-none flex-wrap items-center justify-between gap-2 px-4 py-2">
         <span className="min-w-0 text-[12px] text-muted [overflow-wrap:anywhere]">
           {editing
             ? view === "word" ? t("Bấm vào đoạn có viền nét đứt để sửa chữ", "Click a dashed paragraph to change its text")
               : view === "excel" ? t("Bấm vào ô để sửa", "Click a cell to edit it")
                 : t("Đang sửa nội dung tệp", "Editing the file contents")
-            : file.name}
+            : `${fileSize(file.size)} · ${file.uploaded_by} · ${ago(file.created_at)}`}
         </span>
         <div className="flex flex-none items-center gap-1.5">
           {editing ? (
@@ -591,23 +667,24 @@ export function DocFiles({ docId, files, canEdit, uploading, accept, onUpload, o
                   {t("Sửa nhanh", "Quick edit")}
                 </Button>
               )}
-              {file.version > 1 && (
-                <Button small onClick={() => setVersionsOpen(true)}>
-                  <Icon name="restore" size={13} />
-                  {t("Bản trước", "Versions")}
-                </Button>
-              )}
+              <a href={`/api/v1/doc-files/${file.id}`} download={file.name} className="btn btn--small">
+                <Icon name="download" size={13} />
+                {t("Tải", "Download")}
+              </a>
             </>
           )}
+          <Button small aria-pressed={fullScreen} onClick={() => setFullScreen((on) => !on)}>
+            <Icon name={fullScreen ? "minimize" : "maximize"} size={13} />
+            {fullScreen ? t("Thu nhỏ", "Exit full screen") : t("Toàn màn hình", "Full screen")}
+          </Button>
         </div>
       </div>
-      )}
 
-      {error || contents.error ? <div className="px-4 pt-3"><ErrorMessage error={error ?? contents.error} /></div> : null}
+      {error || contents.error ? <div className="flex-none px-4 pb-3"><ErrorMessage error={error ?? contents.error} /></div> : null}
 
-      <div className={`max-h-[max(420px,calc(100dvh-170px))] min-w-0 rounded-b-[inherit] border-t border-border bg-subtle/60 ${view === "excel" ? "overflow-hidden" : "overflow-auto"}`}>
+      <div className={`min-h-0 min-w-0 flex-1 border-t border-border bg-subtle/60 ${view === "excel" ? "overflow-hidden" : "overflow-auto"}`}>
         {view === "pdf" ? (
-          <iframe title={file.name} src={`/api/v1/doc-files/${file.id}?inline=true`} className="block h-[max(420px,calc(100dvh-170px))] w-full border-0" />
+          <iframe title={file.name} src={`/api/v1/doc-files/${file.id}?inline=true`} className="block size-full border-0" />
         ) : view === "image" ? (
           <div className="grid place-items-center p-4">
             <img src={`/api/v1/doc-files/${file.id}?inline=true`} alt={file.name} className="max-w-full" />
@@ -618,11 +695,12 @@ export function DocFiles({ docId, files, canEdit, uploading, accept, onUpload, o
               : <TextView key={viewKey} data={contents.data} {...viewer} markdown={view === "markdown"} />
         ) : contents.error ? null : <div className="p-6"><Loading /></div>}
       </div>
-      </>}
+      </Dialog>
+      )}
 
       {modal}
-      {file && versionsOpen && (
-        <VersionsDialog file={file} canEdit={canEdit} busy={saving} onRestore={(version) => void restore(version)} onClose={() => setVersionsOpen(false)} />
+      {versioned && (
+        <VersionsDialog file={versioned} canEdit={canEdit} busy={saving} onRestore={(version) => void restore(versioned, version)} onClose={() => setVersionsOf(null)} />
       )}
     </div>
   );

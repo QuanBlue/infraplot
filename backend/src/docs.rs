@@ -405,7 +405,7 @@ async fn create(
     }
     let title = text("title", &input.title, 1, 200)?;
     let category = {
-        let cleaned = text("category", &input.category, 0, 80)?;
+        let cleaned = text("category", &input.category, 0, 300)?;
         if cleaned.is_empty() { "runbook".to_string() } else { cleaned }
     };
     let tags = clean_tags(input.tags)?;
@@ -481,7 +481,7 @@ async fn update(
     }
     let title = text("title", &input.title, 1, 200)?;
     let category = {
-        let cleaned = text("category", &input.category, 0, 80)?;
+        let cleaned = text("category", &input.category, 0, 300)?;
         if cleaned.is_empty() { "runbook".to_string() } else { cleaned }
     };
     let tags = clean_tags(input.tags)?;
@@ -632,11 +632,13 @@ async fn restore_revision(
     Ok(Json(detail))
 }
 
-fn detect_doc_file_mime(name: &str, data: &[u8]) -> Option<&'static str> {
-    let extension = name.rsplit_once('.')?.1.to_lowercase();
+/// Every file is accepted. Contents that do not match a known name are stored as plain bytes,
+/// which are only ever downloaded.
+fn detect_doc_file_mime(name: &str, data: &[u8]) -> &'static str {
+    let extension = name.rsplit_once('.').map(|(_, ext)| ext.to_lowercase()).unwrap_or_default();
     let zip = data.starts_with(b"PK\x03\x04");
-    let utf8_text = || std::str::from_utf8(data).is_ok_and(|t| !t.contains('\0'));
-    Some(match extension.as_str() {
+    let is_text = || std::str::from_utf8(data).is_ok_and(|t| !t.contains('\0'));
+    match extension.as_str() {
         "pdf" if data.starts_with(b"%PDF-") => "application/pdf",
         "png" if data.starts_with(b"\x89PNG\r\n\x1a\n") => "image/png",
         "jpg" | "jpeg" if data.starts_with(b"\xff\xd8\xff") => "image/jpeg",
@@ -646,13 +648,14 @@ fn detect_doc_file_mime(name: &str, data: &[u8]) -> Option<&'static str> {
         "pptx" if zip => {
             "application/vnd.openxmlformats-officedocument.presentationml.presentation"
         }
-        "md" if utf8_text() => "text/markdown; charset=utf-8",
-        "json" if utf8_text() => "application/json; charset=utf-8",
-        "yaml" | "yml" | "txt" | "csv" | "conf" | "ini" | "sh" | "sql" if utf8_text() => {
-            "text/plain; charset=utf-8"
+        "pdf" | "png" | "jpg" | "jpeg" | "webp" | "docx" | "xlsx" | "pptx" => {
+            "application/octet-stream"
         }
-        _ => return None,
-    })
+        "md" if is_text() => "text/markdown; charset=utf-8",
+        "json" if is_text() => "application/json; charset=utf-8",
+        _ if is_text() => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
+    }
 }
 
 fn is_inline_previewable(mime: &str) -> bool {
@@ -678,12 +681,7 @@ async fn upload_file(
         return Err(ApiError::invalid("file", "Tệp tối đa 25 MB."));
     }
     let name = text("file", &name, 1, 200)?;
-    let mime = detect_doc_file_mime(&name, &data).ok_or_else(|| {
-        ApiError::invalid(
-            "file",
-            "Chỉ hỗ trợ PDF, DOCX, XLSX, PPTX, PNG, JPG, WEBP, MD, TXT, CSV, YAML, JSON, CONF, INI, SH và SQL.",
-        )
-    })?;
+    let mime = detect_doc_file_mime(&name, &data);
 
     let mut tx = state.db.begin().await?;
     let (project_id, _) = load_doc_access(&mut tx, &user, doc_id, true).await?;
@@ -861,7 +859,7 @@ async fn replace_file(
     let cipher = &state.cipher;
     let name = cipher.decrypt_text(&format!("project_doc_files.name:{file_id}"), &raw_name)?;
     let mime = cipher.decrypt_text(&format!("project_doc_files.mime:{file_id}"), &raw_mime)?;
-    if detect_doc_file_mime(&name, &data) != Some(mime.as_str()) {
+    if data.is_empty() || detect_doc_file_mime(&name, &data) != mime {
         return Err(ApiError::invalid("file", "Nội dung mới không đúng loại tệp ban đầu."));
     }
 
@@ -963,21 +961,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn detects_allowed_operational_file_types() {
-        assert_eq!(detect_doc_file_mime("guide.pdf", b"%PDF-1.7\n"), Some("application/pdf"));
-        assert_eq!(
-            detect_doc_file_mime("runbook.yaml", b"apiVersion: v1\nkind: ConfigMap\n"),
-            Some("text/plain; charset=utf-8")
-        );
-        assert_eq!(
-            detect_doc_file_mime("backup.sh", b"#!/bin/bash\npg_dump db\n"),
-            Some("text/plain; charset=utf-8")
-        );
-        assert_eq!(
-            detect_doc_file_mime("spec.docx", b"PK\x03\x04rest"),
-            Some("application/vnd.openxmlformats-officedocument.wordprocessingml.document")
-        );
-        assert!(detect_doc_file_mime("evil.html", b"<script>alert(1)</script>").is_none());
-        assert!(detect_doc_file_mime("fake.pdf", b"not a pdf").is_none());
+    fn detects_file_types_and_never_trusts_the_name_alone() {
+        for (name, data, mime) in [
+            ("guide.pdf", &b"%PDF-1.7\n"[..], "application/pdf"),
+            ("runbook.yaml", b"kind: ConfigMap\n", "text/plain; charset=utf-8"),
+            ("Dockerfile", b"FROM alpine\n", "text/plain; charset=utf-8"),
+            ("page.html", b"<script>alert(1)</script>", "text/plain; charset=utf-8"),
+            (
+                "spec.docx",
+                b"PK\x03\x04rest",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            ),
+            ("fake.pdf", b"<script>", "application/octet-stream"),
+            ("tool.exe", b"MZ\x00\xff", "application/octet-stream"),
+        ] {
+            assert_eq!(detect_doc_file_mime(name, data), mime, "{name}");
+        }
+        assert!(!is_inline_previewable("text/plain; charset=utf-8"));
+        assert!(!is_inline_previewable("application/octet-stream"));
     }
 }

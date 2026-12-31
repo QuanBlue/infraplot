@@ -381,13 +381,13 @@ test("a file is checked before upload, and a failed upload leaves no empty docum
   render(<ProjectDocs project={sampleProject} />, ownerMe);
   const button = (text: string) => Array.from(box.querySelectorAll("button")).find((b) => b.textContent === text)!;
   act(() => button("Upload file").click());
-  const pick = (name: string) => act(async () => {
+  const pick = (name: string, body = "x") => act(async () => {
     const input = box.querySelector<HTMLInputElement>("#doc-initial-file")!;
-    Object.defineProperty(input, "files", { configurable: true, value: [new File(["x"], name)] });
+    Object.defineProperty(input, "files", { configurable: true, value: [new File([body], name)] });
     input.dispatchEvent(new Event("change", { bubbles: true }));
   });
-  await pick("tool.exe");
-  expect(box.querySelector("dialog")!.textContent).toContain("not supported");
+  await pick("empty.bin", "");
+  expect(box.querySelector("dialog")!.textContent).toContain("This file is empty");
   expect(button("Upload").disabled).toBe(true);
   await pick("failover plan.pdf");
   expect(box.querySelector<HTMLInputElement>("#doc-title")!.value).toBe("failover plan");
@@ -404,6 +404,9 @@ test("documents are grouped by category, and a file is read and edited in place"
     restricted: false, version: 1, created_by: "Owner", updated_by: "Owner", created_at: "2026-12-30T00:00:00Z",
     updated_at: "2026-12-30T00:00:00Z", file_count: 1, revision_count: 1, excerpt: "",
   });
+  const original = HTMLDialogElement.prototype.showModal;
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  onTestFinished(() => { HTMLDialogElement.prototype.showModal = original; });
   const rows = [doc("a", "Mạng"), doc("b", "deployment"), doc("c", "runbook")];
   const file = { id: "f1", doc_id: "a", name: "notes.txt", mime: "text/plain; charset=utf-8", size: 9, version: 3, uploaded_by: "o@example.com", created_at: "2026-12-30T00:00:00Z" };
   let saved = file;
@@ -435,6 +438,10 @@ test("documents are grouped by category, and a file is read and edited in place"
   await vi.waitFor(() => expect(box.querySelector("pre")?.textContent).toBe("one\ntwo"));
   const groups = Array.from(box.querySelectorAll("ul[aria-label] [aria-expanded]"));
   expect(groups.map((el) => el.textContent)).toEqual(["Runbook1", "Deployment1", "Mạng1"]);
+  // An uploaded document is one file: it is replaced, never added to or emptied.
+  expect(button("Add file")).toBeUndefined();
+  expect(button("Replace")).toBeTruthy();
+  expect(box.querySelector('[aria-label="Delete file"]')).toBeNull();
   act(() => (groups[0] as HTMLElement).click());
   expect(box.textContent).not.toContain("Doc c");
 
@@ -456,8 +463,11 @@ test("documents are grouped by category, and a file is read and edited in place"
   expect(body).toBe("one\r\nthree");
   expect(button("Versions")).toBeTruthy();
 
-  act(() => button("Close")!.click());
-  expect(box.querySelector("pre")).toBeNull();
+  act(() => button("Full screen")!.click());
+  expect(button("Exit full screen")).toBeTruthy();
+  expect(box.querySelector("pre")).not.toBeNull();
+  act(() => box.querySelector<HTMLButtonElement>('dialog [aria-label="Close"]')!.click());
+  expect(box.querySelector("dialog")).toBeNull();
 
   act(() => box.querySelector<HTMLButtonElement>('[aria-label="Rename document"]')!.click());
   const name = box.querySelector<HTMLInputElement>('[aria-label="Document title"]')!;
@@ -472,4 +482,54 @@ test("documents are grouped by category, and a file is read and edited in place"
   expect(box.querySelector('[aria-label="Rename document"]')).toBeNull();
   expect(button("Quick edit")).toBeUndefined();
   expect(button("Add file")).toBeUndefined();
+});
+
+test("a folder is uploaded with its subfolders, and failed files can be sent again", async () => {
+  const original = HTMLDialogElement.prototype.showModal;
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  onTestFinished(() => { HTMLDialogElement.prototype.showModal = original; });
+  const created: { title: string; category: string }[] = [];
+  const removed: string[] = [];
+  let broken = true;
+  const present = { id: "old", title: "old.txt", category: "HoSo", tags: [], kind: "file", status: "published", excerpt: "", updated_by: "", updated_at: "2026-12-30T00:00:00Z", file_count: 1 };
+  const { box, render } = setup(async (url, init) => {
+    if (url.endsWith("/wikihub")) return Response.json({ configured: false });
+    if (init?.method === "POST" && url.endsWith("/docs")) {
+      created.push(JSON.parse(String(init.body)));
+      return Response.json({ doc: { id: `n${created.length}` } });
+    }
+    if (init?.method === "POST") return broken && url.includes("b.exe")
+      ? Response.json({ code: "x", message: "Disk full", field: null }, { status: 500 }) : Response.json({});
+    if (init?.method === "DELETE") {
+      removed.push(url);
+      return new Response(null, { status: 204 });
+    }
+    if (url.endsWith("/docs")) return Response.json([present]);
+    return Response.json({ doc: { ...present, content: "" }, files: [], revision_count: 1 });
+  });
+  const button = (text: string) => Array.from(box.querySelectorAll("button")).find((el) => el.textContent === text);
+  render(<ProjectDocs project={sampleProject} />, ownerMe);
+  await vi.waitFor(() => expect(box.textContent).toContain("old.txt"));
+  const input = box.querySelector<HTMLInputElement>('[aria-label="Folder to upload"]')!;
+  expect(input.hasAttribute("webkitdirectory")).toBe(true);
+  const file = (path: string, body = "x") => {
+    const made = new File([body], path.split("/").at(-1)!);
+    Object.defineProperty(made, "webkitRelativePath", { value: path });
+    return made;
+  };
+  Object.defineProperty(input, "files", { configurable: true, value: [
+    file("HoSo/a.docx"), file("HoSo/Mang/b.exe"), file("HoSo/old.txt"), file("HoSo/empty.txt", ""), file("HoSo/.DS_Store"), file("HoSo/.git/config"),
+  ] });
+  act(() => { input.dispatchEvent(new Event("change", { bubbles: true })); });
+  expect(box.querySelector("dialog")!.textContent).toContain("2 files will be uploaded");
+  expect(box.querySelector("dialog")!.textContent).toContain("Already here");
+  act(() => button("Upload")!.click());
+  await vi.waitFor(() => expect(button("Retry failed")?.disabled).toBe(false));
+  expect(created.map(({ title, category }) => `${category}/${title}`)).toEqual(["HoSo/a.docx", "HoSo/Mang/b.exe"]);
+  expect(removed).toEqual(["/api/v1/docs/n2"]);
+  expect(box.textContent).toContain("Disk full");
+  broken = false;
+  act(() => button("Retry failed")!.click());
+  await vi.waitFor(() => expect(box.querySelector("dialog")).toBeNull());
+  expect(created.map((item) => item.title)).toEqual(["a.docx", "b.exe", "b.exe"]);
 });

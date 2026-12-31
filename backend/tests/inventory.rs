@@ -2479,12 +2479,22 @@ async fn project_docs_crud_revisions_files_and_restricted_rbac(db: PgPool) {
     assert_eq!(restored["doc"]["version"], 3);
     assert!(restored["doc"]["content"].as_str().unwrap().contains("kubectl apply"));
 
-    // File upload: valid PDF succeeds, disallowed extension (.exe) is rejected with 422.
-    let bad_req = Request::post(format!("/api/v1/docs/{public_id}/files?name=payload.exe"))
+    // Any file can be uploaded, but unknown ones are only ever downloaded.
+    let other = Request::post(format!("/api/v1/docs/{public_id}/files?name=page.html"))
         .header(header::COOKIE, &owner)
-        .body(Body::from("MZfake"))
+        .body(Body::from("<script>1</script>"))
         .unwrap();
-    app.send(bad_req).await.expect(StatusCode::UNPROCESSABLE_ENTITY);
+    let other = app.send(other).await.expect(StatusCode::CREATED);
+    let other_id = id(&other);
+    let request = Request::get(format!("/api/v1/doc-files/{other_id}?inline=true"))
+        .header(header::COOKIE, &member)
+        .body(Body::empty())
+        .unwrap();
+    let other = app.router.clone().oneshot(request).await.unwrap();
+    assert!(
+        other.headers()[header::CONTENT_DISPOSITION].to_str().unwrap().starts_with("attachment;")
+    );
+    assert_eq!(other.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
 
     let pdf_req = Request::post(format!("/api/v1/docs/{public_id}/files?name=diagram.pdf"))
         .header(header::COOKIE, &owner)

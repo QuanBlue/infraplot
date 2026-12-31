@@ -19,10 +19,12 @@ import type {
   WikiHubPinnedPage,
   WikiHubSpace,
 } from "../api/types";
+import { MAX_FILE_BYTES, MAX_FOLDER_CHARS, type DocFolder, type UploadItem, buildFolders, downloadDocs, droppedItems, folderParts, pickedItems } from "../lib/docFolders";
 import { ago, dateTime, fileSize, matches } from "../lib/format";
 import { useT } from "../lib/i18n";
 import { MarkdownView, diffLines, sanitizeWikiHtml } from "../lib/markdown";
 import { useMe } from "../me";
+import { DocBatchUpload } from "./DocBatchUpload";
 import { DocFiles } from "./DocFiles";
 import { Dropdown } from "./Dropdown";
 import { Icon } from "./Icon";
@@ -51,10 +53,6 @@ function useDocConfirmation() {
   return { ask, confirmation };
 }
 
-const MAX_FILE_BYTES = 25 * 1024 * 1024;
-const ACCEPTED_FILE_EXTENSIONS =
-  ".pdf,.docx,.xlsx,.pptx,.png,.jpg,.jpeg,.webp,.md,.txt,.csv,.yaml,.yml,.json,.conf,.ini,.sh,.sql";
-
 export const DOC_CATEGORIES = [
   { key: "runbook", vi: "Runbook vận hành", en: "Runbook" },
   { key: "deployment", vi: "Triển khai / Deploy", en: "Deployment" },
@@ -67,7 +65,9 @@ export const DOC_CATEGORIES = [
 export function docCategoryLabel(category: string, t: <T>(vi: T, en: T) => T): string {
   const preset = DOC_CATEGORIES.find((c) => c.key === category);
   if (preset) return t(preset.vi, preset.en);
-  return category || t("Khác", "Other");
+  const [first, ...rest] = folderParts(category);
+  if (!first) return t("Khác", "Other");
+  return rest.length ? [docCategoryLabel(first, t), ...rest].join(" / ") : first;
 }
 
 function docStatusMeta(status: DocStatus, t: <T>(vi: T, en: T) => T): [string, "ok" | "warn" | "off"] {
@@ -79,21 +79,6 @@ function docStatusMeta(status: DocStatus, t: <T>(vi: T, en: T) => T): [string, "
     case "deprecated":
       return [t("Lỗi thời", "Deprecated"), "off"];
   }
-}
-
-/** Documents by category: the usual ones first, then the project's own. */
-function groupByCategory(docs: ProjectDocRow[]) {
-  const groups = new Map<string, ProjectDocRow[]>(DOC_CATEGORIES.map((c) => [c.key, []]));
-  for (const doc of docs) {
-    const key = doc.category || "other";
-    const list = groups.get(key);
-    if (list) list.push(doc);
-    else groups.set(key, [doc]);
-  }
-  const usual = new Set<string>(DOC_CATEGORIES.map((c) => c.key));
-  return Array.from(groups, ([key, items]) => ({ key, items }))
-    .filter((group) => group.items.length > 0)
-    .sort((a, b) => Number(!usual.has(a.key)) - Number(!usual.has(b.key)) || (usual.has(a.key) ? 0 : a.key.localeCompare(b.key, "vi")));
 }
 
 type TreeNode = {
@@ -248,7 +233,31 @@ export function ProjectDocs({ project }: { project: Project }) {
       return true;
     });
   }, [docs, statusFilter, search]);
-  const groups = useMemo(() => groupByCategory(filteredDocs), [filteredDocs]);
+  const folders = useMemo(() => buildFolders(filteredDocs, DOC_CATEGORIES.map((c) => c.key)), [filteredDocs]);
+  const [batch, setBatch] = useState<UploadItem[] | null>(null);
+  const folderInput = useRef<HTMLInputElement>(null);
+  const [downloading, setDownloading] = useState<{ done: number; total: number } | null>(null);
+  const startBatch = (items: UploadItem[]) => {
+    setEditorMode(null);
+    if (items.length) setBatch(items);
+    else toast(t("Không có tệp nào để tải lên.", "There are no files to upload."));
+  };
+  /** `within` is left out of the paths in the ZIP, which carries its name already. */
+  const downloadAll = async (list: ProjectDocRow[], name: string, within = 0) => {
+    setDownloading({ done: 0, total: list.length });
+    setActionError(null);
+    try {
+      const found = await downloadDocs(list, name, (doc) => {
+        const [first = "other", ...rest] = folderParts(doc.category);
+        return [docCategoryLabel(first, t), ...rest].slice(within);
+      }, (done, total) => setDownloading({ done, total }));
+      if (!found) toast(t("Chưa có tệp nào để tải.", "There are no files to download."));
+    } catch (failure) {
+      setActionError(failure);
+    } finally {
+      setDownloading(null);
+    }
+  };
 
   const wikiTree = useMemo(() => {
     const pages = wikiPagesQuery.data?.pages ?? [];
@@ -374,10 +383,31 @@ export function ProjectDocs({ project }: { project: Project }) {
                 </Button>
               )}
               {canEdit && (
+                <>
+                <input
+                  ref={(el) => {
+                    folderInput.current = el;
+                    el?.setAttribute("webkitdirectory", "");
+                  }}
+                  type="file"
+                  multiple
+                  className="hidden"
+                  aria-label={t("Thư mục tải lên", "Folder to upload")}
+                  onChange={(e) => {
+                    const items = pickedItems(e.target.files ?? []);
+                    e.target.value = "";
+                    startBatch(items);
+                  }}
+                />
+                <Button small onClick={() => folderInput.current?.click()}>
+                  <Icon name="folder" size={13} />
+                  {t("Tải thư mục lên", "Upload folder")}
+                </Button>
                 <Button small variant="primary" onClick={() => setEditorMode({ mode: "create" })}>
                   <Icon name="upload" size={13} />
                   {t("Tải tệp lên", "Upload file")}
                 </Button>
+                </>
               )}
             </div>
           </div>
@@ -395,6 +425,12 @@ export function ProjectDocs({ project }: { project: Project }) {
                   <h2>{t("Tài liệu nội bộ", "Internal docs")}</h2>
                   <span className="proj-count-pill">{filteredDocs.length}</span>
                 </div>
+                {docs.length > 0 && (
+                  <Button small variant="quiet" className="ml-auto" disabled={!!downloading} title={t("Tải mọi tài liệu đang hiện thành một tệp ZIP", "Download every document shown as one ZIP")} onClick={() => void downloadAll(filteredDocs, `${project.code} docs`)}>
+                    <Icon name="download" size={13} />
+                    {downloading ? `${downloading.done}/${downloading.total}` : t("Tải tất cả", "Download all")}
+                  </Button>
+                )}
                 <span className="text-[11px] text-muted" title={t("Mã hóa AES-256-GCM trong PostgreSQL", "AES-256-GCM encrypted in PostgreSQL")}>
                   <Icon name="lock" size={11} className="mr-0.5 inline" />
                   {t("Đã mã hóa", "Encrypted")}
@@ -411,40 +447,23 @@ export function ProjectDocs({ project }: { project: Project }) {
                   </div>
                 ) : (
                   <ul className="flex flex-col gap-0.5" aria-label={t("Tài liệu theo phân loại", "Documents by category")}>
-                    {groups.map(({ key, items }) => {
-                      const expanded = !!search.trim() || !closedCategories.has(key);
-                      return (
-                        <li key={key}>
-                          <button
-                            type="button"
-                            aria-expanded={expanded}
-                            onClick={() => setClosedCategories((before) => {
-                              const next = new Set(before);
-                              if (!next.delete(key)) next.add(key);
-                              return next;
-                            })}
-                            className="flex w-full cursor-pointer items-center gap-1.5 rounded-md border-0 bg-transparent px-1.5 py-1.5 text-left text-[12.5px] font-semibold text-text hover:bg-subtle"
-                          >
-                            <Icon name={expanded ? "down" : "right"} size={13} className="flex-none text-muted" />
-                            <span className="min-w-0 flex-1 truncate">{docCategoryLabel(key, t)}</span>
-                            <span className="flex-none text-[11.5px] font-normal tabular-nums text-muted">{items.length}</span>
-                          </button>
-                          {expanded && (
-                            <ul className="ml-3 flex flex-col gap-0.5 border-l border-border pl-2">
-                              {items.map((doc) => (
-                                <li key={doc.id}>
-                                  <DocTreeItem
-                                    doc={doc}
-                                    active={selectedInternalId === doc.id && !selectedWikiPageId}
-                                    onSelect={() => selectInternalDoc(doc.id)}
-                                  />
-                                </li>
-                              ))}
-                            </ul>
-                          )}
-                        </li>
-                      );
-                    })}
+                    {folders.map((folder) => (
+                      <DocFolderItem
+                        key={folder.path}
+                        folder={folder}
+                        level={0}
+                        isOpen={(path) => !!search.trim() || !closedCategories.has(path)}
+                        onToggle={(path) => setClosedCategories((before) => {
+                          const next = new Set(before);
+                          if (!next.delete(path)) next.add(path);
+                          return next;
+                        })}
+                        selectedId={selectedWikiPageId ? null : selectedInternalId}
+                        onSelect={selectInternalDoc}
+                        busy={!!downloading}
+                        onDownload={(list, name, within) => void downloadAll(list, name, within)}
+                      />
+                    ))}
                   </ul>
                 )}
               </div>
@@ -611,12 +630,24 @@ export function ProjectDocs({ project }: { project: Project }) {
       </div>
 
       {confirmation}
+      {batch && (
+        <DocBatchUpload
+          projectId={project.id}
+          items={batch}
+          docs={docs}
+          folders={allCategories}
+          folderLabel={(path) => docCategoryLabel(path, t)}
+          onClose={() => setBatch(null)}
+          onChanged={() => void refreshDocs()}
+        />
+      )}
       {/* Create / Edit Internal Doc Dialog */}
       {editorMode && (
         <DocEditorDialog
           projectId={project.id}
           mode={editorMode}
           categories={allCategories}
+          onMany={startBatch}
           onClose={() => setEditorMode(null)}
           onSaved={(docId) => {
             flushSync(() => setEditorMode(null));
@@ -671,6 +702,58 @@ export function ProjectDocs({ project }: { project: Project }) {
   );
 }
 
+const docsWithin = (folder: DocFolder): ProjectDocRow[] => [...folder.docs, ...folder.folders.flatMap(docsWithin)];
+
+function DocFolderItem({ folder, level, isOpen, onToggle, selectedId, onSelect, busy, onDownload }: {
+  folder: DocFolder;
+  level: number;
+  isOpen: (path: string) => boolean;
+  onToggle: (path: string) => void;
+  selectedId: string | null;
+  onSelect: (id: string) => void;
+  busy: boolean;
+  onDownload: (docs: ProjectDocRow[], name: string, within: number) => void;
+}) {
+  const t = useT();
+  const open = isOpen(folder.path);
+  const label = level === 0 ? docCategoryLabel(folder.path, t) : folder.name;
+  const download = (docs: ProjectDocRow[], name: string, title: string) => (
+    <Button small variant="quiet" className="!h-7 !min-h-7 flex-none !px-1.5 !text-muted hover:!text-text" disabled={busy} aria-label={title} title={title} onClick={() => onDownload(docs, name, level + 1)}>
+      <Icon name="download" size={13} />
+    </Button>
+  );
+  return (
+    <li>
+      <div className="flex items-center rounded-md hover:bg-subtle">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => onToggle(folder.path)}
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 border-0 bg-transparent px-1.5 py-1.5 text-left text-[12.5px] font-semibold text-text"
+        >
+          <Icon name={open ? "down" : "right"} size={13} className="flex-none text-muted" />
+          <span className="min-w-0 [overflow-wrap:anywhere]">{label}</span>
+          <span className="flex-none text-[11.5px] font-normal tabular-nums text-muted">{folder.count}</span>
+        </button>
+        {download(docsWithin(folder), label, t(`Tải thư mục ${label}`, `Download folder ${label}`))}
+      </div>
+      {open && (
+        <ul className="ml-3 flex flex-col gap-0.5 border-l border-border pl-1.5">
+          {folder.folders.map((inner) => (
+            <DocFolderItem key={inner.path} folder={inner} level={level + 1} isOpen={isOpen} onToggle={onToggle} selectedId={selectedId} onSelect={onSelect} busy={busy} onDownload={onDownload} />
+          ))}
+          {folder.docs.map((doc) => (
+            <li key={doc.id} className={`flex items-center rounded-md ${selectedId === doc.id ? "bg-accent-soft/60" : "hover:bg-subtle"}`}>
+              <DocTreeItem doc={doc} active={selectedId === doc.id} onSelect={() => onSelect(doc.id)} />
+              {download([doc], doc.title, t(`Tải ${doc.title}`, `Download ${doc.title}`))}
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
 function DocTreeItem({ doc, active, onSelect }: { doc: ProjectDocRow; active: boolean; onSelect: () => void }) {
   const t = useT();
   const [statusLabel, statusTone] = docStatusMeta(doc.status, t);
@@ -680,9 +763,7 @@ function DocTreeItem({ doc, active, onSelect }: { doc: ProjectDocRow; active: bo
       aria-current={active || undefined}
       title={doc.title}
       onClick={onSelect}
-      className={`flex w-full cursor-pointer flex-col gap-0.5 rounded-md border-0 px-2 py-1.5 text-left transition-colors ${
-        active ? "bg-accent-soft/60" : "bg-transparent hover:bg-subtle"
-      }`}
+      className="flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5 border-0 bg-transparent px-2 py-1.5 text-left"
     >
       <span className={`line-clamp-2 text-[12.5px] leading-[1.45] [overflow-wrap:anywhere] ${active ? "font-semibold text-accent" : "text-text"}`}>
         {doc.pinned && <span className="mr-1 text-accent" title={t("Đã ghim", "Pinned")}>★</span>}
@@ -844,7 +925,7 @@ function InternalDocReader({
         files={files}
         canEdit={canEdit}
         uploading={uploadingFile}
-        accept={ACCEPTED_FILE_EXTENSIONS}
+        single={isFile}
         onUpload={onUploadFile}
         onDelete={onDeleteFile}
         leave={leave}
@@ -915,12 +996,15 @@ function DocEditorDialog({
   projectId,
   mode,
   categories,
+  onMany,
   onClose,
   onSaved,
 }: {
   projectId: string;
   mode: { mode: "create" } | { mode: "edit"; detail: ProjectDocDetail };
   categories: string[];
+  /** Several files or a folder were chosen instead of one file. */
+  onMany: (items: UploadItem[]) => void;
   onClose: () => void;
   onSaved: (docId: string) => void;
 }) {
@@ -965,14 +1049,17 @@ function DocEditorDialog({
   const needsFile = !isEdit;
   const pickFile = (file: File | null | undefined) => {
     if (!file) return;
-    // Dropped files skip the picker's own filter.
-    const problem = !ACCEPTED_FILE_EXTENSIONS.split(",").some((extension) => file.name.toLowerCase().endsWith(extension))
-      ? t("Loại tệp này không được hỗ trợ.", "This file type is not supported.")
-      : file.size > MAX_FILE_BYTES ? t("Tệp vượt quá giới hạn 25 MB.", "File exceeds the 25 MB limit.") : "";
+    const problem = file.size > MAX_FILE_BYTES ? t("Tệp vượt quá giới hạn 25 MB.", "File exceeds the 25 MB limit.")
+      : file.size === 0 ? t("Tệp này rỗng.", "This file is empty.") : "";
     setError(problem ? new Error(problem) : null);
     if (problem) return;
     setInitialFile(file);
     if (!title.trim()) setTitle(file.name.replace(/\.[^.]+$/, ""));
+  };
+  const pickItems = (items: UploadItem[]) => {
+    const [first] = items;
+    if (items.length > 1 || first?.folder) onMany(items);
+    else pickFile(first?.file);
   };
   const categoryOptions = [...new Set([...DOC_CATEGORIES.map((c) => c.key as string), ...categories, ...(customCategory ? [] : [category])])].filter(Boolean);
 
@@ -1054,13 +1141,13 @@ function DocEditorDialog({
   );
   const categoryField = (
     <div className="form-field">
-      <label htmlFor="doc-category">{t("Phân loại", "Category")}</label>
+      <label htmlFor="doc-category">{t("Thư mục", "Folder")}</label>
       <Dropdown
         id="doc-category"
         value={customCategory ? "+" : category}
         options={[
           ...categoryOptions.map((value) => ({ value, label: docCategoryLabel(value, t) })),
-          { value: "+", label: t("Tự nhập loại khác…", "Enter another…") },
+          { value: "+", label: t("Thư mục khác…", "Another folder…") },
         ]}
         onChange={(next) => {
           setCustomCategory(next === "+");
@@ -1070,11 +1157,11 @@ function DocEditorDialog({
       {customCategory && (
         <input
           className="input"
-          aria-label={t("Tên loại mới", "New category name")}
-          placeholder={t("Tên loại mới", "New category name")}
+          aria-label={t("Tên thư mục, dùng / cho thư mục con", "Folder name, use / for subfolders")}
+          placeholder={t("Tên thư mục, dùng / cho thư mục con", "Folder name, use / for subfolders")}
           value={category}
           onChange={(e) => setCategory(e.target.value)}
-          maxLength={60}
+          maxLength={MAX_FOLDER_CHARS}
           autoFocus
         />
       )}
@@ -1159,7 +1246,7 @@ function DocEditorDialog({
               <label
                 onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
                 onDragLeave={() => setDragging(false)}
-                onDrop={(e) => { e.preventDefault(); setDragging(false); pickFile(e.dataTransfer.files[0]); }}
+                onDrop={(e) => { e.preventDefault(); setDragging(false); void droppedItems(e.dataTransfer).then(pickItems, setError); }}
                 className={`flex cursor-pointer items-center gap-3.5 rounded-lg border border-dashed p-4 transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent ${
                   dragging ? "border-accent bg-accent/8" : initialFile ? "border-ok/50 bg-ok/8" : "border-border-strong bg-subtle/40 hover:bg-subtle"
                 }`}
@@ -1169,15 +1256,19 @@ function DocEditorDialog({
                   type="file"
                   className="sr-only"
                   aria-label={t("Tệp tải lên", "File to upload")}
-                  accept={ACCEPTED_FILE_EXTENSIONS}
-                  onChange={(e) => { pickFile(e.target.files?.[0]); e.target.value = ""; }}
+                  multiple
+                  onChange={(e) => {
+                    const items = pickedItems(e.target.files ?? []);
+                    e.target.value = "";
+                    pickItems(items);
+                  }}
                 />
                 <span className="grid size-10 flex-none place-items-center rounded-lg border border-border bg-surface text-accent">
                   <Icon name={initialFile ? "circleCheck" : "upload"} size={18} />
                 </span>
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <b className="font-semibold [overflow-wrap:anywhere]">{initialFile?.name ?? t("Kéo tệp vào đây hoặc bấm để chọn", "Drop a file here or click to choose")}</b>
-                  <small className="text-[12px] text-muted">{initialFile ? fileSize(initialFile.size) : t("PDF, Office, ảnh, văn bản hoặc tệp cấu hình, tối đa 25 MB", "PDF, Office, image, text or config file, up to 25 MB")}</small>
+                  <b className="font-semibold [overflow-wrap:anywhere]">{initialFile?.name ?? t("Kéo tệp hoặc thư mục vào đây, hoặc bấm để chọn tệp", "Drop files or a folder here, or click to choose files")}</b>
+                  <small className="text-[12px] text-muted">{initialFile ? fileSize(initialFile.size) : t("Mọi loại tệp, mỗi tệp tối đa 25 MB", "Any file type, up to 25 MB each")}</small>
                 </span>
                 {initialFile && <span className="flex-none text-[12.5px] font-medium text-accent">{t("Đổi tệp", "Replace")}</span>}
               </label>

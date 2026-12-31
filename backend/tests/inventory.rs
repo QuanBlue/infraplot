@@ -2561,6 +2561,20 @@ async fn project_docs_crud_revisions_files_and_restricted_rbac(db: PgPool) {
         assert_eq!(body, expected.as_bytes());
     }
 
+    // The list names every file, and a folder can be at the top level.
+    let rows = app.get(&member, &docs_url).await.expect(StatusCode::OK);
+    let row = rows.as_array().unwrap().iter().find(|row| row["id"] == public_id.as_str()).unwrap();
+    let names: Vec<_> =
+        row["files"].as_array().unwrap().iter().map(|f| f["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["page.html", "diagram.pdf"]);
+    let top = json!({ "title": "Top", "category": "", "tags": [], "kind": "file", "content": "",
+        "status": "published", "pinned": false, "restricted": false, "summary": "" });
+    let top = app.call(&owner, "POST", &docs_url, top).await.expect(StatusCode::CREATED);
+    assert_eq!(top["doc"]["category"], "");
+    app.call(&owner, "DELETE", &format!("/docs/{}", id(&top["doc"])), Value::Null)
+        .await
+        .expect(StatusCode::NO_CONTENT);
+
     // Create a RESTRICTED doc + attach file: only SuperAdmin, ProjectAdmin, Owner, Infra BO, App BO can see it.
     let secret_doc = app
         .call(

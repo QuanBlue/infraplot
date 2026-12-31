@@ -12,8 +12,9 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::PgConnection;
+use std::collections::HashMap;
 use ts_rs::TS;
 use uuid::Uuid;
 
@@ -86,6 +87,14 @@ pub struct ProjectDocRow {
     #[ts(type = "number")]
     pub revision_count: i64,
     pub excerpt: String,
+    pub files: Vec<ProjectDocFileName>,
+}
+
+#[derive(Serialize, Deserialize, TS)]
+#[ts(export, export_to = "types.ts")]
+pub struct ProjectDocFileName {
+    pub id: Uuid,
+    pub name: String,
 }
 
 #[derive(Serialize, Deserialize, TS)]
@@ -376,11 +385,29 @@ async fn list(
     .fetch_all(&mut *db)
     .await?;
 
+    let names = sqlx::query_as::<_, (Uuid, Value)>(
+        "SELECT f.doc_id, jsonb_build_object('id', f.id, 'name', f.name)
+         FROM project_doc_files f JOIN project_docs d ON d.id = f.doc_id
+         WHERE d.project_id = $1 AND ($2 OR NOT d.restricted)
+         ORDER BY f.id",
+    )
+    .bind(project_id)
+    .bind(allow_restricted)
+    .fetch_all(&mut *db)
+    .await?;
+    let mut files: HashMap<String, Vec<ProjectDocFileName>> = HashMap::new();
+    for (doc_id, raw) in names {
+        let name = state.cipher.decode("project_doc_files", raw)?;
+        files.entry(doc_id.to_string()).or_default().push(name);
+    }
+
     let mut docs = Vec::with_capacity(rows.len());
     for raw in rows {
         let mut opened = state.cipher.open_record("project_docs", raw)?;
         let content = opened["content"].as_str().unwrap_or("").to_owned();
         opened["excerpt"] = json!(make_excerpt(&content));
+        let own = opened["id"].as_str().and_then(|id| files.remove(id)).unwrap_or_default();
+        opened["files"] = json!(own);
         docs.push(serde_json::from_value::<ProjectDocRow>(opened).map_err(ApiError::internal)?);
     }
     docs.sort_by(|a, b| {
@@ -404,10 +431,8 @@ async fn create(
         return Err(ApiError::Forbidden);
     }
     let title = text("title", &input.title, 1, 200)?;
-    let category = {
-        let cleaned = text("category", &input.category, 0, 300)?;
-        if cleaned.is_empty() { "runbook".to_string() } else { cleaned }
-    };
+    // The folder the document is in. Empty is the top level.
+    let category = text("category", &input.category, 0, 300)?;
     let tags = clean_tags(input.tags)?;
     let content = clean_content(&input.content)?;
     let summary = text("summary", &input.summary, 0, 300)?;
@@ -480,10 +505,8 @@ async fn update(
         return Err(ApiError::Stale);
     }
     let title = text("title", &input.title, 1, 200)?;
-    let category = {
-        let cleaned = text("category", &input.category, 0, 300)?;
-        if cleaned.is_empty() { "runbook".to_string() } else { cleaned }
-    };
+    // The folder the document is in. Empty is the top level.
+    let category = text("category", &input.category, 0, 300)?;
     let tags = clean_tags(input.tags)?;
     let content = clean_content(&input.content)?;
     let summary = text("summary", &input.summary, 0, 300)?;

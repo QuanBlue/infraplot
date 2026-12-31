@@ -13,7 +13,8 @@ import { CompletenessCard } from "../components/Completeness";
 import { Icon, type IconName } from "../components/Icon";
 import { MapPreview } from "../components/MapPreview";
 import { ProjectCloudNetwork } from "../components/ProjectCloudNetwork";
-import { ProjectDocs, docCategoryLabel } from "../components/ProjectDocs";
+import { ProjectDocs } from "../components/ProjectDocs";
+import { countFiles, docParts, folderName, folderNames } from "../lib/docFolders";
 import { ProjectIcon } from "../components/ProjectIcon";
 import { ProjectLinksBar, ProjectSettings } from "../components/ProjectSettings";
 import { formatStorage, serverRoleIcon } from "../components/ServerPanel";
@@ -222,7 +223,7 @@ export function ProjectDetail() {
               ["servers", t("Server", "Servers"), servers.data && mine.length],
               ["network", t("Mạng & Cloud", "Cloud & Network")],
               ["domains", t("Tên miền & SSL", "Domains & SSL"), domains.data && projectDomains.length],
-              ["docs", docsLabel, projectDocs.data && projectDocs.data.length],
+              ["docs", docsLabel, projectDocs.data && countFiles(projectDocs.data)],
               ["security", securityLabel, openCount],
               ...(editable ? ([["settings", t("Cài đặt", "Settings")]] as ["settings", string][]) : []),
             ]}
@@ -433,7 +434,7 @@ export function ProjectDetail() {
                 <div className="profile-card__head">
                   <div className="flex items-center gap-2">
                     <h2>{docsLabel}</h2>
-                    <span className="proj-count-pill">{projectDocs.data?.length ?? 0}</span>
+                    <span className="proj-count-pill">{countFiles(projectDocs.data ?? [])}</span>
                   </div>
                   <Button small variant="quiet" onClick={() => setTab("docs")}>
                     {t("Xem tất cả", "Open docs")}
@@ -470,11 +471,11 @@ export function ProjectDetail() {
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5 truncate text-[12.5px] font-medium text-text">
                               {doc.pinned && <span className="text-accent">★</span>}
-                              <span className="truncate">{doc.title}</span>
+                              <span className="truncate">{folderName(docParts(doc), t)}</span>
                               {doc.restricted && <Icon name="lock" size={11} className="flex-none text-warn" />}
                             </div>
                             <div className="text-[11px] text-muted">
-                              {docCategoryLabel(doc.category, t)} · v{doc.version} · {ago(doc.updated_at)}
+                              {[folderNames(docParts(doc), t).slice(0, -1).join(" / "), t(`${countFiles([doc])} tệp`, `${countFiles([doc])} files`), ago(doc.updated_at)].filter(Boolean).join(" · ")}
                             </div>
                           </div>
                         </button>

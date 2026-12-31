@@ -30,7 +30,7 @@ function fileView(file: ProjectDocFile): FileView {
 }
 
 const FILE_ICONS: Record<FileView, IconName> = {
-  word: "docs", excel: "report", pdf: "docs", image: "camera", markdown: "docs", text: "terminal", none: "docs",
+  word: "file", excel: "report", pdf: "file", image: "camera", markdown: "file", text: "terminal", none: "file",
 };
 export const fileIcon = (file: ProjectDocFile) => FILE_ICONS[fileView(file)];
 
@@ -395,15 +395,11 @@ function VersionsDialog({ file, canEdit, busy, onRestore, onClose }: {
   );
 }
 
-/** The files of a document. One is downloaded and shown only when the reader asks for it. */
-export function DocFiles({ docId, files, canEdit, single, uploading, onUpload, onDelete, leave }: {
+/** The files of a folder. One is downloaded and shown only when the reader asks for it. */
+export function DocFiles({ docId, files, canEdit, onDelete, leave }: {
   docId: string;
   files: ProjectDocFile[];
   canEdit: boolean;
-  /** An uploaded document is one file: it can be replaced, not added to. */
-  single: boolean;
-  uploading: boolean;
-  onUpload: (file: File) => void;
   onDelete: (file: ProjectDocFile) => void;
   /** Lets the page around ask before it closes an unsaved edit. */
   leave: RefObject<((action: () => void) => void) | null>;
@@ -422,7 +418,6 @@ export function DocFiles({ docId, files, canEdit, single, uploading, onUpload, o
   const [fullScreen, setFullScreen] = useState(false);
   const [versionsOf, setVersionsOf] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
-  const picker = useRef<HTMLInputElement>(null);
   const replacer = useRef<HTMLInputElement>(null);
   const [replacing, setReplacing] = useState<ProjectDocFile | null>(null);
   const output = useRef<(() => Promise<BlobPart>) | null>(null);
@@ -531,30 +526,10 @@ export function DocFiles({ docId, files, canEdit, single, uploading, onUpload, o
     setChosen(id);
   });
 
-  const attach = canEdit && (!single || files.length === 0) && (
-    <>
-      <input
-        ref={picker}
-        type="file"
-        className="hidden"
-        aria-label={t("Thêm tệp", "Add file")}
-        onChange={(e) => {
-          const next = e.target.files?.[0];
-          e.target.value = "";
-          if (next) onUpload(next);
-        }}
-      />
-      <Button small variant="quiet" disabled={uploading || editing} title={t("Tối đa 25 MB", "Up to 25 MB")} onClick={() => picker.current?.click()}>
-        <Icon name="plus" size={13} />
-        {uploading ? t("Đang tải lên…", "Uploading…") : t("Thêm tệp", "Add file")}
-      </Button>
-    </>
-  );
-
   const viewer = { editing, onDirty: markDirty, output };
   const viewKey = `${file?.id}:${drawn}:${round}`;
   return (
-    <div className="flex min-w-0 flex-col border-t border-border">
+    <div className="flex min-w-0 flex-col">
       <input
         ref={replacer}
         type="file"
@@ -567,18 +542,8 @@ export function DocFiles({ docId, files, canEdit, single, uploading, onUpload, o
           if (next && replacing) void replace(replacing, next);
         }}
       />
-      {!(single && files.length === 1) && (
-      <div className="flex items-center justify-between gap-2 px-4 pt-2.5 pb-1">
-        <h3 className="text-[13px] font-semibold text-text">
-          {t("Tệp", "Files")} <span className="ml-0.5 font-normal text-muted">{files.length}</span>
-        </h3>
-        {attach}
-      </div>
-      )}
       {error && !file ? <div className="px-4 pt-3"><ErrorMessage error={error} /></div> : null}
-      {files.length === 0 ? (
-        <p className="px-4 pb-3 text-[12.5px] text-muted">{t("Chưa có tệp nào.", "No files yet.")}</p>
-      ) : (
+      {files.length > 0 && (
         <ul className="flex flex-col gap-0.5 p-2">
           {files.map((item) => {
             return (
@@ -619,7 +584,7 @@ export function DocFiles({ docId, files, canEdit, single, uploading, onUpload, o
                       {t("Bản trước", "Versions")}
                     </Button>
                   )}
-                  {canEdit && !(single && files.length === 1) && (
+                  {canEdit && (
                     <Button small variant="quiet" aria-label={t("Xóa tệp", "Delete file")} title={t("Xóa tệp", "Delete file")} onClick={() => onDelete(item)}>
                       <Icon name="trash" size={13} />
                     </Button>

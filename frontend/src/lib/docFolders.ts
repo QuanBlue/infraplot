@@ -1,40 +1,95 @@
 import type { ProjectDocDetail, ProjectDocRow } from "../api/types";
 import { api, download, saveFile } from "../api/client";
 
-/** A document's category is its folder. "Network/Diagrams" is a folder inside another. */
-export type DocFolder = { path: string; name: string; folders: DocFolder[]; docs: ProjectDocRow[]; count: number };
+/** A folder of documents. The server keeps one as a document: `category` is the path above it, `title` its name. */
+export type DocFolder = {
+  key: string;
+  parts: string[];
+  /** Missing when the folder only holds other folders. */
+  doc: ProjectDocRow | null;
+  folders: DocFolder[];
+  /** Files inside, at any depth. */
+  count: number;
+};
 
-export const folderParts = (category: string) => category.split("/").map((part) => part.trim()).filter(Boolean);
-export const MAX_FOLDER_CHARS = 300;
+export const DOC_CATEGORIES = [
+  { key: "runbook", vi: "Runbook vận hành", en: "Runbook" },
+  { key: "deployment", vi: "Triển khai / Deploy", en: "Deployment" },
+  { key: "incident", vi: "Xử lý sự cố", en: "Incident" },
+  { key: "backup_dr", vi: "Backup & DR", en: "Backup & DR" },
+  { key: "architecture", vi: "Kiến trúc", en: "Architecture" },
+  { key: "other", vi: "Khác", en: "Other" },
+] as const;
+
+type Translate = <T>(vi: T, en: T) => T;
+
+/** The names to show. Only a top level folder can be one of the usual ones. */
+export const folderNames = (parts: string[], t: Translate) => parts.map((part, i) => {
+  const usual = i === 0 ? DOC_CATEGORIES.find((item) => item.key === part) : undefined;
+  return usual ? t(usual.vi, usual.en) : part;
+});
+export const folderName = (parts: string[], t: Translate) => folderNames(parts, t).at(-1) ?? t("Ngoài cùng", "Top level");
+
+export const folderParts = (path: string) => path.split("/").map((part) => part.trim()).filter(Boolean);
+export const docParts = (doc: { category: string; title: string }) => folderParts(`${doc.category}/${doc.title}`);
 export const MAX_FILE_BYTES = 25 * 1024 * 1024;
+export const pathFits = (parts: string[]) => (parts.at(-1)?.length ?? 0) <= 200 && parts.slice(0, -1).join("/").length <= 300;
 
-export function buildFolders(docs: ProjectDocRow[], usual: readonly string[]): DocFolder[] {
-  const top: DocFolder = { path: "", name: "", folders: [], docs: [], count: 0 };
-  for (const doc of docs) {
+/** Joins a folder and what was typed under it. "Runbook" typed at the top is the usual Runbook folder. */
+export function joinPath(parent: string[], below: string) {
+  const [first = "", ...rest] = [...parent, ...folderParts(below)];
+  const same = (name: string) => name.toLowerCase() === first.toLowerCase();
+  const usual = DOC_CATEGORIES.find((item) => same(item.key) || same(item.vi) || same(item.en));
+  return [usual?.key ?? first, ...rest].filter(Boolean);
+}
+
+/** Text written in the app counts as a file. */
+const fileCount = (doc: ProjectDocRow) => doc.files.length + (doc.kind === "markdown" ? 1 : 0);
+export const countFiles = (docs: ProjectDocRow[]) => docs.reduce((sum, doc) => sum + fileCount(doc), 0);
+
+export function buildFolders(docs: ProjectDocRow[]): DocFolder[] {
+  const top: DocFolder = { key: "", parts: [], doc: null, folders: [], count: 0 };
+  // Oldest first, so that of two folders with one name the same one always leads.
+  for (const doc of [...docs].sort((a, b) => (a.id < b.id ? -1 : 1))) {
+    const parts = docParts(doc);
+    if (!parts.length) parts.push(doc.title);
+    const files = fileCount(doc);
     let folder = top;
-    for (const name of folderParts(doc.category || "other")) {
-      const path = folder.path ? `${folder.path}/${name}` : name;
-      let next = folder.folders.find((item) => item.path === path);
-      if (!next) {
-        next = { path, name, folders: [], docs: [], count: 0 };
+    parts.forEach((_, i) => {
+      const path = parts.slice(0, i + 1);
+      const key = path.join("/");
+      const last = i === parts.length - 1;
+      let next = folder.folders.find((item) => item.key === key);
+      if (!next || (last && next.doc)) {
+        next = { key: next ? `${key}/${doc.id}` : key, parts: path, doc: null, folders: [], count: 0 };
         folder.folders.push(next);
       }
-      next.count++;
+      next.count += files;
       folder = next;
-    }
-    folder.docs.push(doc);
+    });
+    folder.doc = doc;
   }
-  const rank = (path: string) => {
-    const at = usual.indexOf(path);
-    return at < 0 ? usual.length : at;
+  const rank = (folder: DocFolder) => {
+    const at = DOC_CATEGORIES.findIndex((item) => item.key === folder.key);
+    return at < 0 ? DOC_CATEGORIES.length : at;
   };
   const sort = (folders: DocFolder[]) => {
-    folders.sort((a, b) => rank(a.path) - rank(b.path) || a.name.localeCompare(b.name, "vi", { numeric: true }));
+    folders.sort((a, b) => rank(a) - rank(b) || (a.parts.at(-1) ?? "").localeCompare(b.parts.at(-1) ?? "", "vi", { numeric: true }));
     folders.forEach((folder) => sort(folder.folders));
   };
   sort(top.folders);
   return top.folders;
 }
+
+export const allFolders = (folders: DocFolder[]): DocFolder[] => folders.flatMap((folder) => [folder, ...allFolders(folder.folders)]);
+export const docsWithin = (folder: DocFolder): ProjectDocRow[] => allFolders([folder]).flatMap((item) => item.doc ?? []);
+
+/** Keeps the folders that match and the ones that lead to them. */
+export const pickFolders = (folders: DocFolder[], match: (doc: ProjectDocRow) => boolean): DocFolder[] =>
+  folders.flatMap((folder) => {
+    const inside = pickFolders(folder.folders, match);
+    return inside.length || (folder.doc && match(folder.doc)) ? [{ ...folder, folders: inside }] : [];
+  });
 
 const safeName = (name: string) => name.replace(/[\\/:*?"<>|]/g, "_").trim().replace(/^\.*$/, "_");
 
@@ -48,10 +103,9 @@ export async function downloadDocs(
     const detail = await api<ProjectDocDetail>("GET", `/docs/${doc.id}`);
     const folder = folderOf(doc).map(safeName);
     if (detail.doc.kind === "markdown" && detail.doc.content) {
-      files.push({ id: "", path: folder, name: `${safeName(doc.title)}.md\0${detail.doc.content}` });
+      files.push({ id: "", path: folder, name: `${safeName(docParts(doc).at(-1) ?? "")}.md\0${detail.doc.content}` });
     }
-    const own = detail.files.length > 1 ? [safeName(doc.title)] : [];
-    for (const file of detail.files) files.push({ id: file.id, path: [...folder, ...own], name: file.name });
+    for (const file of detail.files) files.push({ id: file.id, path: folder, name: file.name });
     onProgress(0, docs.length);
   }
   const read = async (file: (typeof files)[number]) => {
@@ -60,7 +114,7 @@ export async function downloadDocs(
   };
   const [only] = files;
   if (!only) return false;
-  if (docs.length === 1 && files.length === 1) {
+  if (files.length === 1) {
     const { title, data } = await read(only);
     saveFile(new Blob([data as BlobPart]), title);
     return true;
@@ -87,7 +141,7 @@ const isJunk = ({ file, folder }: UploadItem) =>
   /^(\.DS_Store|Thumbs\.db|desktop\.ini|~\$.*|\._.*)$/i.test(file.name) || folderParts(folder).some((part) => part === ".git" || part === "__MACOSX");
 
 export const pickedItems = (files: Iterable<File>): UploadItem[] =>
-  Array.from(files, (file) => ({ file, folder: (file.webkitRelativePath ?? "").split("/").slice(0, -1).join("/") })).filter((item) => !isJunk(item));
+  Array.from(files, (file) => ({ file, folder: (file.webkitRelativePath ?? "").split("/").slice(0, -1).join("/").normalize("NFC") })).filter((item) => !isJunk(item));
 
 /** Dropped folders arrive as entries that must be walked. Call it before the drop event ends. */
 export async function droppedItems(data: DataTransfer): Promise<UploadItem[]> {
@@ -110,5 +164,5 @@ export async function droppedItems(data: DataTransfer): Promise<UploadItem[]> {
     }
   };
   for (const entry of entries) await walk(entry, "");
-  return out.filter((item) => !isJunk(item));
+  return out.map((item) => ({ ...item, folder: item.folder.normalize("NFC") })).filter((item) => !isJunk(item));
 }

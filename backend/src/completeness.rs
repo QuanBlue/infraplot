@@ -196,8 +196,10 @@ async fn reports(
             p.owner_id IS NOT NULL,
             p.bo_id IS NOT NULL,
             EXISTS (SELECT FROM maps WHERE project_id = p.id AND NOT archived),
-            EXISTS (SELECT FROM project_docs
-                    WHERE project_id = p.id AND status = 'published' AND NOT restricted),
+            -- An empty folder is not documentation.
+            EXISTS (SELECT FROM project_docs d
+                    WHERE d.project_id = p.id AND d.status = 'published' AND NOT d.restricted
+                      AND (d.kind = 'markdown' OR EXISTS (SELECT FROM project_doc_files WHERE doc_id = d.id))),
             (SELECT bool_and(active) FROM contacts WHERE id IN
                 (p.owner_id, p.bo_id, p.pm_id, p.app_bo_id, p.deploy_dev_id, p.project_dev_id))]
          FROM projects p

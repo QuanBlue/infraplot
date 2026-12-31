@@ -2,10 +2,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useSearchParams } from "react-router";
-import { api, upload } from "../api/client";
+import { api } from "../api/client";
 import type {
   CreatedWikiHubPage,
-  DocKind,
   DocStatus,
   Project,
   ProjectDocDetail,
@@ -19,13 +18,13 @@ import type {
   WikiHubPinnedPage,
   WikiHubSpace,
 } from "../api/types";
-import { MAX_FILE_BYTES, MAX_FOLDER_CHARS, type DocFolder, type UploadItem, buildFolders, downloadDocs, droppedItems, folderParts, pickedItems } from "../lib/docFolders";
-import { ago, dateTime, fileSize, matches } from "../lib/format";
+import { type DocFolder, type UploadItem, allFolders, buildFolders, countFiles, docParts, docsWithin, downloadDocs, folderName, folderNames, folderParts, joinPath, pathFits, pickFolders, pickedItems } from "../lib/docFolders";
+import { ago, dateTime, matches } from "../lib/format";
 import { useT } from "../lib/i18n";
 import { MarkdownView, diffLines, sanitizeWikiHtml } from "../lib/markdown";
 import { useMe } from "../me";
-import { DocBatchUpload } from "./DocBatchUpload";
 import { DocFiles } from "./DocFiles";
+import { DocUpload, FolderIcon, FolderPicker, NewFolderDialog } from "./DocUpload";
 import { Dropdown } from "./Dropdown";
 import { Icon } from "./Icon";
 import { Skeleton } from "./Skeleton";
@@ -51,23 +50,6 @@ function useDocConfirmation() {
     </Dialog>
   );
   return { ask, confirmation };
-}
-
-export const DOC_CATEGORIES = [
-  { key: "runbook", vi: "Runbook vận hành", en: "Runbook" },
-  { key: "deployment", vi: "Triển khai / Deploy", en: "Deployment" },
-  { key: "incident", vi: "Xử lý sự cố", en: "Incident" },
-  { key: "backup_dr", vi: "Backup & DR", en: "Backup & DR" },
-  { key: "architecture", vi: "Kiến trúc", en: "Architecture" },
-  { key: "other", vi: "Khác", en: "Other" },
-] as const;
-
-export function docCategoryLabel(category: string, t: <T>(vi: T, en: T) => T): string {
-  const preset = DOC_CATEGORIES.find((c) => c.key === category);
-  if (preset) return t(preset.vi, preset.en);
-  const [first, ...rest] = folderParts(category);
-  if (!first) return t("Khác", "Other");
-  return rest.length ? [docCategoryLabel(first, t), ...rest].join(" / ") : first;
 }
 
 function docStatusMeta(status: DocStatus, t: <T>(vi: T, en: T) => T): [string, "ok" | "warn" | "off"] {
@@ -133,17 +115,16 @@ export function ProjectDocs({ project }: { project: Project }) {
   const [statusFilter, setStatusFilter] = useState<"all" | DocStatus>("all");
 
   const [selectedWikiPageId, setSelectedWikiPageId] = useState<string | null>(null);
-  const [editorMode, setEditorMode] = useState<null | { mode: "create" } | { mode: "edit"; detail: ProjectDocDetail }>(null);
+  const [editing, setEditing] = useState<{ detail: ProjectDocDetail; folder: DocFolder } | null>(null);
   const [revisionsDocId, setRevisionsDocId] = useState<string | null>(null);
   const [bindingDialogOpen, setBindingDialogOpen] = useState(false);
   const [createWikiDialogOpen, setCreateWikiDialogOpen] = useState(false);
-  const [uploadingFile, setUploadingFile] = useState(false);
   const { ask, confirmation } = useDocConfirmation();
   const remove = useUndoDelete();
   const [actionError, setActionError] = useState<unknown>(null);
 
   const leaveFiles = useRef<((action: () => void) => void) | null>(null);
-  const [closedCategories, setClosedCategories] = useState<ReadonlySet<string>>(new Set());
+  const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
 
   const docsQuery = useKept(useQuery({
     queryKey: ["project-docs", project.id],
@@ -166,13 +147,16 @@ export function ProjectDocs({ project }: { project: Project }) {
   });
 
   const docs = useMemo(() => docsQuery.data ?? [], [docsQuery.data]);
+  const folders = useMemo(() => buildFolders(docs), [docs]);
   const urlDocId = params.get("doc");
-
-  const selectedInternalId = useMemo(() => {
+  const urlFolder = params.get("folder");
+  const selected = useMemo(() => {
     if (selectedWikiPageId) return null;
-    if (urlDocId && docs.some((d) => d.id === urlDocId)) return urlDocId;
-    return docs[0]?.id ?? null;
-  }, [docs, selectedWikiPageId, urlDocId]);
+    const all = allFolders(folders);
+    const byDoc = (id: string | undefined) => all.find((folder) => folder.doc && folder.doc.id === id);
+    return (urlDocId && byDoc(urlDocId)) || (urlFolder && all.find((folder) => folder.key === urlFolder)) || byDoc(docs[0]?.id) || null;
+  }, [docs, folders, selectedWikiPageId, urlDocId, urlFolder]);
+  const selectedInternalId = selected?.doc?.id ?? null;
 
   const detailQuery = useKept(useQuery({
     queryKey: ["project-doc-detail", selectedInternalId],
@@ -190,20 +174,24 @@ export function ProjectDocs({ project }: { project: Project }) {
     enabled: wikiConfigured && !!selectedWikiPageId,
   });
 
-  const selectInternalDoc = (docId: string) => {
+  const openAt = (key: "doc" | "folder", value: string) => {
     setSelectedWikiPageId(null);
     const next = new URLSearchParams(params);
     next.set("tab", "docs");
-    next.set("doc", docId);
+    next.delete("doc");
+    next.delete("folder");
+    next.set(key, value);
     setParams(next, { replace: true });
   };
+  const openFolder = (folder: DocFolder) => folder.doc ? openAt("doc", folder.doc.id) : openAt("folder", folder.key);
 
   const selectWikiPage = (pageId: string) => {
     const open = () => {
       setSelectedWikiPageId(pageId);
-      if (params.has("doc")) {
+      if (params.has("doc") || params.has("folder")) {
         const next = new URLSearchParams(params);
         next.delete("doc");
+        next.delete("folder");
         setParams(next, { replace: true });
       }
     };
@@ -211,35 +199,21 @@ export function ProjectDocs({ project }: { project: Project }) {
     else open();
   };
 
-  const allCategories = useMemo(() => {
-    const known = new Set<string>(DOC_CATEGORIES.map((c) => c.key));
-    const extras: string[] = [];
-    for (const doc of docs) {
-      if (doc.category && !known.has(doc.category)) {
-        known.add(doc.category);
-        extras.push(doc.category);
-      }
-    }
-    return [...DOC_CATEGORIES.map((c) => c.key), ...extras.sort((a, b) => a.localeCompare(b, "vi"))];
-  }, [docs]);
-
-  const filteredDocs = useMemo(() => {
-    return docs.filter((doc) => {
+  const shownFolders = useMemo(() => {
+    if (statusFilter === "all" && !search.trim()) return folders;
+    return pickFolders(folders, (doc) => {
       if (statusFilter !== "all" && doc.status !== statusFilter) return false;
-      if (search.trim()) {
-        const hay = `${doc.title} ${doc.category} ${doc.tags.join(" ")} ${doc.excerpt} ${doc.updated_by}`;
-        if (!matches(hay, search)) return false;
-      }
-      return true;
+      const names = doc.files.map((file) => file.name).join(" ");
+      return !search.trim() || matches(`${folderNames(docParts(doc), t).join(" ")} ${names} ${doc.tags.join(" ")} ${doc.excerpt} ${doc.updated_by}`, search);
     });
-  }, [docs, statusFilter, search]);
-  const folders = useMemo(() => buildFolders(filteredDocs, DOC_CATEGORIES.map((c) => c.key)), [filteredDocs]);
-  const [batch, setBatch] = useState<UploadItem[] | null>(null);
+  }, [folders, statusFilter, search, t]);
+  const [uploading, setUploading] = useState<{ items: UploadItem[]; auto?: boolean } | null>(null);
+  const [newFolder, setNewFolder] = useState(false);
+  const here = selected?.parts.join("/") ?? "runbook";
   const folderInput = useRef<HTMLInputElement>(null);
   const [downloading, setDownloading] = useState<{ done: number; total: number } | null>(null);
-  const startBatch = (items: UploadItem[]) => {
-    setEditorMode(null);
-    if (items.length) setBatch(items);
+  const startUpload = (items: UploadItem[], auto?: boolean) => {
+    if (items.length) setUploading({ items, auto });
     else toast(t("Không có tệp nào để tải lên.", "There are no files to upload."));
   };
   /** `within` is left out of the paths in the ZIP, which carries its name already. */
@@ -247,10 +221,7 @@ export function ProjectDocs({ project }: { project: Project }) {
     setDownloading({ done: 0, total: list.length });
     setActionError(null);
     try {
-      const found = await downloadDocs(list, name, (doc) => {
-        const [first = "other", ...rest] = folderParts(doc.category);
-        return [docCategoryLabel(first, t), ...rest].slice(within);
-      }, (done, total) => setDownloading({ done, total }));
+      const found = await downloadDocs(list, name, (doc) => folderNames(docParts(doc), t).slice(within), (done, total) => setDownloading({ done, total }));
       if (!found) toast(t("Chưa có tệp nào để tải.", "There are no files to download."));
     } catch (failure) {
       setActionError(failure);
@@ -272,39 +243,67 @@ export function ProjectDocs({ project }: { project: Project }) {
     return list.filter((p) => matches(`${p.title} ${p.space_key} ${p.slug}`, search));
   }, [binding?.pinned_pages, search]);
 
-  const refreshDocs = async (selectId?: string) => {
-    await client.invalidateQueries({ queryKey: ["project-docs", project.id] });
-    if (selectId) {
-      await client.invalidateQueries({ queryKey: ["project-doc-detail", selectId] });
-      selectInternalDoc(selectId);
-    }
+  const refreshDocs = async (selectId?: string | null) => {
+    await Promise.all([
+      client.invalidateQueries({ queryKey: ["project-docs", project.id] }),
+      client.invalidateQueries({ queryKey: ["project-doc-detail"] }),
+    ]);
+    if (selectId) openAt("doc", selectId);
   };
 
-  const handleAttachFile = async (docId: string, file: File) => {
-    if (file.size > MAX_FILE_BYTES) {
-      toast(t("Tệp vượt quá giới hạn 25 MB.", "File exceeds the 25 MB limit."));
-      return;
+  /** Says why a folder cannot be moved or renamed to `parts`. */
+  const checkMove = (folder: DocFolder, parts: string[]) => {
+    const path = parts.join("/");
+    if (allFolders(folders).some((other) => other !== folder && other.parts.join("/") === path)) {
+      throw new Error(t("Đã có thư mục tên này.", "There is already a folder with this name."));
     }
-    setUploadingFile(true);
-    setActionError(null);
+    if (docsWithin(folder).some((doc) => !pathFits([...parts, ...docParts(doc).slice(folder.parts.length)]))) {
+      throw new Error(t("Tên hoặc đường dẫn quá dài.", "The name or path is too long."));
+    }
+  };
+  /** Each folder keeps its own path, so the ones inside are changed along with it. */
+  const moveFolder = async (folder: DocFolder, parts: string[], moved?: string) => {
+    checkMove(folder, parts);
     try {
-      await upload(`/docs/${docId}/files?name=${encodeURIComponent(file.name)}`, file);
-      await client.invalidateQueries({ queryKey: ["project-doc-detail", docId] });
-      await client.invalidateQueries({ queryKey: ["project-docs", project.id] });
-      toast(t(`Đã đính kèm "${file.name}"`, `Attached "${file.name}"`));
-    } catch (err) {
-      setActionError(err);
+      for (const row of docsWithin(folder)) {
+        if (row.id === moved) continue;
+        const { doc } = await api<ProjectDocDetail>("GET", `/docs/${row.id}`);
+        const path = [...parts, ...docParts(row).slice(folder.parts.length)];
+        const { tags, kind, content, status, pinned, restricted, version } = doc;
+        await api("PATCH", `/docs/${row.id}`, {
+          title: path.at(-1), category: path.slice(0, -1).join("/"), tags, kind, content, status, pinned, restricted, version,
+          summary: t("Đổi tên hoặc chuyển thư mục", "Folder renamed or moved"),
+        });
+      }
     } finally {
-      setUploadingFile(false);
+      await refreshDocs();
     }
+    if (!folder.doc) openAt("folder", parts.join("/"));
   };
 
   const handleDeleteFile = (file: ProjectDocFile) => remove({ id: file.id, path: `/doc-files/${file.id}`, name: file.name });
 
-  // The address keeps pointing at the document, so Undo opens it again.
-  const handleDeleteDoc = async (doc: ProjectDocDetail["doc"]) => {
-    if (await ask(t(`Xóa tài liệu "${doc.title}" cùng toàn bộ lịch sử phiên bản và tệp đính kèm?`, `Delete document "${doc.title}" along with all revisions and attachments?`))) {
-      remove({ id: doc.id, path: `/docs/${doc.id}`, name: doc.title });
+  const deleteFolder = async (folder: DocFolder) => {
+    const name = folderName(folder.parts, t);
+    const inside = docsWithin(folder);
+    const nested = allFolders(folder.folders).length;
+    const extra = nested ? t(`${nested} thư mục con và `, `${nested} ${nested === 1 ? "subfolder" : "subfolders"} and `) : "";
+    if (!(await ask(t(
+      `Xóa thư mục "${name}" cùng ${extra}${folder.count} tệp bên trong, kể cả các bản trước?`,
+      `Delete the folder "${name}" with ${extra}${folder.count} ${folder.count === 1 ? "file" : "files"} inside, earlier versions included?`,
+    )))) return;
+    const [only] = inside;
+    // The address keeps pointing at the folder, so Undo opens it again.
+    if (only && inside.length === 1) return remove({ id: only.id, path: `/docs/${only.id}`, name });
+    setActionError(null);
+    try {
+      // The deepest go first: if one fails, what is left still has its place.
+      for (const doc of inside.reverse()) await api("DELETE", `/docs/${doc.id}`);
+      toast(t(`Đã xóa thư mục "${name}"`, `Deleted the folder "${name}"`));
+    } catch (failure) {
+      setActionError(failure);
+    } finally {
+      await refreshDocs();
     }
   };
 
@@ -349,7 +348,7 @@ export function ProjectDocs({ project }: { project: Project }) {
                   className="input !h-8 !text-[12.5px]"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder={t("Tìm runbook, tag, nội dung…", "Search runbooks, tags, content…")}
+                  placeholder={t("Tìm thư mục, tệp, tag…", "Search folders, files, tags…")}
                   aria-label={t("Tìm tài liệu", "Search docs")}
                 />
               </div>
@@ -396,16 +395,20 @@ export function ProjectDocs({ project }: { project: Project }) {
                   onChange={(e) => {
                     const items = pickedItems(e.target.files ?? []);
                     e.target.value = "";
-                    startBatch(items);
+                    startUpload(items);
                   }}
                 />
+                <Button small onClick={() => setNewFolder(true)}>
+                  <Icon name="directoryPlus" size={14} />
+                  {t("Thư mục mới", "New folder")}
+                </Button>
                 <Button small onClick={() => folderInput.current?.click()}>
-                  <Icon name="folder" size={13} />
+                  <Icon name="directory" size={13} />
                   {t("Tải thư mục lên", "Upload folder")}
                 </Button>
-                <Button small variant="primary" onClick={() => setEditorMode({ mode: "create" })}>
+                <Button small variant="primary" onClick={() => setUploading({ items: [] })}>
                   <Icon name="upload" size={13} />
-                  {t("Tải tệp lên", "Upload file")}
+                  {t("Tải tệp lên", "Upload files")}
                 </Button>
                 </>
               )}
@@ -423,10 +426,10 @@ export function ProjectDocs({ project }: { project: Project }) {
               <div className="profile-card__head">
                 <div className="flex items-center gap-2">
                   <h2>{t("Tài liệu nội bộ", "Internal docs")}</h2>
-                  <span className="proj-count-pill">{filteredDocs.length}</span>
+                  <span className="proj-count-pill">{countFiles(docs)}</span>
                 </div>
                 {docs.length > 0 && (
-                  <Button small variant="quiet" className="ml-auto" disabled={!!downloading} title={t("Tải mọi tài liệu đang hiện thành một tệp ZIP", "Download every document shown as one ZIP")} onClick={() => void downloadAll(filteredDocs, `${project.code} docs`)}>
+                  <Button small variant="quiet" className="ml-auto" disabled={!!downloading} title={t("Tải mọi thư mục thành một tệp ZIP", "Download every folder as one ZIP")} onClick={() => void downloadAll(docs, `${project.code} docs`)}>
                     <Icon name="download" size={13} />
                     {downloading ? `${downloading.done}/${downloading.total}` : t("Tải tất cả", "Download all")}
                   </Button>
@@ -439,29 +442,27 @@ export function ProjectDocs({ project }: { project: Project }) {
               <div className="profile-card__body !p-2">
                 {docsQuery.isPending ? (
                   <Loading />
-                ) : filteredDocs.length === 0 ? (
+                ) : shownFolders.length === 0 ? (
                   <div className="px-3 py-6 text-center text-[12.5px] text-muted">
                     {docs.length === 0
                       ? t("Chưa có tài liệu vận hành nội bộ nào cho dự án này.", "No internal operational docs for this project yet.")
-                      : t("Không có tài liệu nào khớp bộ lọc.", "No docs match the current filters.")}
+                      : t("Không có thư mục nào khớp bộ lọc.", "No folders match the current filters.")}
                   </div>
                 ) : (
-                  <ul className="flex flex-col gap-0.5" aria-label={t("Tài liệu theo phân loại", "Documents by category")}>
-                    {folders.map((folder) => (
-                      <DocFolderItem
-                        key={folder.path}
+                  <ul className="flex flex-col gap-0.5" aria-label={t("Thư mục tài liệu", "Document folders")}>
+                    {shownFolders.map((folder) => (
+                      <FolderTreeItem
+                        key={folder.key}
                         folder={folder}
                         level={0}
-                        isOpen={(path) => !!search.trim() || !closedCategories.has(path)}
-                        onToggle={(path) => setClosedCategories((before) => {
+                        isOpen={(key) => !!search.trim() || !closed.has(key)}
+                        onToggle={(key) => setClosed((before) => {
                           const next = new Set(before);
-                          if (!next.delete(path)) next.add(path);
+                          if (!next.delete(key)) next.add(key);
                           return next;
                         })}
-                        selectedId={selectedWikiPageId ? null : selectedInternalId}
-                        onSelect={selectInternalDoc}
-                        busy={!!downloading}
-                        onDownload={(list, name, within) => void downloadAll(list, name, within)}
+                        selected={selected?.key ?? null}
+                        onSelect={openFolder}
                       />
                     ))}
                   </ul>
@@ -593,40 +594,36 @@ export function ProjectDocs({ project }: { project: Project }) {
                 publicUrl={binding?.public_url ?? ""}
               />
             ) : null
-          ) : selectedInternalId ? (
-            detailQuery.isPending ? (
+          ) : selected ? (
+            selected.doc && detailQuery.isPending ? (
               <div className="p-6"><Skeleton shape="detail" /></div>
-            ) : detailQuery.error ? (
+            ) : selected.doc && detailQuery.error ? (
               <div className="p-6"><ErrorMessage error={detailQuery.error} /></div>
-            ) : detailQuery.data ? (
-              <InternalDocReader
-                key={detailQuery.data.doc.id}
-                detail={detailQuery.data}
+            ) : (
+              <FolderView
+                key={selected.doc?.id ?? selected.key}
+                folder={selected}
+                folders={folders}
+                detail={selected.doc ? detailQuery.data ?? null : null}
                 canEdit={canEdit}
-                uploadingFile={uploadingFile}
                 leave={leaveFiles}
-                onRenamed={() => {
-                  void client.invalidateQueries({ queryKey: ["project-doc-detail", detailQuery.data?.doc.id] });
-                  void client.invalidateQueries({ queryKey: ["project-docs", project.id] });
-                }}
-                onEdit={() => setEditorMode({ mode: "edit", detail: detailQuery.data })}
-                onOpenHistory={() => setRevisionsDocId(detailQuery.data.doc.id)}
                 downloading={!!downloading}
-                onDownload={() => {
-                  const row = docs.find((item) => item.id === detailQuery.data.doc.id);
-                  if (row) void downloadAll([row], row.title, folderParts(row.category || "other").length);
-                }}
-                onDelete={() => void handleDeleteDoc(detailQuery.data.doc)}
-                onUploadFile={(file) => void handleAttachFile(detailQuery.data.doc.id, file)}
+                onOpen={openFolder}
+                onDownload={() => void downloadAll(docsWithin(selected), folderName(selected.parts, t), selected.parts.length)}
+                onRename={(name) => moveFolder(selected, joinPath(selected.parts.slice(0, -1), name))}
+                onEdit={(detail) => setEditing({ detail, folder: selected })}
+                onOpenHistory={setRevisionsDocId}
+                onDelete={() => void deleteFolder(selected)}
+                onAddFiles={(items) => startUpload(items, true)}
                 onDeleteFile={handleDeleteFile}
               />
-            ) : null
+            )
           ) : (
             <div className="p-8">
-              <Empty title={t("Chưa chọn tài liệu", "No document selected")}>
+              <Empty title={t("Chưa chọn thư mục", "No folder selected")}>
                 {t(
-                  "Chọn một tài liệu vận hành hoặc trang WikiHub ở danh sách bên trái để xem nội dung.",
-                  "Select an operational document or WikiHub page from the left to read it.",
+                  "Chọn một thư mục hoặc trang WikiHub ở danh sách bên trái để xem nội dung.",
+                  "Select a folder or WikiHub page from the left to see what is in it.",
                 )}
               </Empty>
             </div>
@@ -635,27 +632,41 @@ export function ProjectDocs({ project }: { project: Project }) {
       </div>
 
       {confirmation}
-      {batch && (
-        <DocBatchUpload
+      {uploading && (
+        <DocUpload
           projectId={project.id}
-          items={batch}
           docs={docs}
-          folders={allCategories}
-          folderLabel={(path) => docCategoryLabel(path, t)}
-          onClose={() => setBatch(null)}
-          onChanged={() => void refreshDocs()}
+          folders={folders}
+          parent={here}
+          initial={uploading.items}
+          auto={uploading.auto}
+          onClose={() => setUploading(null)}
+          onChanged={(docId) => void refreshDocs(docId)}
         />
       )}
-      {/* Create / Edit Internal Doc Dialog */}
-      {editorMode && (
-        <DocEditorDialog
+      {newFolder && (
+        <NewFolderDialog
           projectId={project.id}
-          mode={editorMode}
-          categories={allCategories}
-          onMany={startBatch}
-          onClose={() => setEditorMode(null)}
+          docs={docs}
+          folders={folders}
+          parent={here}
+          onClose={() => setNewFolder(false)}
+          onCreated={(docId) => {
+            flushSync(() => setNewFolder(false));
+            void refreshDocs(docId);
+          }}
+        />
+      )}
+      {editing && (
+        <DocEditorDialog
+          detail={editing.detail}
+          folder={editing.folder}
+          folders={folders}
+          onCheckMove={(parts) => checkMove(editing.folder, parts)}
+          onMoveInside={(parts) => moveFolder(editing.folder, parts, editing.detail.doc.id)}
+          onClose={() => setEditing(null)}
           onSaved={(docId) => {
-            flushSync(() => setEditorMode(null));
+            flushSync(() => setEditing(null));
             void refreshDocs(docId);
           }}
         />
@@ -707,48 +718,54 @@ export function ProjectDocs({ project }: { project: Project }) {
   );
 }
 
-const docsWithin = (folder: DocFolder): ProjectDocRow[] => [...folder.docs, ...folder.folders.flatMap(docsWithin)];
-
-function DocFolderItem({ folder, level, isOpen, onToggle, selectedId, onSelect, busy, onDownload }: {
+function FolderTreeItem({ folder, level, isOpen, onToggle, selected, onSelect }: {
   folder: DocFolder;
   level: number;
-  isOpen: (path: string) => boolean;
-  onToggle: (path: string) => void;
-  selectedId: string | null;
-  onSelect: (id: string) => void;
-  busy: boolean;
-  onDownload: (docs: ProjectDocRow[], name: string, within: number) => void;
+  isOpen: (key: string) => boolean;
+  onToggle: (key: string) => void;
+  selected: string | null;
+  onSelect: (folder: DocFolder) => void;
 }) {
   const t = useT();
-  const open = isOpen(folder.path);
-  const label = level === 0 ? docCategoryLabel(folder.path, t) : folder.name;
-  const downloadLabel = t(`Tải thư mục ${label}`, `Download folder ${label}`);
+  const open = isOpen(folder.key);
+  const name = folderName(folder.parts, t);
+  const active = selected === folder.key;
+  const { doc } = folder;
   return (
     <li>
-      <div className="flex items-center rounded-md hover:bg-subtle">
+      <div className={`flex items-center rounded-md ${active ? "bg-accent-soft/60" : "hover:bg-subtle"}`} style={{ paddingLeft: Math.min(level, 8) * 16 }}>
+        {folder.folders.length ? (
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-label={open ? t(`Thu gọn ${name}`, `Collapse ${name}`) : t(`Mở rộng ${name}`, `Expand ${name}`)}
+            onClick={() => onToggle(folder.key)}
+            className="grid size-7 flex-none cursor-pointer place-items-center rounded-md border-0 bg-transparent p-0 text-muted hover:text-text"
+          >
+            <Icon name={open ? "down" : "right"} size={13} />
+          </button>
+        ) : <span className="w-7 flex-none" />}
         <button
           type="button"
-          aria-expanded={open}
-          onClick={() => onToggle(folder.path)}
-          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 border-0 bg-transparent px-1.5 py-1.5 text-left text-[12.5px] font-semibold text-text"
+          data-folder={folder.key}
+          aria-current={active || undefined}
+          onClick={() => onSelect(folder)}
+          className={`flex min-w-0 flex-1 cursor-pointer items-center gap-2 border-0 bg-transparent py-1.5 pr-2 pl-0 text-left text-[13px] ${active ? "font-semibold text-accent" : "text-text"}`}
         >
-          <Icon name={open ? "down" : "right"} size={13} className="flex-none text-muted" />
-          <span className="min-w-0 [overflow-wrap:anywhere]">{label}</span>
-          <span className="flex-none text-[11.5px] font-normal tabular-nums text-muted">{folder.count}</span>
+          <FolderIcon />
+          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+            {doc?.pinned && <span className="mr-1 text-accent" title={t("Đã ghim", "Pinned")}>★</span>}
+            {name}
+          </span>
+          {doc && doc.status !== "published" && <Status tone={docStatusMeta(doc.status, t)[1]}>{docStatusMeta(doc.status, t)[0]}</Status>}
+          {doc?.restricted && <span title={t("Chỉ Admin, Owner và BO xem được", "Only Admin, Owner and BO can view")}><Icon name="lock" size={12} className="flex-none !text-warn" /></span>}
+          <span className="flex-none text-[12px] font-normal tabular-nums text-muted">{folder.count}</span>
         </button>
-        <Button small variant="quiet" className="!h-7 !min-h-7 flex-none !px-1.5 !text-muted hover:!text-text" disabled={busy} aria-label={downloadLabel} title={downloadLabel} onClick={() => onDownload(docsWithin(folder), label, level + 1)}>
-          <Icon name="download" size={13} />
-        </Button>
       </div>
-      {open && (
-        <ul className="ml-3 flex flex-col gap-0.5 border-l border-border pl-1.5">
+      {open && folder.folders.length > 0 && (
+        <ul className="mt-0.5 flex flex-col gap-0.5">
           {folder.folders.map((inner) => (
-            <DocFolderItem key={inner.path} folder={inner} level={level + 1} isOpen={isOpen} onToggle={onToggle} selectedId={selectedId} onSelect={onSelect} busy={busy} onDownload={onDownload} />
-          ))}
-          {folder.docs.map((doc) => (
-            <li key={doc.id} className={`flex items-center rounded-md ${selectedId === doc.id ? "bg-accent-soft/60" : "hover:bg-subtle"}`}>
-              <DocTreeItem doc={doc} active={selectedId === doc.id} onSelect={() => onSelect(doc.id)} />
-            </li>
+            <FolderTreeItem key={inner.key} folder={inner} level={level + 1} isOpen={isOpen} onToggle={onToggle} selected={selected} onSelect={onSelect} />
           ))}
         </ul>
       )}
@@ -756,39 +773,8 @@ function DocFolderItem({ folder, level, isOpen, onToggle, selectedId, onSelect, 
   );
 }
 
-function DocTreeItem({ doc, active, onSelect }: { doc: ProjectDocRow; active: boolean; onSelect: () => void }) {
+function FolderTitle({ name, canEdit, onRename }: { name: string; canEdit: boolean; onRename: (name: string) => Promise<void> }) {
   const t = useT();
-  const [statusLabel, statusTone] = docStatusMeta(doc.status, t);
-  return (
-    <button
-      type="button"
-      aria-current={active || undefined}
-      title={doc.title}
-      onClick={onSelect}
-      className="flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5 border-0 bg-transparent px-2 py-1.5 text-left"
-    >
-      <span className={`line-clamp-2 text-[12.5px] leading-[1.45] [overflow-wrap:anywhere] ${active ? "font-semibold text-accent" : "text-text"}`}>
-        {doc.pinned && <span className="mr-1 text-accent" title={t("Đã ghim", "Pinned")}>★</span>}
-        {doc.title}
-      </span>
-      <span className="flex flex-wrap items-center gap-x-2 text-[11.5px] text-muted">
-        <span>{ago(doc.updated_at)}</span>
-        {doc.file_count > 1 && <span>{doc.file_count} {t("tệp", "files")}</span>}
-        {doc.status !== "published" && <Status tone={statusTone}>{statusLabel}</Status>}
-        {doc.restricted && (
-          <span className="inline-flex items-center gap-0.5 text-warn" title={t("Chỉ Admin, Owner và BO xem được", "Only Admin, Owner and BO can view")}>
-            <Icon name="lock" size={10} />
-            {t("Hạn chế", "Restricted")}
-          </span>
-        )}
-      </span>
-    </button>
-  );
-}
-
-function DocTitle({ doc, canEdit, onRenamed }: { doc: ProjectDocDetail["doc"]; canEdit: boolean; onRenamed: () => void }) {
-  const t = useT();
-  const client = useQueryClient();
   const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -797,18 +783,17 @@ function DocTitle({ doc, canEdit, onRenamed }: { doc: ProjectDocDetail["doc"]; c
     setError(null);
   };
   const save = async () => {
-    const title = draft?.trim() ?? "";
-    if (!title || saving) return;
-    if (title === doc.title) return close();
+    const next = draft?.trim() ?? "";
+    if (!next || saving) return;
+    if (next === name) return close();
+    if (next.includes("/")) {
+      setError(new Error(t("Tên thư mục không được có dấu /.", "A folder name cannot contain /.")));
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
-      const { category, tags, kind, content, status, pinned, restricted, version } = doc;
-      const updated = await api<ProjectDocDetail>("PATCH", `/docs/${doc.id}`, {
-        title, category, tags, kind, content, status, pinned, restricted, version, summary: t("Đổi tên tài liệu", "Renamed"),
-      });
-      client.setQueryData(["project-doc-detail", doc.id], updated);
-      onRenamed();
+      await onRename(next);
       close();
     } catch (failure) {
       setError(failure);
@@ -819,9 +804,9 @@ function DocTitle({ doc, canEdit, onRenamed }: { doc: ProjectDocDetail["doc"]; c
   if (draft === null) {
     return (
       <div className="flex items-start gap-1">
-        <h2 className="!text-[16px] !leading-6 [overflow-wrap:anywhere]">{doc.title}</h2>
+        <h2 className="!text-[16px] !leading-6 [overflow-wrap:anywhere]">{name}</h2>
         {canEdit && (
-          <Button small variant="quiet" className="!h-6 !min-h-6 flex-none !px-1.5" aria-label={t("Đổi tên tài liệu", "Rename document")} title={t("Đổi tên", "Rename")} onClick={() => setDraft(doc.title)}>
+          <Button small variant="quiet" className="!h-6 !min-h-6 flex-none !px-1.5" aria-label={t("Đổi tên thư mục", "Rename folder")} title={t("Đổi tên", "Rename")} onClick={() => setDraft(name)}>
             <Icon name="edit" size={13} />
           </Button>
         )}
@@ -834,7 +819,7 @@ function DocTitle({ doc, canEdit, onRenamed }: { doc: ProjectDocDetail["doc"]; c
         <input
           autoFocus
           className="input !h-8 min-w-0 flex-1 basis-[220px] !text-[14px]"
-          aria-label={t("Tên tài liệu", "Document title")}
+          aria-label={t("Tên thư mục", "Folder name")}
           maxLength={200}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
@@ -848,100 +833,136 @@ function DocTitle({ doc, canEdit, onRenamed }: { doc: ProjectDocDetail["doc"]; c
   );
 }
 
-function InternalDocReader({
-  detail,
-  canEdit,
-  uploadingFile,
-  leave,
-  onRenamed,
-  onEdit,
-  onOpenHistory,
-  downloading,
-  onDownload,
-  onDelete,
-  onUploadFile,
-  onDeleteFile,
-}: {
-  detail: ProjectDocDetail;
+/** What is in a folder: the folders inside it first, then its files. */
+function FolderView({ folder, folders, detail, canEdit, leave, downloading, onOpen, onDownload, onRename, onEdit, onOpenHistory, onDelete, onAddFiles, onDeleteFile }: {
+  folder: DocFolder;
+  folders: DocFolder[];
+  /** Missing when the folder only holds other folders. */
+  detail: ProjectDocDetail | null;
   canEdit: boolean;
-  uploadingFile: boolean;
   leave: React.RefObject<((action: () => void) => void) | null>;
-  onRenamed: () => void;
-  onEdit: () => void;
-  onOpenHistory: () => void;
   downloading: boolean;
+  onOpen: (folder: DocFolder) => void;
   onDownload: () => void;
+  onRename: (name: string) => Promise<void>;
+  onEdit: (detail: ProjectDocDetail) => void;
+  onOpenHistory: (docId: string) => void;
   onDelete: () => void;
-  onUploadFile: (file: File) => void;
+  onAddFiles: (items: UploadItem[]) => void;
   onDeleteFile: (file: ProjectDocFile) => void;
 }) {
   const t = useT();
-  const { doc, files, revision_count } = detail;
-  const [statusLabel, statusTone] = docStatusMeta(doc.status, t);
-  const isFile = doc.kind === "file";
+  const picker = useRef<HTMLInputElement>(null);
+  const doc = detail?.doc;
+  const files = detail?.files ?? [];
+  const names = folderNames(folder.parts, t);
+  const above = folder.parts.slice(0, -1).map((_, i) => {
+    const key = folder.parts.slice(0, i + 1).join("/");
+    return { key, name: names[i], folder: allFolders(folders).find((item) => item.key === key) };
+  });
+  const status = doc && docStatusMeta(doc.status, t);
+  const inside = folder.folders.length;
+  const empty = !inside && !files.length && !doc?.content.trim();
 
   return (
     <div className="flex min-w-0 flex-col">
-      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 px-4 py-3">
-        <div className="min-w-0 flex-1 basis-[280px]">
-          <DocTitle doc={doc} canEdit={canEdit} onRenamed={onRenamed} />
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 border-b border-border px-4 py-3">
+        <div className="min-w-0 flex-1 basis-[240px]">
+          {above.length > 0 && (
+            <nav aria-label={t("Đường dẫn thư mục", "Folder path")} className="mb-0.5 flex flex-wrap items-center gap-1 text-[12px] text-muted">
+              {above.map((item) => (
+                <span key={item.key} className="flex items-center gap-1">
+                  <button type="button" className="link cursor-pointer border-0 bg-transparent p-0 text-[12px]" onClick={() => item.folder && onOpen(item.folder)}>{item.name}</button>
+                  /
+                </span>
+              ))}
+            </nav>
+          )}
+          <FolderTitle name={names.at(-1) ?? ""} canEdit={canEdit} onRename={onRename} />
           <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] text-muted">
-            <Status tone={statusTone}>{statusLabel}</Status>
-            <span>{docCategoryLabel(doc.category, t)}</span>
-            {doc.pinned && <span className="text-accent">★ {t("Đã ghim", "Pinned")}</span>}
-            {doc.restricted && (
+            <span>
+              {inside > 0 && `${inside} ${t("thư mục", inside === 1 ? "folder" : "folders")}, `}
+              {files.length} {t("tệp", files.length === 1 ? "file" : "files")}
+            </span>
+            {doc && status && doc.status !== "published" && <Status tone={status[1]}>{status[0]}</Status>}
+            {doc?.pinned && <span className="text-accent">★ {t("Đã ghim", "Pinned")}</span>}
+            {doc?.restricted && (
               <span className="inline-flex items-center gap-1 text-warn">
                 <Icon name="lock" size={11} />
                 {t("Chỉ Admin / Owner / BO", "Admin / Owner / BO only")}
               </span>
             )}
-            <span>{t("Cập nhật", "Updated")} {dateTime(doc.updated_at)} · {doc.updated_by}</span>
-            {doc.tags.map((tag) => <span key={tag}>#{tag}</span>)}
+            {doc && <span>{t("Cập nhật", "Updated")} {dateTime(doc.updated_at)} · {doc.updated_by}</span>}
+            {doc?.tags.map((tag) => <span key={tag}>#{tag}</span>)}
           </div>
         </div>
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          {(files.length > 0 || (!isFile && !!doc.content.trim())) && (
+          {folder.count > 0 && (
             <Button small variant="quiet" disabled={downloading} onClick={onDownload}>
               <Icon name="download" size={13} />
               {t("Tải tất cả", "Download all")}
             </Button>
           )}
-          <Button small variant="quiet" onClick={onOpenHistory} title={t(`Lịch sử thông tin (${revision_count})`, `Details history (${revision_count})`)}>
-            <Icon name="restore" size={13} />
-            {t("Lịch sử", "History")}
-          </Button>
+          {detail && (
+            <Button small variant="quiet" onClick={() => onOpenHistory(detail.doc.id)} title={t(`Lịch sử thông tin (${detail.revision_count})`, `Details history (${detail.revision_count})`)}>
+              <Icon name="restore" size={13} />
+              {t("Lịch sử", "History")}
+            </Button>
+          )}
+          {canEdit && detail && (
+            <Button small variant="quiet" onClick={() => onEdit(detail)}>
+              <Icon name={detail.doc.kind === "file" ? "sliders" : "edit"} size={13} />
+              {detail.doc.kind === "file" ? t("Thông tin", "Details") : t("Chỉnh sửa", "Edit")}
+            </Button>
+          )}
           {canEdit && (
             <>
-              <Button small variant="quiet" onClick={onEdit}>
-                <Icon name={isFile ? "sliders" : "edit"} size={13} />
-                {isFile ? t("Thông tin", "Details") : t("Chỉnh sửa", "Edit")}
-              </Button>
-              <Button small variant="quiet" onClick={onDelete} aria-label={t("Xóa tài liệu", "Delete document")} title={t("Xóa tài liệu", "Delete document")}>
+              <Button small variant="quiet" onClick={onDelete} aria-label={t("Xóa thư mục", "Delete folder")} title={t("Xóa thư mục", "Delete folder")}>
                 <Icon name="trash" size={13} />
+              </Button>
+              <input
+                ref={picker}
+                type="file"
+                multiple
+                className="hidden"
+                aria-label={t("Thêm tệp vào thư mục này", "Add files to this folder")}
+                onChange={(e) => {
+                  const items = pickedItems(e.target.files ?? []);
+                  e.target.value = "";
+                  if (items.length) onAddFiles(items);
+                }}
+              />
+              <Button small title={t("Mọi loại tệp, mỗi tệp tối đa 25 MB", "Any file type, up to 25 MB each")} onClick={() => picker.current?.click()}>
+                <Icon name="plus" size={13} />
+                {t("Thêm tệp", "Add files")}
               </Button>
             </>
           )}
         </div>
       </div>
 
-      {doc.content.trim() ? (
-        <div className="border-t border-border px-4 py-3"><MarkdownView content={doc.content} /></div>
-      ) : !isFile && (
-        <p className="border-t border-border px-4 py-3 text-[13px] text-muted">
-          {t("Tài liệu này chưa có nội dung.", "This document has no content yet.")}
+      {doc?.content.trim() ? <div className="border-b border-border px-4 py-3"><MarkdownView content={doc.content} /></div> : null}
+
+      {inside > 0 && (
+        <ul aria-label={t("Thư mục con", "Subfolders")} className="flex flex-col gap-0.5 p-2 pb-0">
+          {folder.folders.map((inner) => (
+            <li key={inner.key}>
+              <button type="button" onClick={() => onOpen(inner)} className="flex w-full cursor-pointer items-center gap-3 rounded-md border-0 bg-transparent px-2 py-2 text-left hover:bg-subtle/70">
+                <FolderIcon />
+                <span className="min-w-0 flex-1 text-[13px] font-medium text-text [overflow-wrap:anywhere]">{folderName(inner.parts, t)}</span>
+                {inner.doc?.restricted && <Icon name="lock" size={12} className="flex-none !text-warn" />}
+                <span className="flex-none text-[12px] text-muted">{inner.count} {t("tệp", inner.count === 1 ? "file" : "files")}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {doc && <DocFiles docId={doc.id} files={files} canEdit={canEdit} onDelete={onDeleteFile} leave={leave} />}
+      {empty && (
+        <p className="px-4 py-8 text-center text-[13px] text-muted">
+          {canEdit ? t("Thư mục trống. Bấm Thêm tệp để tải tệp vào đây.", "This folder is empty. Use Add files to put files here.") : t("Thư mục trống.", "This folder is empty.")}
         </p>
       )}
-
-      <DocFiles
-        docId={doc.id}
-        files={files}
-        canEdit={canEdit}
-        uploading={uploadingFile}
-        single={isFile}
-        onUpload={onUploadFile}
-        onDelete={onDeleteFile}
-        leave={leave}
-      />
     </div>
   );
 }
@@ -1004,39 +1025,32 @@ function WikiHubPageReader({ detail, publicUrl }: { detail: WikiHubPageDetail; p
   );
 }
 
-function DocEditorDialog({
-  projectId,
-  mode,
-  categories,
-  onMany,
-  onClose,
-  onSaved,
-}: {
-  projectId: string;
-  mode: { mode: "create" } | { mode: "edit"; detail: ProjectDocDetail };
-  categories: string[];
-  /** Several files or a folder were chosen instead of one file. */
-  onMany: (items: UploadItem[]) => void;
+function DocEditorDialog({ detail, folder, folders, onCheckMove, onMoveInside, onClose, onSaved }: {
+  detail: ProjectDocDetail;
+  folder: DocFolder;
+  folders: DocFolder[];
+  /** Throws when the folder cannot get this path. */
+  onCheckMove: (parts: string[]) => void;
+  /** Takes the folders inside along to the new path. */
+  onMoveInside: (parts: string[]) => Promise<void>;
   onClose: () => void;
   onSaved: (docId: string) => void;
 }) {
   const t = useT();
-  const isEdit = mode.mode === "edit";
-  const initialDoc = isEdit ? mode.detail.doc : null;
-  const kind: DocKind = mode.mode === "edit" ? mode.detail.doc.kind : "file";
+  const { doc: initialDoc } = detail;
+  const { kind } = initialDoc;
+  const name = folderName(folder.parts, t);
+  const above = folder.parts.slice(0, -1).join("/");
 
-  const [title, setTitle] = useState(initialDoc?.title ?? "");
-  const [category, setCategory] = useState(initialDoc?.category ?? "runbook");
-  const [tagsText, setTagsText] = useState(initialDoc?.tags.join(", ") ?? "");
-  const [status, setStatus] = useState<DocStatus>(initialDoc?.status ?? "published");
-  const [pinned, setPinned] = useState(initialDoc?.pinned ?? false);
-  const [restricted, setRestricted] = useState(initialDoc?.restricted ?? false);
-  const [content, setContent] = useState(initialDoc?.content ?? "");
+  const [title, setTitle] = useState(name);
+  const [category, setCategory] = useState(above);
+  const [tagsText, setTagsText] = useState(initialDoc.tags.join(", "));
+  const [status, setStatus] = useState<DocStatus>(initialDoc.status);
+  const [pinned, setPinned] = useState(initialDoc.pinned);
+  const [restricted, setRestricted] = useState(initialDoc.restricted);
+  const [content, setContent] = useState(initialDoc.content);
   const [summary, setSummary] = useState("");
-  const [initialFile, setInitialFile] = useState<File | null>(null);
   const [viewMode, setViewMode] = useState<"write" | "split" | "preview">("split");
-  const [customCategory, setCustomCategory] = useState(false);
-  const [dragging, setDragging] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -1058,27 +1072,12 @@ function DocEditorDialog({
     });
   };
 
-  const needsFile = !isEdit;
-  const pickFile = (file: File | null | undefined) => {
-    if (!file) return;
-    const problem = file.size > MAX_FILE_BYTES ? t("Tệp vượt quá giới hạn 25 MB.", "File exceeds the 25 MB limit.")
-      : file.size === 0 ? t("Tệp này rỗng.", "This file is empty.") : "";
-    setError(problem ? new Error(problem) : null);
-    if (problem) return;
-    setInitialFile(file);
-    if (!title.trim()) setTitle(file.name.replace(/\.[^.]+$/, ""));
-  };
-  const pickItems = (items: UploadItem[]) => {
-    const [first] = items;
-    if (items.length > 1 || first?.folder) onMany(items);
-    else pickFile(first?.file);
-  };
-  const categoryOptions = [...new Set([...DOC_CATEGORIES.map((c) => c.key as string), ...categories, ...(customCategory ? [] : [category])])].filter(Boolean);
-
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (needsFile && !initialFile) {
-      setError(new Error(t("Vui lòng chọn tệp để tải lên.", "Please choose a file to upload.")));
+    const renamed = title.trim() !== name || category !== above;
+    const parts = renamed ? joinPath(folderParts(category), title.trim()) : folder.parts;
+    if (title.includes("/") && title.trim() !== name) {
+      setError(new Error(t("Tên thư mục không được có dấu /.", "A folder name cannot contain /.")));
       return;
     }
     setSaving(true);
@@ -1089,45 +1088,22 @@ function DocEditorDialog({
       .filter(Boolean);
 
     try {
-      if (isEdit && initialDoc) {
-        const updated = await api<ProjectDocDetail>("PATCH", `/docs/${initialDoc.id}`, {
-          title: title.trim(),
-          category: category.trim() || "other",
-          tags,
-          kind,
-          content,
-          status,
-          pinned,
-          restricted,
-          summary: summary.trim(),
-          version: initialDoc.version,
-        });
-        toast(t("Đã cập nhật tài liệu vận hành", "Operational doc updated"));
-        onSaved(updated.doc.id);
-      } else {
-        const created = await api<ProjectDocDetail>("POST", `/projects/${projectId}/docs`, {
-          title: title.trim(),
-          category: category.trim() || "other",
-          tags,
-          kind,
-          content,
-          status,
-          pinned,
-          restricted,
-          summary: summary.trim() || t("Tạo mới tài liệu", "Initial version"),
-        });
-        if (initialFile) {
-          try {
-            await upload(`/docs/${created.doc.id}/files?name=${encodeURIComponent(initialFile.name)}`, initialFile);
-          } catch (failure) {
-            // Without its file the document is empty, and trying again would add a second one.
-            await api("DELETE", `/docs/${created.doc.id}`).catch(() => undefined);
-            throw failure;
-          }
-        }
-        toast(t("Đã tạo tài liệu vận hành", "Operational doc created"));
-        onSaved(created.doc.id);
-      }
+      if (renamed) onCheckMove(parts);
+      const updated = await api<ProjectDocDetail>("PATCH", `/docs/${initialDoc.id}`, {
+        title: parts.at(-1),
+        category: parts.slice(0, -1).join("/"),
+        tags,
+        kind,
+        content,
+        status,
+        pinned,
+        restricted,
+        summary: summary.trim(),
+        version: initialDoc.version,
+      });
+      if (renamed && folder.folders.length) await onMoveInside(parts);
+      toast(t("Đã lưu thư mục", "Folder saved"));
+      onSaved(updated.doc.id);
     } catch (err) {
       setError(err);
     } finally {
@@ -1138,7 +1114,7 @@ function DocEditorDialog({
   const titleField = (
     <div className="form-field">
       <label htmlFor="doc-title">
-        {t("Tiêu đề", "Title")} <span className="text-error">*</span>
+        {t("Tên thư mục", "Folder name")} <span className="text-error">*</span>
       </label>
       <input
         id="doc-title"
@@ -1147,37 +1123,11 @@ function DocEditorDialog({
         maxLength={200}
         value={title}
         onChange={(e) => setTitle(e.target.value)}
-        placeholder={t("vd: Quy trình failover PostgreSQL Production", "e.g. Production PostgreSQL failover runbook")}
       />
     </div>
   );
   const categoryField = (
-    <div className="form-field">
-      <label htmlFor="doc-category">{t("Thư mục", "Folder")}</label>
-      <Dropdown
-        id="doc-category"
-        value={customCategory ? "+" : category}
-        options={[
-          ...categoryOptions.map((value) => ({ value, label: docCategoryLabel(value, t) })),
-          { value: "+", label: t("Thư mục khác…", "Another folder…") },
-        ]}
-        onChange={(next) => {
-          setCustomCategory(next === "+");
-          setCategory(next === "+" ? "" : next);
-        }}
-      />
-      {customCategory && (
-        <input
-          className="input"
-          aria-label={t("Tên thư mục, dùng / cho thư mục con", "Folder name, use / for subfolders")}
-          placeholder={t("Tên thư mục, dùng / cho thư mục con", "Folder name, use / for subfolders")}
-          value={category}
-          onChange={(e) => setCategory(e.target.value)}
-          maxLength={MAX_FOLDER_CHARS}
-          autoFocus
-        />
-      )}
-    </div>
+    <FolderPicker label={t("Nằm trong", "Inside")} folders={folders} value={category} without={folder.parts.join("/")} disabled={saving} onChange={setCategory} />
   );
   const statusField = (
     <div className="form-field">
@@ -1203,7 +1153,7 @@ function DocEditorDialog({
       <small className="text-[12px] text-muted">{t("Ngăn cách bằng dấu phẩy", "Separate with commas")}</small>
     </div>
   );
-  const summaryField = isEdit && (
+  const summaryField = (
     <div className="form-field">
       <label htmlFor="doc-summary">{t("Ghi chú phiên bản", "Revision summary")}</label>
       <input
@@ -1237,14 +1187,12 @@ function DocEditorDialog({
 
   return (
     <Dialog
-      dirty={title !== (initialDoc?.title ?? "") || category !== (initialDoc?.category ?? "runbook") ||
-        tagsText !== (initialDoc?.tags.join(", ") ?? "") || status !== (initialDoc?.status ?? "published") ||
-        pinned !== (initialDoc?.pinned ?? false) || restricted !== (initialDoc?.restricted ?? false) ||
-        content !== (initialDoc?.content ?? "") || !!summary || !!initialFile}
+      dirty={title !== name || category !== above ||
+        tagsText !== (initialDoc.tags.join(", ")) || status !== (initialDoc.status) ||
+        pinned !== (initialDoc.pinned) || restricted !== (initialDoc.restricted) ||
+        content !== (initialDoc.content) || !!summary}
       title={
-        isEdit
-          ? t("Chỉnh sửa tài liệu vận hành", "Edit operational doc")
-          : t("Tải tài liệu vận hành lên", "Upload operational document")
+        t("Thông tin thư mục", "Folder details")
       }
       onClose={onClose}
       className={kind === "file" ? "!w-[640px]" : "!w-[1080px]"}
@@ -1254,37 +1202,6 @@ function DocEditorDialog({
 
         {kind === "file" ? (
           <>
-            {needsFile && (
-              <label
-                onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
-                onDragLeave={() => setDragging(false)}
-                onDrop={(e) => { e.preventDefault(); setDragging(false); void droppedItems(e.dataTransfer).then(pickItems, setError); }}
-                className={`flex cursor-pointer items-center gap-3.5 rounded-lg border border-dashed p-4 transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent ${
-                  dragging ? "border-accent bg-accent/8" : initialFile ? "border-ok/50 bg-ok/8" : "border-border-strong bg-subtle/40 hover:bg-subtle"
-                }`}
-              >
-                <input
-                  id="doc-initial-file"
-                  type="file"
-                  className="sr-only"
-                  aria-label={t("Tệp tải lên", "File to upload")}
-                  multiple
-                  onChange={(e) => {
-                    const items = pickedItems(e.target.files ?? []);
-                    e.target.value = "";
-                    pickItems(items);
-                  }}
-                />
-                <span className="grid size-10 flex-none place-items-center rounded-lg border border-border bg-surface text-accent">
-                  <Icon name={initialFile ? "circleCheck" : "upload"} size={18} />
-                </span>
-                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <b className="font-semibold [overflow-wrap:anywhere]">{initialFile?.name ?? t("Kéo tệp hoặc thư mục vào đây, hoặc bấm để chọn tệp", "Drop files or a folder here, or click to choose files")}</b>
-                  <small className="text-[12px] text-muted">{initialFile ? fileSize(initialFile.size) : t("Mọi loại tệp, mỗi tệp tối đa 25 MB", "Any file type, up to 25 MB each")}</small>
-                </span>
-                {initialFile && <span className="flex-none text-[12.5px] font-medium text-accent">{t("Đổi tệp", "Replace")}</span>}
-              </label>
-            )}
             {titleField}
             {categoryField}
             <div className="form-field">
@@ -1295,11 +1212,11 @@ function DocEditorDialog({
                 rows={3}
                 value={content}
                 onChange={(e) => setContent(e.target.value)}
-                placeholder={t("Tệp này dùng khi nào, cần lưu ý gì…", "When to use this file, what to watch for…")}
+                placeholder={t("Thư mục này chứa gì, cần lưu ý gì…", "What this folder holds, what to watch for…")}
               />
             </div>
             {restrictField}
-            <details open={isEdit} className="rounded-lg border border-border">
+            <details open className="rounded-lg border border-border">
               <summary className="cursor-pointer px-3 py-2.5 text-[13px] font-medium">{t("Tùy chọn thêm", "More options")}</summary>
               <div className="flex flex-col gap-4 border-t border-border p-3">
                 <div className="grid gap-x-3 gap-y-4 sm:grid-cols-2">
@@ -1392,9 +1309,9 @@ function DocEditorDialog({
           <Button type="button" onClick={onClose}>
             {t("Hủy", "Cancel")}
           </Button>
-          <Button type="submit" variant="primary" disabled={saving || !title.trim() || (needsFile && !initialFile)}>
-            <Icon name={needsFile ? "upload" : "save"} size={14} />
-            {saving ? t("Đang lưu…", "Saving…") : isEdit ? t("Lưu thay đổi", "Save changes") : t("Tải lên", "Upload")}
+          <Button type="submit" variant="primary" disabled={saving || !title.trim()}>
+            <Icon name="save" size={14} />
+            {saving ? t("Đang lưu…", "Saving…") : t("Lưu thay đổi", "Save changes")}
           </Button>
         </div>
       </form>

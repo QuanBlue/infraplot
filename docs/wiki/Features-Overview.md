@@ -32,9 +32,10 @@ InfraPlot organizes day-to-day infrastructure operations into three clear areas 
 - **Origin certificates behind a proxy**: for proxied domains (Cloudflare or another CDN) the expiry date comes from the origin server, read hourly at the record's target IP or a typed origin address, or from an uploaded certificate file. The proxy's own certificate is shown but never counted.
 
 ### Operational documents
-- Each project keeps its documents in a tree of folders. A folder can hold other folders, written as `Network/Diagrams`.
-- Any file type can be uploaded, up to 25 MB each: one file, several at once, or a whole folder with its subfolders. Each file becomes its own document.
-- A document, a folder, or everything shown can be downloaded with one click. More than one file arrives as a ZIP that keeps the folders.
+- Each project keeps its documents in folders, which can hold files and other folders. The tree on the left shows the folders, and the right side shows what is in the open one.
+- Any file type can be uploaded, up to 25 MB each, into a folder you choose or create on the spot. A whole folder can be uploaded with its subfolders.
+- A folder with everything inside it can be downloaded as a ZIP, renamed, moved into another folder, or deleted.
+- Description, status, tags, pinning and restricted access belong to the folder. A new folder starts with the access of the folder it is in.
 - **View** opens a file in a window that can fill the screen. Word, Excel, PDF, image, Markdown and text files can be read there. Other types are download only.
 - **Replace** uploads a new version of the same file type.
 - **Quick edit** changes the text of Word paragraphs, Excel cells, and Markdown or text files. Word paragraphs with pictures or footnotes, and Excel formulas, dates and table headings, are edited in Office instead.

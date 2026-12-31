@@ -9,6 +9,7 @@ import { CompletenessLabel, useCompletenessScores } from "../components/Complete
 import { History } from "../components/History";
 import { Icon } from "../components/Icon";
 import { ProjectIcon } from "../components/ProjectIcon";
+import { TreeBranch, TreeCount, TreeToggle } from "../components/ProjectTree";
 import { ServerAddressCell } from "../components/ServerAddresses";
 import { ServerPanel, ServerStatusLabel, formatStorage, serverRoleIcon } from "../components/ServerPanel";
 import { WorkList } from "../components/WorkList";
@@ -169,9 +170,9 @@ export function Overview() {
           </div>
         ) : (
           <>
-            <div className="cluster flex-none">
+            <div className="cluster flex-none flex-wrap">
               <input
-                className="input !w-[280px]"
+                className="input !w-[280px] max-w-full"
                 type="search"
                 aria-label={t("Lọc cây dự án", "Filter project tree")}
                 placeholder={t("Lọc dự án, server, IP, owner", "Filter projects, servers, IPs, owners")}
@@ -197,114 +198,81 @@ export function Overview() {
             <Loaded query={{ data: servers.data && projects.data, error: tree.error, isPending: tree.isPending, refetch: tree.refetch }} skeleton="table">
               {() =>
                 groups.length ? (
-                  <div className="table-scroll">
-                    <table className={`table min-w-[760px] ${current ? "is-compact" : ""}`}>
-                      <thead>
-                        <tr>
-                          <th className="w-[25%]">{t("Dự án / Server", "Project / Server")}</th>
-                          <th className="w-[24%]">IP</th>
-                          <th className="col-func w-[13%]">{t("Chức năng", "Role")}</th>
-                          <th className="col-env w-[10%]">{t("Môi trường", "Env")}</th>
-                          <th className="col-own w-[13%]">Owner</th>
-                          <th className="w-[15%]">{t("Trạng thái", "Status")}</th>
-                        </tr>
-                      </thead>
-                      {groups.map(({ project, servers: rows }) => {
-                        const open = isOpen(project.id);
-                        const visible = open ? rows.slice(0, PER_PROJECT) : [];
-                        return (
-                          <tbody key={project.id}>
-                            <tr
-                              role="button"
-                              tabIndex={0}
-                              aria-expanded={open}
-                              onClick={() => setOpened({ ...opened, [project.id]: !open })}
-                              onKeyDown={(e) => {
-                                if (e.key === "Enter" || e.key === " ") {
-                                  e.preventDefault();
-                                  setOpened({ ...opened, [project.id]: !open });
-                                }
-                              }}
-                              className={`cursor-pointer select-none transition-colors ${
-                                open
-                                  ? "bg-subtle shadow-[inset_3px_0_0_var(--color-accent)] hover:bg-hover"
-                                  : "bg-surface hover:bg-hover"
-                              }`}
-                            >
-                              {/* The quick view hides the role, environment and owner columns. */}
-                              <th colSpan={current ? 2 : 4} className="!py-2.5">
-                                <div className="flex min-w-0 items-center gap-2">
-                                  <Icon
-                                    name="right"
-                                    size={12}
-                                    className={`flex-none text-muted transition-transform ${open ? "rotate-90 text-text" : ""}`}
-                                  />
-                                  <ProjectIcon project={project} size="xs" />
-                                  <span className="truncate font-semibold text-[13px] text-text">{project.name}</span>
-                                  <span className="mono rounded bg-subtle px-1.5 py-0.5 text-[11px] font-medium text-muted">
-                                    {project.code}
-                                  </span>
-                                  {project.category && <span className="tag hide-mobile !text-[11px]">{project.category}</span>}
-                                  <Link
-                                    to={`/projects/${project.id}?missing=1`}
-                                    className="flex-none text-inherit no-underline"
-                                    onClick={(event) => event.stopPropagation()}
-                                    onKeyDown={(event) => event.stopPropagation()}
-                                  >
-                                    <CompletenessLabel summary={scores.data?.[project.id]} />
+                  <table className="project-tree project-tree-table" aria-label={t("Cây dự án và server", "Project and server tree")}>
+                    <thead>
+                      <tr>
+                        <th scope="col" className="w-[27%]">{t("Dự án / Server", "Project / Server")}</th>
+                        <th scope="col" className="w-[23%]">IP</th>
+                        <th scope="col" className="w-[13%]">{t("Chức năng", "Role")}</th>
+                        <th scope="col" className="w-[12%]">{t("Môi trường", "Env")}</th>
+                        <th scope="col" className="w-[13%]">Owner</th>
+                        <th scope="col" className="w-[12%]">{t("Trạng thái", "Status")}</th>
+                      </tr>
+                    </thead>
+                    {groups.map(({ project, servers: rows }) => {
+                      const open = isOpen(project.id);
+                      const visible = open ? rows.slice(0, PER_PROJECT) : [];
+                      const hasMore = rows.length > PER_PROJECT;
+                      return (
+                        <tbody key={project.id}>
+                          <tr className="project-tree-parent">
+                            <th colSpan={4} scope="row">
+                              <div className="project-tree-identity">
+                                <TreeToggle open={open} onClick={() => setOpened((prev) => ({ ...prev, [project.id]: !open }))}>
+                                  <ProjectIcon project={project} size="sm" />
+                                  <span className="project-tree-name" title={project.name}>{project.name}</span>
+                                </TreeToggle>
+                                <span className="project-tree-tag mono" title={project.code}>{project.code}</span>
+                                {project.category && <span className="project-tree-tag" title={project.category}>{project.category}</span>}
+                                <Link to={`/projects/${project.id}?missing=1`} className="flex-none text-inherit no-underline">
+                                  <CompletenessLabel summary={scores.data?.[project.id]} />
+                                </Link>
+                              </div>
+                            </th>
+                            <td className="project-tree-owner truncate text-muted" title={project.owner || undefined}>
+                              <ProfileHover contactId={project.owner_id} projectId={project.id} name={project.owner || "—"} />
+                            </td>
+                            <td className="project-tree-total">
+                              <div className="project-tree-total-set">
+                                <TreeCount icon="server" value={rows.length} label={t(
+                                  `${rows.length} server`, `${rows.length} ${rows.length === 1 ? "server" : "servers"}`,
+                                )} />
+                                <Link
+                                  to={`/projects/${project.id}`}
+                                  aria-label={t(`Mở dự án ${project.name}`, `Open ${project.name}`)}
+                                  title={t(`Mở dự án ${project.name}`, `Open ${project.name}`)}
+                                >
+                                  <Icon name="externalLink" size={14} />
+                                </Link>
+                              </div>
+                            </td>
+                          </tr>
+                          {visible.map((server, index) => (
+                            <ServerLine
+                              key={server.id}
+                              server={server}
+                              last={!hasMore && index === visible.length - 1}
+                              selected={server.id === selected}
+                              onPick={() => setSelected(server.id === selected ? "" : server.id)}
+                              onOpen={() => navigate(`/servers/${server.id}`)}
+                            />
+                          ))}
+                          {open && (hasMore || !visible.length) && (
+                            <tr>
+                              <td colSpan={6} className="project-tree-continuation text-muted">
+                                <TreeBranch last />
+                                {hasMore ? (
+                                  <Link className="link" to={`/projects/${project.id}?tab=servers`}>
+                                    {t(`Xem đủ ${rows.length} server trong dự án →`, `View all ${rows.length} servers in project →`)}
                                   </Link>
-                                </div>
-                              </th>
-                              <td className="col-own truncate text-[12.5px] text-muted">
-                                <ProfileHover contactId={project.owner_id} projectId={project.id} name={project.owner || "—"} />
-                              </td>
-                              <td onClick={(e) => e.stopPropagation()}>
-                                <div className="flex items-center justify-end gap-1.5">
-                                  <span className="proj-count-pill">{rows.length}</span>
-                                  <Link
-                                    to={`/projects/${project.id}`}
-                                    title={t(`Mở dự án ${project.name}`, `Open ${project.name}`)}
-                                    className="flex h-6 w-6 items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-text"
-                                  >
-                                    <Icon name="externalLink" size={12} />
-                                  </Link>
-                                </div>
+                                ) : t("Chưa có server nào.", "No servers yet.")}
                               </td>
                             </tr>
-                            {open &&
-                              (rows.length > 0 ? (
-                                <>
-                                  {visible.map((server) => (
-                                    <ServerLine
-                                      key={server.id}
-                                      server={server}
-                                      selected={server.id === selected}
-                                      onPick={() => setSelected(server.id === selected ? "" : server.id)}
-                                      onOpen={() => navigate(`/servers/${server.id}`)}
-                                    />
-                                  ))}
-                                  {rows.length > PER_PROJECT && (
-                                    <tr>
-                                      <td colSpan={current ? 3 : 6} className="!py-2 !pl-9 text-left">
-                                        <Link className="link text-[12px]" to={`/projects/${project.id}?tab=servers`}>
-                                          {t(`Xem đủ ${rows.length} server trong dự án →`, `View all ${rows.length} servers in project →`)}
-                                        </Link>
-                                      </td>
-                                    </tr>
-                                  )}
-                                </>
-                              ) : (
-                                <tr>
-                                  <td colSpan={current ? 3 : 6} className="!py-2.5 !pl-9 text-[12.5px] text-muted">
-                                    {t("Chưa có server nào.", "No servers yet.")}
-                                  </td>
-                                </tr>
-                              ))}
-                          </tbody>
-                        );
-                      })}
-                    </table>
-                  </div>
+                          )}
+                        </tbody>
+                      );
+                    })}
+                  </table>
                 ) : filtering ? (
                   <Empty title={t("Không có dự án hay server nào khớp", "No matching projects or servers")}>
                     <Button onClick={() => (setQuery(""), setTab("all"))}>{t("Xóa bộ lọc", "Clear filters")}</Button>
@@ -330,34 +298,50 @@ function StatPlaceholder({ pending }: { pending: boolean }) {
     : <span className="proj-stat__sub">{t("Không tải được", "Unavailable")}</span>;
 }
 
-function ServerLine(props: {
+function ServerLine({ server, last, selected, onPick, onOpen }: {
   server: ServerRow;
+  last: boolean;
   selected: boolean;
   onPick: () => void;
   onOpen: () => void;
 }) {
-  const { server } = props;
+  const t = useT();
   return (
     <tr
-      className={`cursor-pointer select-none bg-surface hover:bg-hover ${props.selected ? "is-selected" : ""}`}
-      onClick={props.onPick}
-      onDoubleClick={props.onOpen}
+      className={`project-tree-server-row ${selected ? "is-selected" : ""}`}
+      onClick={onPick}
+      onDoubleClick={onOpen}
     >
-      <th title={server.name} className="!pl-7">
-        <span className="inline-flex items-center gap-2 border-l-2 border-border pl-3 font-medium">
+      <th scope="row" className="project-tree-server-name">
+        <TreeBranch last={last} />
+        <button
+          type="button"
+          className="project-tree-identity"
+          aria-pressed={selected}
+          onClick={(event) => {
+            event.stopPropagation();
+            onPick();
+          }}
+        >
           <Icon name={serverRoleIcon(server.role)} size={14} className="flex-none text-muted" />
-          <span className="truncate">{server.name}</span>
-        </span>
+          <span className="project-tree-name" title={server.name}>{server.name}</span>
+        </button>
       </th>
       <ServerAddressCell server={server} />
-      <td className="col-func text-muted">{server.role}</td>
-      <td className="col-env">
+      <td className="truncate text-muted" title={server.role}>
+        <span className="project-tree-compact-label" aria-hidden="true">{t("Chức năng", "Role")}</span>
+        {server.role}
+      </td>
+      <td>
+        <span className="project-tree-compact-label" aria-hidden="true">{t("Môi trường", "Env")}</span>
         <span className="tag">{ENVIRONMENTS[server.environment]}</span>
       </td>
-      <td className="col-own">
+      <td className="truncate" title={server.owner || undefined}>
+        <span className="project-tree-compact-label" aria-hidden="true">Owner</span>
         <ProfileHover contactId={server.owner_id} projectId={server.project_id} name={server.owner} />
       </td>
       <td>
+        <span className="project-tree-compact-label" aria-hidden="true">{t("Trạng thái", "Status")}</span>
         <ServerStatusLabel server={server} />
       </td>
     </tr>

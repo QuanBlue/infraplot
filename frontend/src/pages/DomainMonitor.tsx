@@ -2,7 +2,7 @@ import { expiryIcon, healthIcon, health, type Health, useReason } from "../lib/m
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { ApiError, api } from "../api/client";
-import type { Certificate, CheckType, DomainFile, DomainRow, SignIn, WebCheck } from "../api/types";
+import type { Certificate, CheckType, DomainFile, DomainRow, Scheme, SignIn, WebCheck } from "../api/types";
 import { Icon } from "../components/Icon";
 import { type ChartPoint, millis, ResponseChart } from "../components/ResponseChart";
 import { toast } from "../components/toast";
@@ -37,10 +37,10 @@ const SIGN_IN: SignIn = {
   present: "", absent: "", then_path: "", then_keyword: "",
 };
 
-/** What "Watch" in the add dialog turns on. Port 80 speaks plain HTTP. */
-export const startMonitor = (id: string, type: "tls" | "http", port: number | null) => api("PUT", `/domains/${id}/monitor`, {
+/** What "Watch" in the add dialog turns on. */
+export const startMonitor = (id: string, type: "tls" | "http", scheme: Scheme) => api("PUT", `/domains/${id}/monitor`, {
   enabled: true, paused: false, check_type: type,
-  ...(type === "http" ? { web: { ...WEB, scheme: port === 80 ? "http" : "https" } } : {}),
+  ...(type === "http" ? { web: { ...WEB, scheme } } : {}),
 });
 
 export function intervalLabel(seconds: number, t: (vi: string, en: string) => string) {
@@ -198,7 +198,10 @@ export function MonitorPanel({ item, editable, canFiles }: { item: DomainRow; ed
         {!m.paused && !m.stopped && <Button small onClick={() => send("POST", "/check", undefined, t("Đã xếp lịch kiểm tra", "Check queued"))}>{t("Kiểm tra ngay", "Check now")}</Button>}
         <Button small onClick={() => save({ paused: !m.paused })}>{m.paused ? t("Tiếp tục", "Resume") : t("Tạm dừng", "Pause")}</Button>
         <Button small onClick={() => save({ enabled: false, paused: false })}>{t("Tắt", "Turn off")}</Button>
-      </> : <Button small variant="primary" onClick={() => m.check_type === "login" && !m.login_set ? setSettings(true) : save({ enabled: true, paused: false })}>{t("Bật giám sát", "Turn on")}</Button>}
+      </> : <Button small variant="primary" onClick={() => {
+        if (m.check_type === "login" && !m.login_set) setSettings(true);
+        else save({ enabled: true, paused: false, ...(m === OFF && item.protocol === "http" && { check_type: "http" }) });
+      }}>{t("Bật giám sát", "Turn on")}</Button>}
       <Button small aria-expanded={settings} active={settings} onClick={() => setSettings(!settings)}>
         <Icon name="sliders" size={13} />{t("Cấu hình", "Settings")}
       </Button>
@@ -235,7 +238,7 @@ function MonitorForm({ item, m, canFiles, path, onSaved }: {
   const t = useT();
   const reason = useReason();
   const [type, setType] = useState<CheckType>(m.check_type);
-  const [web, setWeb] = useState<WebCheck>(m.web ?? { ...WEB, scheme: item.port === 80 ? "http" : "https" });
+  const [web, setWeb] = useState<WebCheck>(m.web ?? { ...WEB, scheme: item.protocol ?? "https" });
   const [login, setLogin] = useState<SignIn>(m.web?.login ?? SIGN_IN);
   const [interval, setInterval] = useState(m.interval_seconds);
   const [busy, setBusy] = useState<"" | "test" | "save">("");
@@ -300,6 +303,9 @@ function MonitorForm({ item, m, canFiles, path, onSaved }: {
         </label>)}
       </div>
       <small className="text-[12px] text-muted">{types.find(([value]) => value === type)![2]}{!canFiles && ` ${t("Kiểm tra đăng nhập cần quyền xem thông tin đăng nhập của dự án.", "Sign-in checks need access to the project's credentials.")}`}</small>
+      {type === "tls" && item.protocol === "http" && <small className="text-[12px] text-muted">
+        {t("Hãy chọn Trang web để kiểm tra HTTP. TLS cần máy chủ hỗ trợ HTTPS trên cổng đã chọn.", "Choose Website to check HTTP. TLS requires an HTTPS-capable server on the selected port.")}
+      </small>}
     </>}
 
     {!locked && type !== "tls" && <>

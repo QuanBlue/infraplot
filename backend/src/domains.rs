@@ -22,6 +22,7 @@ use crate::{
     crud::{self, Edit, Table},
     error::{ApiError, ApiResult, Body, text},
     ipam, monitor,
+    monitor::web::Scheme,
     security::safe_spreadsheet_cell,
     table,
 };
@@ -121,6 +122,7 @@ pub struct DomainRow {
     pub version: i32,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    pub protocol: Scheme,
 }
 
 impl DomainRow {
@@ -153,6 +155,8 @@ pub struct DomainInput {
     pub proxied: bool,
     #[serde(default)]
     pub zero_trust: bool,
+    #[ts(optional = nullable)]
+    pub protocol: Option<Scheme>,
     #[serde(default)]
     pub port: Option<i32>,
     #[serde(default)]
@@ -175,7 +179,7 @@ pub struct DomainInput {
 const TABLE: Table = table!(
     "domain",
     "domains",
-    "kind, name, project_id, server_id, record_type, proxied, zero_trust, port, path, target, provider, expires_on, auto_renew, cost, currency, note",
+    "kind, name, project_id, server_id, record_type, proxied, zero_trust, protocol, port, path, target, provider, expires_on, auto_renew, cost, currency, note",
     "",
     ("name", "Tên miền / chứng chỉ này đã tồn tại.")
 );
@@ -215,21 +219,37 @@ fn clean_input(input: &mut DomainInput) -> ApiResult<()> {
     input.name = text("name", &input.name, 1, 200)?;
     input.provider = text("provider", &input.provider, 0, 200)?;
     if input.kind == DomainKind::Domain {
-        if input.path.trim().is_empty()
-            && let Some((host_port, rest)) = input.name.split_once('/')
+        let mut address = input.name.as_str();
+        let url = if let Some((scheme, rest)) =
+            address.split_once("://").filter(|(scheme, _)| !scheme.contains('/'))
+        {
+            input.protocol = Some(match scheme.to_ascii_lowercase().as_str() {
+                "http" => Scheme::Http,
+                "https" => Scheme::Https,
+                _ => return Err(ApiError::InvalidDomain),
+            });
+            address = rest;
+            true
+        } else {
+            false
+        };
+        if (url || input.path.trim().is_empty())
+            && let Some((host_port, rest)) = address.split_once('/')
             && !host_port.is_empty()
         {
-            input.path = format!("/{rest}");
-            input.name = host_port.to_string();
+            if !url || !rest.is_empty() {
+                input.path = format!("/{rest}");
+            }
+            address = host_port;
         }
-        if input.port.is_none() {
-            let (host, maybe_port) = split_host_port(&input.name);
+        if url || input.port.is_none() {
+            let (host, maybe_port) = split_host_port(address);
             if let Some(port_str) = maybe_port {
                 let parsed: i32 = port_str.parse().map_err(|_| {
                     ApiError::invalid("port", "Cổng phải nằm trong khoảng 1–65535.")
                 })?;
                 input.port = Some(parsed);
-                input.name = host.to_string();
+                address = host;
             }
         }
         if let Some(port) = input.port
@@ -238,12 +258,14 @@ fn clean_input(input: &mut DomainInput) -> ApiResult<()> {
             return Err(ApiError::invalid("port", "Cổng phải nằm trong khoảng 1–65535."));
         }
         input.path = clean_path(&input.path)?;
-        input.name = ipam::check_hostname("name", &input.name, true)?;
+        input.name =
+            ipam::check_hostname("name", address, true).map_err(|_| ApiError::InvalidDomain)?;
         input.record_type = input.record_type.trim().to_ascii_uppercase();
         if !is_cloudflare(&input.provider) {
             input.zero_trust = false;
         }
     } else {
+        input.protocol = Some(Scheme::Https);
         input.record_type.clear();
         input.proxied = false;
         input.zero_trust = false;
@@ -391,6 +413,7 @@ async fn create(
     let mut tx = state.db.begin().await?;
     require_edit(&mut tx, &user, input.project_id).await?;
     clean_input(&mut input)?;
+    input.protocol = Some(input.protocol.unwrap_or_default());
     check_server(&mut tx, &user, &input).await?;
     let id = Uuid::now_v7();
     let row = crud::insert(&state.cipher, &mut tx, &TABLE, id, &input).await?;
@@ -425,6 +448,10 @@ async fn update(
     clean_input(&mut input.data)?;
     check_server(&mut tx, &user, &input.data).await?;
     let before = crud::lock(&state.cipher, &mut tx, &TABLE, id, input.version).await?;
+    if input.data.protocol.is_none() {
+        input.data.protocol =
+            Some(serde_json::from_value(before["protocol"].clone()).map_err(ApiError::internal)?);
+    }
     let after = crud::update(&state.cipher, &mut tx, &TABLE, id, &input.data).await?;
     let changed = |fields: &[&str]| fields.iter().any(|f| before[*f] != after[*f]);
     // A stored sign-in was given for one host. For other parts of the address and for a move, the
@@ -760,6 +787,7 @@ async fn export_xlsx(
         "Loại bản ghi",
         "Proxy",
         "Zero Trust",
+        "Protocol",
     ]
     .iter()
     .enumerate()
@@ -793,6 +821,11 @@ async fn export_xlsx(
         sheet.write_number(row, 13, r.file_count as f64)?;
         sheet.write_string(row, 14, safe_spreadsheet_cell(&r.note))?;
         if r.kind == DomainKind::Domain {
+            sheet.write_string(
+                row,
+                18,
+                if r.protocol == Scheme::Http { "HTTP" } else { "HTTPS" },
+            )?;
             sheet.write_string(row, 15, safe_spreadsheet_cell(&r.record_type))?;
             sheet.write_string(row, 16, if r.proxied { "Proxied" } else { "DNS only" })?;
             if is_cloudflare(&r.provider) {

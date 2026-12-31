@@ -131,6 +131,7 @@ impl Dataset {
             Self::Domains => &[
                 ("kind", "Phân loại"),
                 ("name", "Tên miền / SSL"),
+                ("protocol", "Giao thức"),
                 ("port", "Port"),
                 ("path", "Subpath"),
                 ("project", "Mã dự án"),
@@ -439,6 +440,11 @@ impl Dataset {
             }
             Self::Domains => {
                 out = state.cipher.decode_all("domains", raw_rows)?;
+                for row in &mut out {
+                    if row["kind"] != "domain" {
+                        row.remove("protocol");
+                    }
+                }
                 out.sort_by_cached_key(|m| {
                     (
                         m["kind"].as_str().unwrap_or_default().to_owned(),

@@ -39,6 +39,7 @@ pub(crate) async fn migrate(
         return Err(ApiError::internal("invalid encryption sentinel or version"));
     }
     let new = rotate.unwrap_or(old);
+    backfill_domain_protocol(&mut tx, old).await?;
     let verify_all = meta.is_none() || rotate.is_some();
     let mut count = 0;
     // DDL locks exclude other writers until commit. Rollback restores both triggers too.
@@ -91,6 +92,26 @@ pub(crate) async fn migrate(
     // The rotation is durable now. A disconnect error cannot roll it back.
     drop(conn);
     Ok(count)
+}
+
+async fn backfill_domain_protocol(db: &mut PgConnection, cipher: &Cipher) -> ApiResult<()> {
+    let rows: Vec<(Uuid, Value)> = sqlx::query_as(
+        "WITH pending AS (DELETE FROM domain_protocol_backfill RETURNING id)
+         SELECT m.id,m.config FROM pending JOIN tls_monitors m USING(id)
+         WHERE m.config IS NOT NULL",
+    )
+    .fetch_all(&mut *db)
+    .await?;
+    for (id, config) in rows {
+        let web = cipher.decrypt_json(&format!("tls_monitors.config:{id}"), &config)?;
+        if web["scheme"] == "http" {
+            sqlx::query("UPDATE domains SET protocol='http' WHERE id=$1 AND kind='domain'")
+                .bind(id)
+                .execute(&mut *db)
+                .await?;
+        }
+    }
+    Ok(())
 }
 
 async fn trigger(db: &mut PgConnection, table: &str, action: &str) -> ApiResult<()> {

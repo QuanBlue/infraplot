@@ -86,6 +86,87 @@ test("save precedes uploads and partial failure keeps record and names failed fi
   expect(box.textContent).toContain("Upload failed for bad.pem");
 });
 
+test("domain URLs fill protocol, port and subpath and preserve fields omitted from the URL", async () => {
+  const fetch = vi.fn(async (url: string, _init?: RequestInit) =>
+    Response.json(url.endsWith("/domains") ? { id: "saved" } : []));
+  vi.stubGlobal("fetch", fetch);
+  const box = render(<DomainDialog record={null} onClose={vi.fn()} />);
+  const form = box.querySelector("dialog form")!;
+  const field = (name: string) => form.querySelector<HTMLInputElement>(`[name="${name}"]`)!;
+  const paste = (url: string) => act(() => {
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", { value: { getData: () => url } });
+    field("name").dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+  });
+  expect(field("protocol").value).toBe("https");
+  expect(field("port").placeholder).toBe("443");
+  paste("https://shop.example.com:8443/dmsdata");
+  expect(field("name").value).toBe("shop.example.com");
+  expect(field("port").value).toBe("8443");
+  expect(field("path").value).toBe("/dmsdata");
+  paste("http://shop.example.com");
+  expect(field("protocol").value).toBe("http");
+  expect(field("port").value).toBe("8443");
+  expect(field("path").value).toBe("/dmsdata");
+
+  await act(async () => {
+    field("name").value = "https://app.example.org:9443/status";
+    field("name").dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+  });
+  expect(field("name").value).toBe("app.example.org");
+  expect(field("protocol").value).toBe("https");
+  expect(field("port").value).toBe("9443");
+  expect(field("path").value).toBe("/status");
+  await act(async () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+  const saved = fetch.mock.calls.find(([url]) => url.endsWith("/domains"))![1]!;
+  expect(JSON.parse(String(saved.body))).toMatchObject({
+    protocol: "https", name: "app.example.org", port: 9443, path: "/status",
+  });
+});
+
+test("protocol changes follow the default ports and keep custom ports", () => {
+  const box = render(<DomainDialog record={null} onClose={vi.fn()} />);
+  const protocol = box.querySelector<HTMLSelectElement>('[name="protocol"]')!;
+  const port = box.querySelector<HTMLInputElement>('[name="port"]')!;
+  const change = (value: string) => act(() => {
+    protocol.value = value;
+    protocol.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  change("http");
+  expect(port.value).toBe("80");
+  expect(box.textContent).toContain("Choose Website to check HTTP.");
+  change("https");
+  expect(port.value).toBe("443");
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(port, "3000");
+    port.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  change("http");
+  expect(port.value).toBe("3000");
+  for (const kind of ["ssl", "license"]) {
+    act(() => box.querySelector<HTMLInputElement>(`[name="kind"][value="${kind}"]`)!.click());
+    expect(box.querySelector('[name="protocol"]')).toBeNull();
+  }
+});
+
+test.each([
+  ["en", "Enter a valid domain name"],
+  ["vi", "Nhập tên miền hợp lệ"],
+] as const)("invalid domain errors follow the selected language (%s)", async (lang, message) => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+    code: "invalid_domain", field: "name", message: "Invalid domain from the API",
+  }, { status: 422 })));
+  const box = render(<DomainDialog record={null} onClose={vi.fn()} />);
+  act(() => setLang(lang));
+  const form = box.querySelector("dialog form")!;
+  const name = form.querySelector<HTMLInputElement>('[name="name"]')!;
+  name.value = "invalid";
+  await act(async () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+  expect(name.getAttribute("aria-invalid")).toBe("true");
+  expect(box.querySelector('[role="alert"]')?.textContent).toContain(message);
+});
+
 const isoDay = (days: number) => {
   const at = new Date();
   at.setDate(at.getDate() + days);
@@ -148,7 +229,7 @@ test("the panel follows the certificate chosen by the server", () => {
 
 const row = (id: string, more: Partial<DomainRow> = {}) => ({
   id, kind: "domain", name: `${id}.example.org`, project_id: "p", project: "PAY", project_name: "Pay", server_id: null, server: null,
-  record_type: "A", proxied: false, zero_trust: false, port: null, path: "", target: "10.0.0.1", provider: "VNPT", expires_on: null,
+  record_type: "A", proxied: false, zero_trust: false, protocol: "https", port: null, path: "", target: "10.0.0.1", provider: "VNPT", expires_on: null,
   auto_renew: false, cost: null, currency: "VND", note: "", file_count: 0, version: 1, ...more,
 }) as DomainRow;
 const many = Array.from({ length: 30 }, (_, n) => row(`n${String(n).padStart(2, "0")}`));
@@ -212,6 +293,25 @@ function page(cached: DomainRow[] = [...many, ...other], served = cached) {
     message: () => Array.from(box.querySelectorAll('[role="status"]'), (el) => el.textContent).find((text) => text!.includes("doesn't exist")),
   };
 }
+
+test("the detail panel links and copies the full address using its saved protocol", async () => {
+  const { box, click, open } = page([row("app", { protocol: "http", port: 8080, path: "/status" })]);
+  const address = "http://app.example.org:8080/status";
+  const writeText = vi.fn(async (_value: string) => {});
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  cleanups.push(() => {
+    if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  });
+  await open(["/domains?open=app"]);
+  expect(box.querySelector("tbody th")?.getAttribute("title")).toBe(address);
+  expect(box.querySelector(`aside a[href="${address}"]`)?.textContent).toBe(address);
+  await click("Copy");
+  expect(writeText).toHaveBeenCalledWith(address);
+  await click("Edit app.example.org");
+  expect(box.querySelector<HTMLSelectElement>('[name="protocol"]')?.value).toBe("http");
+});
 
 test("search, tab, sort, page and size survive a reload, and Back returns to the previous tab", async () => {
   const { back, box, click, names, open, path, query, tab, type } = page();

@@ -143,6 +143,13 @@ async fn plan(
     {
         return Err(ApiError::BadRequest(axum::http::StatusCode::BAD_REQUEST));
     }
+    if after.check_type != CheckType::Tls && after.web.is_none() {
+        let scheme = sqlx::query_scalar("SELECT protocol FROM domains WHERE id=$1")
+            .bind(id)
+            .fetch_one(&mut *db)
+            .await?;
+        after.web = Some(web::WebCheck { scheme, ..Default::default() });
+    }
     match after.check_type {
         CheckType::Tls => after.web = None,
         CheckType::Http => {

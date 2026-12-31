@@ -33,10 +33,12 @@ pub(super) const STOPPED: i16 = 15;
 /// The sign-in moved to another host or to plain HTTP, so the password was not sent.
 const WITHHELD: i16 = 16;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, sqlx::Type, TS)]
 #[serde(rename_all = "lowercase")]
+#[sqlx(type_name = "text", rename_all = "lowercase")]
 #[ts(export, export_to = "types.ts")]
 pub enum Scheme {
+    #[default]
     Https,
     Http,
 }

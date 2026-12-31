@@ -7,6 +7,105 @@ use common::{App, id};
 use infraplot::{TwoFactorPolicy, crypto::Cipher, secrets::rotate_key};
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use uuid::Uuid;
+
+#[sqlx::test(migrations = false)]
+async fn domain_protocol_backfills_legacy_ports_and_saved_web_checks(db: PgPool) {
+    infraplot::MIGRATOR.run_to(49, &db).await.unwrap();
+    let cipher = Cipher::from_hex(&"ab".repeat(32)).unwrap();
+    let seed = async |name: &str, port: Option<i32>, scheme: Option<&str>| {
+        let id = Uuid::now_v7();
+        sqlx::query("INSERT INTO domains(id,name,port) VALUES($1,$2,$3)")
+            .bind(id)
+            .bind(name)
+            .bind(port)
+            .execute(&db)
+            .await
+            .unwrap();
+        if let Some(scheme) = scheme {
+            let config = cipher
+                .encrypt_json(&format!("tls_monitors.config:{id}"), &json!({"scheme":scheme}))
+                .unwrap();
+            sqlx::query("INSERT INTO tls_monitors(id,check_type,config) VALUES($1,'http',$2)")
+                .bind(id)
+                .bind(config)
+                .execute(&db)
+                .await
+                .unwrap();
+        }
+        id
+    };
+    let legacy = seed("legacy.test", Some(80), None).await;
+    let http = seed("custom-http.test", Some(8443), Some("http")).await;
+    let https = seed("custom-https.test", Some(8080), Some("https")).await;
+    let no_check = seed("default.test", None, None).await;
+    let config = async || -> Value {
+        sqlx::query_scalar("SELECT config FROM tls_monitors WHERE id=$1")
+            .bind(http)
+            .fetch_one(&db)
+            .await
+            .unwrap()
+    };
+    let before = config().await;
+    infraplot::MIGRATOR.run(&db).await.unwrap();
+    let protocol = async |id| -> String {
+        sqlx::query_scalar("SELECT protocol FROM domain_rows WHERE id=$1")
+            .bind(id)
+            .fetch_one(&db)
+            .await
+            .unwrap()
+    };
+    assert_eq!(protocol(legacy).await, "http");
+    infraplot::crypto_migrate::encrypt_existing_rows(&db, &cipher).await.unwrap();
+    assert_eq!(protocol(http).await, "http");
+    assert_eq!(protocol(https).await, "https");
+    assert_eq!(protocol(no_check).await, "https");
+    assert_eq!(config().await, before);
+
+    sqlx::query("UPDATE domains SET protocol='https' WHERE id=$1")
+        .bind(http)
+        .execute(&db)
+        .await
+        .unwrap();
+    infraplot::crypto_migrate::encrypt_existing_rows(&db, &cipher).await.unwrap();
+    assert_eq!(protocol(http).await, "https");
+}
+
+#[sqlx::test]
+async fn domain_protocol_defaults_and_legacy_edits_preserve_http(db: PgPool) {
+    let app = App::new(db, TwoFactorPolicy::Optional);
+    let admin = app.admin().await;
+    let create =
+        async |body| app.call(&admin, "POST", "/domains", body).await.expect(StatusCode::CREATED);
+    let row = create(json!({"kind":"domain","name":"default.test"})).await;
+    assert_eq!(row["protocol"], "https");
+    let row = create(json!({"kind":"domain","name":"explicit.test","protocol":"http"})).await;
+    assert_eq!(row["protocol"], "http");
+    let row = create(json!({"kind":"domain","name":"HTTP://app.test:8443/status"})).await;
+    assert_eq!(row["protocol"], "http");
+    assert_eq!(row["name"], "app.test");
+    assert_eq!(row["port"], 8443);
+    assert_eq!(row["path"], "/status");
+    let path = format!("/domains/{}", id(&row));
+    let monitor = format!("{path}/monitor");
+    app.call(&admin, "PUT", &monitor, json!({"enabled":true,"check_type":"http"}))
+        .await
+        .expect(StatusCode::OK);
+    let updated = app.call(&admin, "PATCH", &path, json!({
+        "kind":"domain","name":"app.test","port":8443,"path":"/status","note":"legacy client","version":row["version"]
+    })).await.expect(StatusCode::OK);
+    assert_eq!(updated["protocol"], "http");
+    let updated = app.call(&admin, "PATCH", &path, json!({
+        "kind":"domain","name":"https://app.test","port":8443,"path":"/status","version":updated["version"]
+    })).await.expect(StatusCode::OK);
+    assert_eq!(updated["protocol"], "https");
+    assert_eq!(updated["port"], 8443);
+    assert_eq!(updated["path"], "/status");
+    assert_eq!(app.get(&admin, &monitor).await.expect(StatusCode::OK)["web"]["scheme"], "http");
+    app.call(&admin, "POST", "/domains", json!({"kind":"domain","name":"ftp://app.test"}))
+        .await
+        .expect_error(StatusCode::UNPROCESSABLE_ENTITY, "invalid_domain");
+}
 
 #[sqlx::test]
 async fn expiry_access_and_rotation(db: PgPool) {

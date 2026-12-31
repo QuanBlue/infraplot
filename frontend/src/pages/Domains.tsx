@@ -6,7 +6,7 @@ import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } 
 import { Link, useSearchParams } from "react-router";
 import { api, upload } from "../api/client";
 import { useDomains, useProjects, useRefresh, useServers } from "../api/queries";
-import type { DomainFile, DomainInput, DomainKind, DomainRow } from "../api/types";
+import type { DomainFile, DomainInput, DomainKind, DomainRow, Scheme } from "../api/types";
 import { Icon } from "../components/Icon";
 import { SearchInput } from "../components/SearchInput";
 import { toast } from "../components/toast";
@@ -102,15 +102,31 @@ const KIND_LABELS: Record<DomainKind, [string, string]> = {
 const SORT_KEYS = ["name", "status", "project", "record_type", "target", "provider", "proxied", "zero_trust", "note", "expires_on"] as const;
 type SortKey = (typeof SORT_KEYS)[number];
 
-function domainAddress(item: Pick<DomainRow, "kind" | "name" | "port" | "path">) {
+function domainHost(item: Pick<DomainRow, "kind" | "name" | "port" | "path">) {
   if (item.kind !== "domain") return item.name;
   return `${item.name}${item.port ? `:${item.port}` : ""}${item.path || ""}`;
+}
+
+function domainAddress(item: DomainRow) {
+  return item.kind === "domain" ? `${item.protocol ?? "https"}://${domainHost(item)}` : item.name;
+}
+
+const DEFAULT_PORT: Record<Scheme, string> = { https: "443", http: "80" };
+
+function splitDomainUrl(value: string) {
+  // Keep an explicit default port, and let the same host and path checks used
+  // for separate fields validate the result.
+  const match = /^(https?):\/\/([^\s/:?#@]+)(?::(\d+))?(\/.*)?$/i.exec(value.trim());
+  if (!match) return null;
+  const [, scheme, name, port, path] = match;
+  const protocol = scheme!.toLowerCase() === "http" ? "http" : "https";
+  return { protocol, name: name!, port, path: path === "/" ? undefined : path } as const;
 }
 
 function sortValue(item: DomainRow, key: SortKey) {
   switch (key) {
     case "name":
-      return domainAddress(item);
+      return domainHost(item);
     case "expires_on":
       return expiryDate(item);
     case "status":
@@ -492,8 +508,8 @@ export function DomainDetailPanel({
   const address = domainAddress(item);
   return (
     <QuickPanel
-      label={address}
-      title={address}
+      label={domainHost(item)}
+      title={domainHost(item)}
       status={
         <>
           <span className="tag">{t(KIND_LABELS[item.kind][0], KIND_LABELS[item.kind][1])}</span>
@@ -529,6 +545,11 @@ export function DomainDetailPanel({
     >
       {item.kind !== "license" && <MonitorPanel item={item} editable={editable} canFiles={canFiles} />}
       <div className={item.kind !== "license" ? "border-t border-border pt-3" : undefined}>
+        {item.kind === "domain" && !item.name.startsWith("*.") && (
+          <Row label={t("Trang web", "Website")} mono>
+            <a className="link" href={address} target="_blank" rel="noopener noreferrer">{address}</a>
+          </Row>
+        )}
         {item.project_id && (
           <Row label={t("Dự án", "Project")}>
             <Link className="link" to={`/projects/${item.project_id}`}>
@@ -805,6 +826,20 @@ export function DomainDialog({
   const [currency, setCurrency] = useState(record?.currency || "VND");
   const [expires, setExpires] = useState(record?.expires_on ?? "");
   const [watch, setWatch] = useState<"" | "tls" | "http">("");
+  const [name, setName] = useState(record?.name ?? "");
+  const [protocol, setProtocol] = useState<Scheme>(record?.protocol ?? "https");
+  const [port, setPort] = useState(record?.port?.toString() ?? "");
+  const [path, setPath] = useState(record?.path ?? "");
+  const applyUrl = (url: NonNullable<ReturnType<typeof splitDomainUrl>>) => {
+    setName(url.name);
+    setProtocol(url.protocol);
+    if (url.port !== undefined) setPort(url.port);
+    if (url.path !== undefined) setPath(url.path);
+  };
+  const changeProtocol = (next: Scheme) => {
+    if (port === "" || Number(port) === Number(DEFAULT_PORT[protocol])) setPort(DEFAULT_PORT[next]);
+    setProtocol(next);
+  };
   const left = daysUntil(expires);
   const addYear = () => {
     const [y, m, d] = (expires || isoToday()).split("-");
@@ -822,7 +857,7 @@ export function DomainDialog({
         : kind === "domain" ? t("Thêm tên miền", "Add domain")
           : kind === "ssl" ? t("Thêm chứng chỉ SSL", "Add SSL certificate") : t("Thêm bản quyền", "Add license")}
       wide
-      draft={[kind, expires, watch]}
+      draft={[kind, expires, watch, name, protocol, port, path]}
       onClose={onClose}
     >
       <Form
@@ -832,21 +867,23 @@ export function DomainDialog({
           if (!canEditShared && !projectId) throw new Error(t("Hãy chọn dự án.", "Select a project."));
           const text = (k: string) => values[k]?.trim() ?? "";
           const digits = costText.replace(/\D/g, "");
-          const rawPort = text("port");
+          const url = kind === "domain" ? splitDomainUrl(text("name")) : null;
+          const rawPort = url?.port ?? text("port");
           const parsedPort = kind === "domain" && rawPort ? Number(rawPort) : null;
           if (parsedPort !== null && (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535)) {
             throw new Error(t("Cổng phải nằm trong khoảng 1–65535.", "Port must be between 1 and 65535."));
           }
           const body: DomainInput = {
             kind,
-            name: text("name"),
+            name: url?.name ?? text("name"),
             project_id: projectId || null,
             server_id: serverId || null,
             record_type: kind === "domain" ? recordType : "",
             proxied: kind === "domain" && proxied,
             zero_trust: cloudflareDomain && zeroTrust,
+            protocol: kind === "domain" ? url?.protocol ?? protocol : undefined,
             port: parsedPort,
-            path: kind === "domain" ? text("path") : "",
+            path: kind === "domain" ? url?.path ?? text("path") : "",
             target: text("target"),
             provider: provider.trim(),
             expires_on: kind === "domain" ? record?.expires_on ?? null : expires || null,
@@ -861,7 +898,7 @@ export function DomainDialog({
             : await api<DomainRow>("POST", "/domains", body);
           const failed = pending.length ? await uploadDomainFiles(saved.id, pending) : [];
           // The record is saved by now, so a failure here must not look like a failed save.
-          const unwatched = kind !== "license" && !!watch && await startMonitor(saved.id, watch, parsedPort).then(() => false, () => true);
+          const unwatched = kind !== "license" && !!watch && await startMonitor(saved.id, watch, body.protocol ?? "https").then(() => false, () => true);
           await refresh();
           if (unwatched) toast(t(`Đã lưu ${body.name}. Chưa bật được giám sát, hãy bật trong chi tiết.`, `Saved ${body.name}. Monitoring could not be turned on, use the details panel.`));
           else toast(failed.length ? t(`Đã lưu bản ghi. Không tải được ${failed.join(", ")}`, `Record saved. Upload failed for ${failed.join(", ")}`) : t(`Đã lưu ${body.name}`, `Saved ${body.name}`));
@@ -885,16 +922,37 @@ export function DomainDialog({
           ))}
         </div>
 
-        <div className={kind === "domain" ? "grid grid-cols-[minmax(0,1fr)_110px_180px] gap-3 max-[640px]:grid-cols-[110px_minmax(0,1fr)] max-[640px]:[&>:first-child]:col-span-2" : "grid"}>
+        <div className={kind === "domain" ? "grid grid-cols-[96px_minmax(0,1fr)_82px_135px] gap-3 max-[640px]:grid-cols-[96px_minmax(0,1fr)]" : "grid"}>
+          {kind === "domain" && (
+            <div className="form-field">
+              <label htmlFor="domain-protocol">{t("Giao thức", "Protocol")}</label>
+              <select id="domain-protocol" className="input mono" name="protocol" value={protocol} onChange={(e) => changeProtocol(e.target.value as Scheme)}>
+                <option value="https">HTTPS</option>
+                <option value="http">HTTP</option>
+              </select>
+            </div>
+          )}
           <Field
             label={kind === "domain" ? t("Tên miền", "Domain name") : kind === "ssl" ? t("Tên chứng chỉ", "Certificate name") : t("Tên bản quyền", "License name")}
             name="name"
             className={kind === "license" ? "" : "mono"}
-            defaultValue={record?.name}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
             placeholder={kind === "license" ? "VMware vSphere Enterprise" : kind === "ssl" ? "*.company.vn" : "api.company.vn"}
             required
             autoFocus
             data-autofocus
+            onBlur={(e) => {
+              const url = kind === "domain" && splitDomainUrl(e.currentTarget.value);
+              if (url) applyUrl(url);
+            }}
+            onPaste={(e) => {
+              const url = kind === "domain" && splitDomainUrl(e.clipboardData.getData("text"));
+              if (url) {
+                e.preventDefault();
+                applyUrl(url);
+              }
+            }}
           />
           {kind === "domain" && (
             <>
@@ -905,14 +963,16 @@ export function DomainDialog({
                 min={1}
                 max={65535}
                 className="mono"
-                defaultValue={record?.port ?? ""}
-                placeholder="443"
+                value={port}
+                onChange={(e) => setPort(e.target.value)}
+                placeholder={DEFAULT_PORT[protocol]}
               />
               <Field
                 label={t("Đường dẫn con", "Subpath")}
                 name="path"
                 className="mono"
-                defaultValue={record?.path ?? ""}
+                value={path}
+                onChange={(e) => setPath(e.target.value)}
                 placeholder="/api/v1"
               />
             </>
@@ -1058,6 +1118,9 @@ export function DomainDialog({
                 {label}
               </label>
             ))}
+            {kind === "domain" && protocol === "http" && (
+              <small className="w-full text-muted">{t("Hãy chọn Trang web để kiểm tra HTTP. TLS cần máy chủ hỗ trợ HTTPS trên cổng đã chọn.", "Choose Website to check HTTP. TLS requires an HTTPS-capable server on the selected port.")}</small>
+            )}
           </div>
         )}
 

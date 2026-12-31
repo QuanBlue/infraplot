@@ -202,7 +202,17 @@ async fn list(user: User, State(state): State<AppState>) -> ApiResult<Json<Vec<P
     .fetch_all(&state.db)
     .await?;
     let mut projects: Vec<ProjectRow> = state.cipher.decode_all("projects", projects)?;
-    let display_names = crate::directory::contact_display_names(&state.db, &state.cipher).await?;
+    // Full names already have all the information the directory resolver would return.
+    let display_names = if projects.iter().any(|row| {
+        [&row.owner, &row.pm, &row.bo, &row.app_bo, &row.deploy_dev, &row.project_dev]
+            .into_iter()
+            .flatten()
+            .any(|name| !crate::directory::is_full_name(name))
+    }) {
+        Some(crate::directory::contact_display_names(&state.db, &state.cipher).await?)
+    } else {
+        None
+    };
     let accounts = crate::directory::contact_accounts(
         &mut *state.db.acquire().await?,
         &state.cipher,
@@ -218,35 +228,19 @@ async fn list(user: User, State(state): State<AppState>) -> ApiResult<Json<Vec<P
             row.project.deploy_dev_id.and_then(|id| accounts.get(&id)).cloned();
         row.project_dev_account =
             row.project.project_dev_id.and_then(|id| accounts.get(&id)).cloned();
-        if let Some(id) = row.project.owner_id
-            && let Some(full) = display_names.get(&id)
-        {
-            row.owner = Some(full.clone());
-        }
-        if let Some(id) = row.project.pm_id
-            && let Some(full) = display_names.get(&id)
-        {
-            row.pm = Some(full.clone());
-        }
-        if let Some(id) = row.project.bo_id
-            && let Some(full) = display_names.get(&id)
-        {
-            row.bo = Some(full.clone());
-        }
-        if let Some(id) = row.project.app_bo_id
-            && let Some(full) = display_names.get(&id)
-        {
-            row.app_bo = Some(full.clone());
-        }
-        if let Some(id) = row.project.deploy_dev_id
-            && let Some(full) = display_names.get(&id)
-        {
-            row.deploy_dev = Some(full.clone());
-        }
-        if let Some(id) = row.project.project_dev_id
-            && let Some(full) = display_names.get(&id)
-        {
-            row.project_dev = Some(full.clone());
+        for (id, name) in [
+            (row.project.owner_id, &mut row.owner),
+            (row.project.pm_id, &mut row.pm),
+            (row.project.bo_id, &mut row.bo),
+            (row.project.app_bo_id, &mut row.app_bo),
+            (row.project.deploy_dev_id, &mut row.deploy_dev),
+            (row.project.project_dev_id, &mut row.project_dev),
+        ] {
+            if let Some(full) = display_names.as_ref().and_then(|names| names.get(&id?)) {
+                *name = Some(full.clone());
+            } else if let Some(name) = name {
+                *name = name.trim().to_owned();
+            }
         }
     }
     projects.sort_by_key(|r| {

@@ -394,10 +394,12 @@ impl FromRequestParts<AppState> for PendingUser {
             #[sqlx(flatten)]
             user: User,
             verified: bool,
+            refresh_last_seen: bool,
         }
-        let Row { mut user, verified } = sqlx::query_as(
+        let Row { mut user, verified, refresh_last_seen } = sqlx::query_as(
             "SELECT u.id, u.username, u.email, u.name, u.role, u.must_change_password,
                     u.totp_secret IS NOT NULL AS two_factor, u.receive_emails, u.avatar_version, s.verified,
+                    s.last_seen_at < now() - interval '5 minutes' AS refresh_last_seen,
                     ARRAY(SELECT DISTINCT unnest(g.permissions) FROM permission_groups g
                           JOIN permission_group_members m ON m.group_id = g.id
                           WHERE m.user_id = u.id) AS granted,
@@ -417,14 +419,16 @@ impl FromRequestParts<AppState> for PendingUser {
         .ok_or(ApiError::Unauthenticated)?;
 
         user.name = state.cipher.decrypt_text(&format!("users.name:{}", user.id), &user.name)?;
-        // Writing at most once every five minutes keeps reads cheap.
-        sqlx::query(
-            "UPDATE sessions SET last_seen_at = now()
-             WHERE token_hash = $1 AND last_seen_at < now() - interval '5 minutes'",
-        )
-        .bind(&token_hash)
-        .execute(&state.db)
-        .await?;
+        if refresh_last_seen {
+            // Concurrent requests for the same session can all see the old value.
+            sqlx::query(
+                "UPDATE sessions SET last_seen_at = now()
+                 WHERE token_hash = $1 AND last_seen_at < now() - interval '5 minutes'",
+            )
+            .bind(&token_hash)
+            .execute(&state.db)
+            .await?;
+        }
         Ok(Self { user, token_hash, verified })
     }
 }

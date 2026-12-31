@@ -1387,6 +1387,78 @@ async fn cloud_lookups_and_issue_views_use_decrypted_values(db: PgPool) {
 }
 
 #[sqlx::test]
+async fn project_list_preserves_directory_names_when_a_contact_is_an_alias(db: PgPool) {
+    let s = Setup::new(db).await;
+    let mut full = contact("Directory Owner", "full@example.com");
+    full["username"] = json!("directoryowner");
+    let full = s.post("/contacts", full).await.expect(StatusCode::CREATED);
+
+    let create_project = async |code: &str, owner: &Value| {
+        s.post("/projects", json!({"code":code,"name":code,"description":"","owner_id":id(owner)}))
+            .await
+            .expect(StatusCode::CREATED)
+    };
+    let listed_owner = async |project: &Value| {
+        let rows = s.app.get(&s.admin, "/projects").await.expect(StatusCode::OK);
+        rows.as_array().unwrap().iter().find(|row| row["id"] == project["id"]).unwrap()["owner"]
+            .clone()
+    };
+    let project = create_project("FULL-NAME", &full).await;
+    assert_eq!(listed_owner(&project).await, "Directory Owner");
+
+    let mut alias = contact("directoryowner", "alias@example.com");
+    alias["username"] = json!("directoryowner");
+    let alias = s.post("/contacts", alias).await.expect(StatusCode::CREATED);
+    let alias_project = create_project("ALIAS", &alias).await;
+    assert_eq!(listed_owner(&project).await, "Directory Owner");
+    assert_eq!(listed_owner(&alias_project).await, "Directory Owner");
+}
+
+#[sqlx::test]
+async fn issues_use_the_contacts_inherited_from_the_project(db: PgPool) {
+    let s = Setup::new(db.clone()).await;
+    let mut new_owner = contact("Project Owner", "new-owner@example.com");
+    new_owner["active"] = json!(false);
+    let owner = s.post("/contacts", new_owner).await.expect(StatusCode::CREATED);
+    let mut new_bo = contact("Project BO", "new-bo@example.com");
+    new_bo["active"] = json!(false);
+    let bo = s.post("/contacts", new_bo).await.expect(StatusCode::CREATED);
+
+    let legacy = s.add_server("legacy", "10.0.0.5").await;
+    let inherited = s.add_server("inherited", "10.0.0.6").await;
+    // Older servers retained their own contacts. New servers can have neither override.
+    sqlx::query("UPDATE servers SET owner_id=NULL, bo_id=NULL WHERE id=$1")
+        .bind(inherited.parse::<uuid::Uuid>().unwrap())
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE projects SET owner_id=$2, bo_id=$3 WHERE id=$1")
+        .bind(s.project.parse::<uuid::Uuid>().unwrap())
+        .bind(id(&owner).parse::<uuid::Uuid>().unwrap())
+        .bind(id(&bo).parse::<uuid::Uuid>().unwrap())
+        .execute(&db)
+        .await
+        .unwrap();
+
+    let member = s.member().await;
+    let (_, outsider) = s.app.account(&s.admin, "outsider@example.com", "user").await;
+    for cookie in [&s.admin, &member] {
+        let issues = s.app.get(cookie, "/issues").await.expect(StatusCode::OK);
+        for server in [&legacy, &inherited] {
+            let issue = issues
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["id"] == server.as_str() && row["issue"] == "inactive_contact")
+                .unwrap();
+            assert_eq!(issue["owner"], "Project Owner");
+            assert_eq!(issue["detail"], "Project Owner, Project BO");
+        }
+    }
+    assert_eq!(s.app.get(&outsider, "/issues").await.expect(StatusCode::OK), json!([]));
+}
+
+#[sqlx::test]
 async fn project_roles_separate_ownership_from_resource_edits(db: PgPool) {
     let s = Setup::new(db).await;
     let app = &s.app;

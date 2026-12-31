@@ -369,6 +369,7 @@ async fn check_server(db: &mut PgConnection, user: &User, input: &DomainInput) -
     Ok(())
 }
 
+#[tracing::instrument(skip_all, fields(endpoint = "/domains", table = "domains"))]
 async fn list(user: User, State(state): State<AppState>) -> ApiResult<Json<Vec<DomainRow>>> {
     // Hourly totals: 24 rows per monitor instead of up to 1440 heartbeats.
     let rows = sqlx::query_scalar(

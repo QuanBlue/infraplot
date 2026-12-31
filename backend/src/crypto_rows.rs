@@ -572,7 +572,15 @@ impl Cipher {
     }
 
     pub(crate) fn decode<T: DeserializeOwned>(&self, table: &str, row: Value) -> ApiResult<T> {
-        serde_json::from_value(self.open_record(table, row)?).map_err(ApiError::internal)
+        let id = row["id"].as_str().and_then(|id| id.parse::<uuid::Uuid>().ok());
+        let row = self.open_record(table, row).inspect_err(|_| {
+            tracing::error!(table, record_id = ?id, "cannot decrypt record");
+        })?;
+        serde_json::from_value(row).map_err(|error| {
+            tracing::error!(table, record_id = ?id, category = ?error.classify(), "cannot decode record");
+            // A deserialization error may quote a decrypted value.
+            ApiError::internal("invalid stored record")
+        })
     }
 
     pub(crate) fn decode_all<T: DeserializeOwned>(

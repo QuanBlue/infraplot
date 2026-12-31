@@ -1,7 +1,8 @@
 .project-tree {
-  --tree-indent: 28px;
-  --tree-trunk: 12px;
-  --tree-elbow: 23px;
+  /* The trunk drops from the parent's folder; a child starts to the right of the parent's own icon. */
+  --tree-indent: 62px;
+  --tree-trunk: 36px;
+  --tree-elbow: 56px;
   min-width: 0;
   font-size: 13px;
 }

@@ -1,3 +1,4 @@
+import { contactAccount, personDetail } from "../lib/people";
 import { ProfileHover } from "./ProfileCard";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
@@ -157,7 +158,7 @@ export function ProjectSettings({
 
   const people = (contacts.data ?? [])
     .filter((item) => item.active || item.id === owner || item.id === bo || item.id === pm || item.id === appBo || item.id === deployDev || item.id === projectDev)
-    .map((item) => ({ id: item.id, name: item.name, detail: item.email || item.department }));
+    .map((item) => ({ id: item.id, name: item.name, detail: personDetail(contactAccount(item), item.email || item.department) }));
 
   const addPerson = async (personName: string) => {
     const contact: Contact = { kind: "person", name: personName, email: "", phone: "", department: "", active: true };
@@ -568,7 +569,7 @@ export function ProjectSettings({
               {members.map((person) => (
                 <div key={person.id} className="profile-row">
                   <div className="min-w-0">
-                    <div className="truncate font-medium"><ProfileHover userId={person.id} projectId={project.id} name={person.name} /></div>
+                    <div className="truncate font-medium"><ProfileHover userId={person.id} projectId={project.id} name={person.name} account={person.username} /></div>
                     <div className="truncate text-[12px] text-muted">{person.email}</div>
                   </div>
                   <span className="tag">{projectRoles[person.role][0]}</span>

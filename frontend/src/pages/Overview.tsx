@@ -58,13 +58,15 @@ export function Overview() {
   const [bandwidth, bandwidthUnit] = formatBandwidthMbps(totalBandwidthMbps).split(" ");
   const activeProjectCount = scope ? 1 : (projects.data ?? []).filter((project) => !project.archived).length;
   const shown = live.filter((server) =>
-    matches(query, server.name, server.ips, server.elastic_ip, server.vmid, server.owner, server.project, server.project_name),
+    matches(query, server.name, server.ips, server.elastic_ip, server.vmid, server.owner, server.owner_account, server.bo, server.bo_account, server.project, server.project_name),
   );
   const filtering = !!query || tab !== "all";
   const groups = (projects.data ?? [])
     .filter((project) => !scope || project.id === scope)
     .map((project) => ({ project, servers: shown.filter((server) => server.project_id === project.id) }))
-    .filter((group) => group.servers.length || (!filtering && !group.project.archived));
+    .filter(({ project, servers }) => servers.length || (!project.archived && (
+      !filtering || (tab === "all" && matches(query, project.owner, project.owner_account))
+    )));
   if (byMissing) {
     const missing = (id: string) => scores.data?.[id]?.missing ?? 0;
     groups.sort((a, b) => missing(b.project.id) - missing(a.project.id));
@@ -259,7 +261,7 @@ export function Overview() {
                                 </div>
                               </th>
                               <td className="col-own truncate text-[12.5px] text-muted">
-                                <ProfileHover contactId={project.owner_id} projectId={project.id} name={project.owner || "—"} />
+                                <ProfileHover contactId={project.owner_id} projectId={project.id} name={project.owner} account={project.owner_account} />
                               </td>
                               <td onClick={(e) => e.stopPropagation()}>
                                 <div className="flex items-center justify-end gap-1.5">
@@ -351,7 +353,7 @@ function ServerLine(props: {
         <span className="tag">{ENVIRONMENTS[server.environment]}</span>
       </td>
       <td className="col-own">
-        <ProfileHover contactId={server.owner_id} projectId={server.project_id} name={server.owner} />
+        <ProfileHover contactId={server.owner_id} projectId={server.project_id} name={server.owner} account={server.owner_account} />
       </td>
       <td>
         <ServerStatusLabel server={server} />

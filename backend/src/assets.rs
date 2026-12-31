@@ -66,6 +66,10 @@ pub struct AssetRow {
     status: AssetStatus,
     holder_id: Option<Uuid>,
     holder: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    #[sqlx(default)]
+    holder_account: Option<String>,
     department: Option<String>,
     location_id: Option<Uuid>,
     location: Option<String>,
@@ -117,6 +121,15 @@ async fn list(user: User, State(state): State<AppState>) -> ApiResult<Json<Vec<A
     let assets =
         sqlx::query_scalar("SELECT to_jsonb(rec) FROM asset_rows rec").fetch_all(&state.db).await?;
     let mut assets: Vec<AssetRow> = state.cipher.decode_all("assets", assets)?;
+    let accounts = crate::directory::contact_accounts(
+        &mut *state.db.acquire().await?,
+        &state.cipher,
+        assets.iter().filter_map(|row| row.holder_id).collect(),
+    )
+    .await?;
+    for row in &mut assets {
+        row.holder_account = row.holder_id.and_then(|id| accounts.get(&id)).cloned();
+    }
     assets.sort_by_key(|r| r.tag.to_lowercase());
     Ok(Json(assets))
 }
@@ -127,6 +140,10 @@ pub struct Assignment {
     contact_id: Uuid,
     id: Uuid,
     contact: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    #[sqlx(default)]
+    contact_account: Option<String>,
     note: String,
     assigned_by: String,
     assigned_at: DateTime<Utc>,
@@ -155,7 +172,7 @@ async fn read(
         .bind(id)
         .fetch_one(&mut *db)
         .await?;
-    let asset: AssetRow = state.cipher.decode("assets", asset)?;
+    let mut asset: AssetRow = state.cipher.decode("assets", asset)?;
     let assignments = sqlx::query_scalar(
         "SELECT to_jsonb(rec) FROM (SELECT a.*, c.name AS contact FROM asset_assignments a
          JOIN contacts c ON c.id = a.contact_id
@@ -164,7 +181,18 @@ async fn read(
     .bind(id)
     .fetch_all(&mut *db)
     .await?;
-    let assignments: Vec<Assignment> = state.cipher.decode_all("asset_assignments", assignments)?;
+    let mut assignments: Vec<Assignment> =
+        state.cipher.decode_all("asset_assignments", assignments)?;
+    let accounts = crate::directory::contact_accounts(
+        &mut db,
+        &state.cipher,
+        asset.holder_id.into_iter().chain(assignments.iter().map(|row| row.contact_id)).collect(),
+    )
+    .await?;
+    asset.holder_account = asset.holder_id.and_then(|id| accounts.get(&id)).cloned();
+    for row in &mut assignments {
+        row.contact_account = accounts.get(&row.contact_id).cloned();
+    }
     let ips = ipam::assigned(&state.cipher, &mut db, IpOwner::Asset(id)).await?;
     Ok(Json(AssetDetail { asset, ips, assignments }))
 }
@@ -577,6 +605,10 @@ pub struct InventoryItem {
     kind: String,
     model: String,
     holder: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    #[sqlx(default)]
+    holder_account: Option<String>,
     location: Option<String>,
     result: CheckResult,
     note: String,
@@ -599,6 +631,15 @@ async fn inventory(
     .fetch_all(&state.db)
     .await?;
     let mut items: Vec<InventoryItem> = state.cipher.decode_all("inventory_items", items)?;
+    let accounts = crate::directory::contact_accounts(
+        &mut *state.db.acquire().await?,
+        &state.cipher,
+        items.iter().filter_map(|row| row.holder_id).collect(),
+    )
+    .await?;
+    for row in &mut items {
+        row.holder_account = row.holder_id.and_then(|id| accounts.get(&id)).cloned();
+    }
     items.sort_by_key(|r| r.tag.to_lowercase());
     Ok(Json(items))
 }

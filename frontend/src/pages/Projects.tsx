@@ -1,3 +1,4 @@
+import { contactAccount, personDetail, personLabel } from "../lib/people";
 import { useTableOptions } from "../components/TableOptions";
 import { useTableQuery } from "../lib/tableQuery";
 import { ProfileHover } from "../components/ProfileCard";
@@ -77,13 +78,20 @@ export function Projects() {
   const found = allInMode.filter((project) => {
     if (categoryFilter === "__none__" && project.category?.trim()) return false;
     if (categoryFilter && categoryFilter !== "__none__" && project.category?.trim() !== categoryFilter) return false;
-    return matches(query, project.name, project.code, project.category, project.owner, project.pm, project.bo, project.app_bo, project.project_dev, project.deploy_dev);
+    return matches(query, project.name, project.code, project.category, project.owner, project.pm, project.bo, project.app_bo, project.project_dev, project.deploy_dev,
+      project.owner_account, project.pm_account, project.bo_account, project.app_bo_account, project.project_dev_account, project.deploy_dev_account);
   });
 
   const { sorted, sort, toggle: toggleSort } = useSort(
     found,
-    (project, key: "name" | "code" | "category" | "servers" | "domains" | "owner" | "bo" | "maps" | "completeness" | "updated_at") =>
-      key === "completeness" ? (scores.data?.[project.id]?.score == null ? null : scores.data[project.id]!.missing) : project[key],
+    (project, key: "name" | "code" | "category" | "servers" | "domains" | "owner" | "bo" | "maps" | "completeness" | "updated_at") => {
+      if (key === "completeness") {
+        const score = scores.data?.[project.id];
+        return score?.score == null ? null : score.missing;
+      }
+      if (key === "owner" || key === "bo") return personLabel(project[`${key}_account`], project[key]);
+      return project[key];
+    },
     { key: "name", dir: "asc" },
     state.control,
   );
@@ -119,7 +127,7 @@ export function Projects() {
     });
 
   const foundTrashed = trashList.filter((project) =>
-    matches(query, project.name, project.code, project.category, project.owner, project.bo, project.deleted_by_name, project.deleted_by_email),
+    matches(query, project.name, project.code, project.category, project.owner, project.bo, project.owner_account, project.bo_account, project.deleted_by_name, project.deleted_by_email, project.deleted_by_account),
   );
 
   const useGroups = view !== "trash" && groupByCategory && categories.length > 0 && !categoryFilter;
@@ -184,8 +192,8 @@ export function Projects() {
       {options.show("servers") && <td>{project.servers}</td>}
       {options.show("domains") && <td>{project.domains}</td>}
       {options.show("owner") && <td>
-        {project.owner ? <ProfileHover contactId={project.owner_id} projectId={project.id} name={project.owner} /> : <Status tone="warn">{t("Chưa có", "Unassigned")}</Status>}
-        {project.pm && <div className="truncate text-[12px] text-muted">PM · <ProfileHover contactId={project.pm_id} projectId={project.id} name={project.pm} /></div>}
+        {project.owner ? <ProfileHover contactId={project.owner_id} projectId={project.id} name={project.owner} account={project.owner_account} /> : <Status tone="warn">{t("Chưa có", "Unassigned")}</Status>}
+        {project.pm && <div className="truncate text-[12px] text-muted">PM · <ProfileHover contactId={project.pm_id} projectId={project.id} name={project.pm} account={project.pm_account} /></div>}
       </td>}
       {options.show("bo") && <td className="leading-snug">
         <div className="flex flex-col gap-1">
@@ -195,7 +203,7 @@ export function Projects() {
             </span>
             <span className="min-w-0 truncate">
               {project.bo ? (
-                <ProfileHover contactId={project.bo_id} projectId={project.id} name={project.bo} />
+                <ProfileHover contactId={project.bo_id} projectId={project.id} name={project.bo} account={project.bo_account} />
               ) : (
                 <Status tone="warn">{t("Chưa có", "Unassigned")}</Status>
               )}
@@ -207,7 +215,7 @@ export function Projects() {
                 {t("Ứng dụng", "App")}
               </span>
               <span className="min-w-0 truncate">
-                <ProfileHover contactId={project.app_bo_id} projectId={project.id} name={project.app_bo} />
+                <ProfileHover contactId={project.app_bo_id} projectId={project.id} name={project.app_bo} account={project.app_bo_account} />
               </span>
             </div>
           )}
@@ -217,7 +225,7 @@ export function Projects() {
                 Dev
               </span>
               <span className="min-w-0 truncate">
-                <ProfileHover contactId={project.project_dev_id} projectId={project.id} name={project.project_dev} />
+                <ProfileHover contactId={project.project_dev_id} projectId={project.id} name={project.project_dev} account={project.project_dev_account} />
               </span>
             </div>
           )}
@@ -227,7 +235,7 @@ export function Projects() {
                 {t("Triển khai", "Deploy")}
               </span>
               <span className="min-w-0 truncate">
-                <ProfileHover contactId={project.deploy_dev_id} projectId={project.id} name={project.deploy_dev} />
+                <ProfileHover contactId={project.deploy_dev_id} projectId={project.id} name={project.deploy_dev} account={project.deploy_dev_account} />
               </span>
             </div>
           )}
@@ -399,7 +407,7 @@ export function Projects() {
                               )}
                             </td>
                             <td className="text-[12.5px]" title={project.deleted_by_email ?? undefined}>
-                              {project.deleted_by_name || project.deleted_by_email || <span className="text-muted">—</span>}
+                              <ProfileHover userId={project.deleted_by} name={project.deleted_by_name || project.deleted_by_email} account={project.deleted_by_account} />
                             </td>
                             <td title={dateTime(project.deleted_at)}>{date(project.deleted_at)}</td>
                             <td title={t(`Tự xóa lúc ${dateTime(project.purge_at)}`, `Purges at ${dateTime(project.purge_at)}`)}>
@@ -841,7 +849,7 @@ export function ProjectDialog({
   const [category, setCategory] = useState(project?.category ?? "");
   const people = (contacts.data ?? [])
     .filter((item) => item.active || item.id === owner || item.id === pm || item.id === bo || item.id === appBo || item.id === deployDev || item.id === projectDev)
-    .map((item) => ({ id: item.id, name: item.name, detail: item.email || item.department }));
+    .map((item) => ({ id: item.id, name: item.name, detail: personDetail(contactAccount(item), item.email || item.department) }));
   const addPerson = async (name: string) => {
     const contact: Contact = { kind: "person", name, email: "", phone: "", department: "", active: true };
     const saved = await api<Saved<Contact>>("POST", "/contacts", contact);

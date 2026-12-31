@@ -1,3 +1,4 @@
+import { personLabel } from "../lib/people";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router";
@@ -9,9 +10,9 @@ import { assetStatuses, ENVIRONMENTS, projectRoleLabels, roleLabels, serverStatu
 import { useMe } from "../me";
 import { Button, CopyButton, Dialog, Loaded, Status, Tabs } from "./ui";
 
-type Trigger = ProfileTarget & { children?: ReactNode; name?: string | null };
+type Trigger = ProfileTarget & { children?: ReactNode; name?: string | null; account?: string | null };
 
-export function ProfileHover({ children, name, ...target }: Trigger) {
+export function ProfileHover({ children, name, account, ...target }: Trigger) {
   const anchor = useRef<HTMLSpanElement>(null);
   const timer = useRef<number | undefined>(undefined);
   const [mode, setMode] = useState<"closed" | "hover" | "drawer">("closed");
@@ -29,8 +30,8 @@ export function ProfileHover({ children, name, ...target }: Trigger) {
     cancel();
     timer.current = window.setTimeout(() => setMode((m) => (m === "closed" ? "hover" : m)), 200);
   };
-  const content = children ?? name;
-  if (!target.userId && !target.contactId) return content;
+  const content = children ?? personLabel(account, name);
+  if (!target.userId && !target.contactId) return account && name ? <span title={name}>{content}</span> : content;
   return (
     <>
       <span
@@ -38,6 +39,7 @@ export function ProfileHover({ children, name, ...target }: Trigger) {
         className="person-trigger"
         tabIndex={0}
         aria-haspopup="dialog"
+        title={account ? name ?? undefined : undefined}
         onMouseEnter={show}
         onMouseLeave={leave}
         onFocus={show}
@@ -189,6 +191,7 @@ function Identity({ profile: p, detail = false }: { profile: Profile; detail?: b
     .join("")
     .toUpperCase();
   const status = p.active ? t("Hoạt động", "Active") : t("Đã khóa", "Locked");
+  const account = p.account || p.username;
   const avatarSrc =
     p.user_id && p.avatar_version > 0
       ? `/api/v1/users/${p.user_id}/avatar?v=${p.avatar_version}`
@@ -212,10 +215,10 @@ function Identity({ profile: p, detail = false }: { profile: Profile; detail?: b
             <CopyButton small field={t("Họ tên", "Full name")} value={p.name} />
           </div>
           <div className="flex flex-wrap items-center gap-x-3 text-muted">
-            {p.username && (
+            {account && (
               <div className="person-value">
-                <span>@{p.username}</span>
-                <CopyButton small field={t("Tên đăng nhập", "Username")} value={p.username} />
+                <span>@{account}</span>
+                <CopyButton small field={t("Tên đăng nhập", "Username")} value={account} />
               </div>
             )}
             {detail && (

@@ -1,3 +1,4 @@
+import { ProfileHover } from "./ProfileCard";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { api } from "../api/client";
@@ -102,6 +103,13 @@ export function ServerPanel({ server, onClose }: { server: ServerRow; onClose: (
           )}
         </div>
       </div>
+
+      {(server.owner || server.bo) && (
+        <div className="grid grid-cols-2 gap-2">
+          <div><span className="block text-[11px] text-muted">Owner</span><ProfileHover contactId={server.owner_id} projectId={server.project_id} name={server.owner} account={server.owner_account} /></div>
+          <div><span className="block text-[11px] text-muted">{t("BO hạ tầng", "Infra BO")}</span><ProfileHover contactId={server.bo_id} projectId={server.project_id} name={server.bo} account={server.bo_account} /></div>
+        </div>
+      )}
 
       {/* Hardware Bento Mini-Grid */}
       <div className="grid grid-cols-2 gap-2">

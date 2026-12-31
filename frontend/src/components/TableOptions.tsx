@@ -38,16 +38,17 @@ function parse(raw: string, snapshot: Snapshot, oldHidden?: () => string[]): Pre
 // List only optional columns in the current layout. Fixed cells (including the identifier) never disappear.
 export function useTableOptions(table: string, columns: Record<string, string>, query: {
   snapshot: Snapshot; update: (filters: Snapshot) => void;
-}, oldHidden?: () => string[]) {
+}, oldHidden?: () => string[], defaultHidden: readonly string[] = []) {
   const { user } = useMe();
   const key = "table-v1-" + table + "-" + user.id;
   const [stored, persist] = usePreference(key);
   const [fallback, setFallback] = useState<{ key: string; raw: string }>();
   const blocked = fallback?.key === key;
-  const prefs = parse(blocked ? fallback.raw : stored, query.snapshot, oldHidden);
+  const initialHidden = () => [...defaultHidden, ...(oldHidden?.() ?? [])];
+  const prefs = parse(blocked ? fallback.raw : stored, query.snapshot, initialHidden);
   const change = (patch: (now: Preferences) => Partial<Preferences>) => {
     // Read again: another tab may have saved a filter since this one rendered.
-    const now = parse(blocked ? fallback.raw : read(key), query.snapshot, oldHidden);
+    const now = parse(blocked ? fallback.raw : read(key), query.snapshot, initialHidden);
     const raw = JSON.stringify({ ...now, ...patch(now) });
     persist(raw);
     setFallback(read(key) === raw ? undefined : { key, raw });
@@ -58,13 +59,13 @@ export function useTableOptions(table: string, columns: Record<string, string>, 
     show, count,
     style: { "--shown-columns": count } as CSSProperties,
     className: (prefs.compact ? " dense-rows" : "") + (count < Object.keys(columns).length ? " fewer-columns" : ""),
-    menu: <Options key={key} {...{ columns, prefs, change, query }} blocked={blocked} />,
+    menu: <Options key={key} {...{ columns, prefs, change, query, defaultHidden }} blocked={blocked} />,
   };
 }
 
-function Options({ columns, prefs, change, query, blocked }: {
+function Options({ columns, prefs, change, query, blocked, defaultHidden }: {
   columns: Record<string, string>; prefs: Preferences; change: (patch: (now: Preferences) => Partial<Preferences>) => void;
-  query: { snapshot: Snapshot; update: (filters: Snapshot) => void }; blocked: boolean;
+  query: { snapshot: Snapshot; update: (filters: Snapshot) => void }; blocked: boolean; defaultHidden: readonly string[];
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
@@ -89,7 +90,7 @@ function Options({ columns, prefs, change, query, blocked }: {
         </div>
         <div className="cluster">
           <b className="flex-1">{t("Cột hiển thị", "Visible columns")}</b>
-          <Button small onClick={() => change(() => ({ hidden: [] }))}>{t("Về mặc định", "Reset to default")}</Button>
+          <Button small onClick={() => change(() => ({ hidden: [...defaultHidden] }))}>{t("Về mặc định", "Reset to default")}</Button>
         </div>
         <div className="grid grid-cols-2 gap-2">
           {Object.entries(columns).map(([key, label]) => <label key={key} className="flex items-center gap-2">

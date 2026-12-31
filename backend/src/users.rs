@@ -160,6 +160,9 @@ async fn set_projects(
 #[ts(export, export_to = "types.ts")]
 pub struct Person {
     id: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    username: Option<String>,
     name: String,
     email: String,
 }
@@ -169,7 +172,7 @@ async fn directory(user: User, State(state): State<AppState>) -> ApiResult<Json<
         return Err(ApiError::Forbidden);
     }
     let people = sqlx::query_scalar(
-        "SELECT to_jsonb(rec) FROM (SELECT id, name, email FROM users WHERE active) rec",
+        "SELECT to_jsonb(rec) FROM (SELECT id, username, name, email FROM users WHERE active) rec",
     )
     .fetch_all(&state.db)
     .await?;

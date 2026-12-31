@@ -17,7 +17,7 @@ export function MyAssets() {
   return (
     <Panel>
       <h1>{t("Thiết bị của tôi", "My devices")}</h1>
-      <div className="text-muted"><ProfileHover userId={user.id} name={user.name} /></div>
+      <div className="text-muted"><ProfileHover userId={user.id} name={user.name} account={user.username} /></div>
       <Loaded query={assets} skeleton="cards">
         {(data) =>
           data.length ? (

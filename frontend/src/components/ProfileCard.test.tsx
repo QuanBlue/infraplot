@@ -7,7 +7,7 @@ import type { Me, Profile } from "../api/types";
 import { MeContext } from "../me";
 import { ProfileHover } from "./ProfileCard";
 
-test("hover waits, survives crossing the gap and opens scoped detail without selecting the row", async () => {
+test.each([true, false])("hover and scoped profile for a contact (has login: %s)", async (hasLogin) => {
   vi.useFakeTimers();
   const originalShowModal = HTMLDialogElement.prototype.showModal;
   HTMLDialogElement.prototype.showModal = function () {
@@ -26,13 +26,14 @@ test("hover waits, survives crossing the gap and opens scoped detail without sel
   const client = new QueryClient();
   const select = vi.fn();
   const profile: Profile = {
-    user_id: "an",
+    user_id: hasLogin ? "an" : null,
     contact_id: "contact",
     contact_kind: "person",
-    name: "An",
-    username: "an",
-    role: "user",
-    project_role: "member",
+    name: "Trần Mai An",
+    username: hasLogin ? "an" : null,
+    account: "an",
+    role: hasLogin ? "user" : null,
+    project_role: hasLogin ? "member" : null,
     active: true,
     avatar_version: 0,
     contact_avatar_version: 0,
@@ -60,7 +61,7 @@ test("hover waits, survives crossing the gap and opens scoped detail without sel
           <QueryClientProvider client={client}>
             <MeContext.Provider value={me}>
               <div onClick={select}>
-                <ProfileHover contactId="contact" projectId="p" name="An" />
+                <ProfileHover contactId="contact" projectId="p" name="Trần Mai An" account="an" />
               </div>
             </MeContext.Provider>
           </QueryClientProvider>
@@ -68,6 +69,8 @@ test("hover waits, survives crossing the gap and opens scoped detail without sel
       ),
     );
     const trigger = box.querySelector(".person-trigger")!;
+    expect(trigger.textContent).toBe("an");
+    expect(trigger.getAttribute("title")).toBe("Trần Mai An");
     act(() => {
       trigger.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
     });
@@ -78,6 +81,8 @@ test("hover waits, survives crossing the gap and opens scoped detail without sel
     expect(fetchProfile).toHaveBeenCalledWith("/api/v1/profiles/contact/contact?project_id=p", expect.anything());
     const card = document.querySelector(".person-popover")!;
     expect(box.contains(card)).toBe(false);
+    expect(card.getAttribute("aria-label")).toBe("Trần Mai An");
+    expect(card.textContent).toContain("@an");
     act(() => {
       trigger.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
     });
@@ -95,7 +100,7 @@ test("hover waits, survives crossing the gap and opens scoped detail without sel
     expect(select).not.toHaveBeenCalled();
     expect(document.querySelector("dialog")?.textContent).toContain("@an");
     expect(document.querySelectorAll("dialog [role=tab]")).toHaveLength(2);
-    expect(document.querySelectorAll("dialog dd button")).toHaveLength(6);
+    expect(document.querySelectorAll("dialog dd button")).toHaveLength(hasLogin ? 6 : 4);
     const servers = document.querySelectorAll<HTMLButtonElement>("dialog [role=tab]")[1]!;
     act(() => servers.click());
     expect(servers.getAttribute("aria-selected")).toBe("true");

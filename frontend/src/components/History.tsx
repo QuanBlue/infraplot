@@ -265,7 +265,7 @@ export function History({ entries: history }: { entries: AuditEntry[] }) {
       if (entityFilter && entry.entity !== entityFilter) return false;
       if (query.trim()) {
         const entityName = entities[entry.entity] ?? entry.entity;
-        if (!matches(query, entry.actor_email, entityName, describe(entry, lang))) return false;
+        if (!matches(query, entry.actor_email, entry.actor_name, entry.actor_account, entityName, describe(entry, lang))) return false;
       }
       return true;
     });
@@ -346,7 +346,7 @@ export function History({ entries: history }: { entries: AuditEntry[] }) {
               </div>
               <ol className="relative ml-2 flex flex-col border-l border-border/70 pl-4">
                 {group.items.map((entry) => {
-                  const actor = entry.actor_email === "system" ? t("Hệ thống", "System") : entry.actor_email.split("@")[0];
+                  const actor = entry.actor_email === "system" ? t("Hệ thống", "System") : entry.actor_account || entry.actor_email.split("@")[0];
                   const actionText = actionLabels(lang)[entry.action] ?? entry.action.replaceAll("_", " ");
                   const entityName = entities[entry.entity] ?? entry.entity;
                   const tone = actionTone(entry.action);
@@ -364,7 +364,7 @@ export function History({ entries: history }: { entries: AuditEntry[] }) {
                         className={`absolute top-3 -left-[20px] h-1.5 w-1.5 rounded-full ring-2 ring-surface ${TONE_DOT[tone]}`}
                       />
                       <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-[13px] leading-5">
-                        <span className="font-medium text-text" title={entry.actor_email}>
+                        <span className="font-medium text-text" title={entry.actor_name || entry.actor_email}>
                           {actor}
                         </span>
                         <span className="text-muted">

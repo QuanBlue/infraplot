@@ -119,8 +119,8 @@ function Row({ row, stage, onNavigate }: { row: WorkRow; stage: WorkStage; onNav
         {what}
       </span>
       {/* An inactive contact is already named as the owner. */}
-      <span className={`work-row__when tabular-nums ${tone}`} title={note}>{note === owner ? "" : note}</span>
-      <span className="work-row__who text-muted" title={who}>{who}</span>
+      <span className={`work-row__when tabular-nums ${tone}`} title={note}>{note === row.ownerName ? "" : note}</span>
+      <span className="work-row__who text-muted" title={[project, row.ownerName].filter(Boolean).join(" · ")}>{who}</span>
     </>
   );
   return to

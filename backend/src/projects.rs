@@ -70,6 +70,19 @@ pub struct Project {
     updated_at: DateTime<Utc>,
 }
 
+impl Project {
+    fn contact_ids(&self) -> [Option<Uuid>; 6] {
+        [
+            self.owner_id,
+            self.bo_id,
+            self.pm_id,
+            self.app_bo_id,
+            self.deploy_dev_id,
+            self.project_dev_id,
+        ]
+    }
+}
+
 #[derive(Serialize, Deserialize, sqlx::FromRow, TS)]
 #[ts(export, export_to = "types.ts")]
 pub struct ProjectRow {
@@ -82,6 +95,30 @@ pub struct ProjectRow {
     app_bo: Option<String>,
     deploy_dev: Option<String>,
     project_dev: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    #[sqlx(default)]
+    owner_account: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    #[sqlx(default)]
+    bo_account: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    #[sqlx(default)]
+    pm_account: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    #[sqlx(default)]
+    app_bo_account: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    #[sqlx(default)]
+    deploy_dev_account: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    #[sqlx(default)]
+    project_dev_account: Option<String>,
     #[ts(type = "number")]
     servers: i64,
     #[ts(type = "number")]
@@ -102,6 +139,30 @@ pub struct TrashedProjectRow {
     app_bo: Option<String>,
     deploy_dev: Option<String>,
     project_dev: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    #[sqlx(default)]
+    owner_account: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    #[sqlx(default)]
+    bo_account: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    #[sqlx(default)]
+    pm_account: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    #[sqlx(default)]
+    app_bo_account: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    #[sqlx(default)]
+    deploy_dev_account: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    #[sqlx(default)]
+    project_dev_account: Option<String>,
     #[ts(type = "number")]
     servers: i64,
     #[ts(type = "number")]
@@ -112,6 +173,10 @@ pub struct TrashedProjectRow {
     purge_at: DateTime<Utc>,
     deleted_by: Option<Uuid>,
     deleted_by_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    #[sqlx(default)]
+    deleted_by_account: Option<String>,
     deleted_by_email: Option<String>,
 }
 
@@ -138,7 +203,21 @@ async fn list(user: User, State(state): State<AppState>) -> ApiResult<Json<Vec<P
     .await?;
     let mut projects: Vec<ProjectRow> = state.cipher.decode_all("projects", projects)?;
     let display_names = crate::directory::contact_display_names(&state.db, &state.cipher).await?;
+    let accounts = crate::directory::contact_accounts(
+        &mut *state.db.acquire().await?,
+        &state.cipher,
+        projects.iter().flat_map(|row| row.project.contact_ids()).flatten().collect(),
+    )
+    .await?;
     for row in &mut projects {
+        row.owner_account = row.project.owner_id.and_then(|id| accounts.get(&id)).cloned();
+        row.bo_account = row.project.bo_id.and_then(|id| accounts.get(&id)).cloned();
+        row.pm_account = row.project.pm_id.and_then(|id| accounts.get(&id)).cloned();
+        row.app_bo_account = row.project.app_bo_id.and_then(|id| accounts.get(&id)).cloned();
+        row.deploy_dev_account =
+            row.project.deploy_dev_id.and_then(|id| accounts.get(&id)).cloned();
+        row.project_dev_account =
+            row.project.project_dev_id.and_then(|id| accounts.get(&id)).cloned();
         if let Some(id) = row.project.owner_id
             && let Some(full) = display_names.get(&id)
         {
@@ -616,6 +695,10 @@ async fn set_category(
 #[ts(export, export_to = "types.ts")]
 pub struct ProjectMember {
     id: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    #[sqlx(default)]
+    username: Option<String>,
     name: String,
     email: String,
     role: ProjectRole,
@@ -628,7 +711,7 @@ async fn members(
 ) -> ApiResult<Json<Vec<ProjectMember>>> {
     visible(&state, &user, id).await?;
     let people = sqlx::query_scalar(
-        "SELECT to_jsonb(rec) FROM (SELECT u.id, u.name, u.email, m.role
+        "SELECT to_jsonb(rec) FROM (SELECT u.id, u.username, u.name, u.email, m.role
          FROM project_members m JOIN users u ON u.id = m.user_id
          WHERE m.project_id = $1) rec",
     )
@@ -885,6 +968,7 @@ async fn list_trash(
                    p.deleted_at + make_interval(days => $3) AS purge_at,
                    p.deleted_by,
                    u.name AS deleted_by_name,
+                   u.username AS deleted_by_account,
                    u.email AS deleted_by_email
             FROM projects p
             LEFT JOIN contacts o ON o.id = p.owner_id
@@ -910,7 +994,21 @@ async fn list_trash(
 
     let mut projects: Vec<TrashedProjectRow> = state.cipher.decode_all("projects", rows)?;
     let display_names = crate::directory::contact_display_names(&state.db, &state.cipher).await?;
+    let accounts = crate::directory::contact_accounts(
+        &mut *state.db.acquire().await?,
+        &state.cipher,
+        projects.iter().flat_map(|row| row.project.contact_ids()).flatten().collect(),
+    )
+    .await?;
     for row in &mut projects {
+        row.owner_account = row.project.owner_id.and_then(|id| accounts.get(&id)).cloned();
+        row.bo_account = row.project.bo_id.and_then(|id| accounts.get(&id)).cloned();
+        row.pm_account = row.project.pm_id.and_then(|id| accounts.get(&id)).cloned();
+        row.app_bo_account = row.project.app_bo_id.and_then(|id| accounts.get(&id)).cloned();
+        row.deploy_dev_account =
+            row.project.deploy_dev_id.and_then(|id| accounts.get(&id)).cloned();
+        row.project_dev_account =
+            row.project.project_dev_id.and_then(|id| accounts.get(&id)).cloned();
         if let Some(id) = row.project.owner_id
             && let Some(full) = display_names.get(&id)
         {

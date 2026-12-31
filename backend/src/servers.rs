@@ -73,8 +73,16 @@ pub struct ServerRow {
     project_name: String,
     owner_id: Option<Uuid>,
     owner: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    #[sqlx(default)]
+    owner_account: Option<String>,
     bo_id: Option<Uuid>,
     bo: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    #[sqlx(default)]
+    bo_account: Option<String>,
     role_id: Uuid,
     role: String,
     location_id: Option<Uuid>,
@@ -113,6 +121,13 @@ pub struct ServerRow {
     created_at: DateTime<Utc>,
     version: i32,
     updated_at: DateTime<Utc>,
+}
+
+impl ServerRow {
+    fn set_contact_accounts(&mut self, accounts: &std::collections::HashMap<Uuid, String>) {
+        self.owner_account = self.owner_id.and_then(|id| accounts.get(&id)).cloned();
+        self.bo_account = self.bo_id.and_then(|id| accounts.get(&id)).cloned();
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, sqlx::Type, TS)]
@@ -526,7 +541,14 @@ async fn list(user: User, State(state): State<AppState>) -> ApiResult<Json<Vec<S
     .fetch_all(&state.db)
     .await?;
     let mut servers: Vec<ServerRow> = state.cipher.decode_all("servers", servers)?;
+    let accounts = crate::directory::contact_accounts(
+        &mut *state.db.acquire().await?,
+        &state.cipher,
+        servers.iter().flat_map(|server| [server.owner_id, server.bo_id]).flatten().collect(),
+    )
+    .await?;
     for server in &mut servers {
+        server.set_contact_accounts(&accounts);
         if !user.can_view_project_secrets(server.project_id) {
             server.access.clear();
         }
@@ -562,6 +584,13 @@ async fn detail(
         .fetch_one(&mut *db)
         .await?;
     let mut server: ServerRow = cipher.decode("servers", server)?;
+    let accounts = crate::directory::contact_accounts(
+        db,
+        cipher,
+        [server.owner_id, server.bo_id].into_iter().flatten().collect(),
+    )
+    .await?;
+    server.set_contact_accounts(&accounts);
     if !user.can_view_project_secrets(server.project_id) {
         server.access.clear();
     }

@@ -818,7 +818,7 @@ function Audit() {
     const name = entities[entity];
     return name ? name.charAt(0).toUpperCase() + name.slice(1) : entity.replaceAll("_", " ");
   };
-  const actorName = (entry: AuditEntry) => (entry.actor_email === "system" ? t("Hệ thống", "System") : entry.actor_email.split("@")[0]);
+  const actorName = (entry: AuditEntry) => (entry.actor_email === "system" ? t("Hệ thống", "System") : entry.actor_account || entry.actor_email.split("@")[0]);
   const [entity, setEntity] = useState("");
   const [action, setAction] = useState("");
   const [query, setQuery] = useState("");
@@ -1007,7 +1007,7 @@ function Audit() {
                           <td className="mono whitespace-nowrap text-[12px] text-muted tabular-nums">
                             <time dateTime={entry.at}>{dateTimeFull(entry.at)}</time>
                           </td>
-                          <td className="!overflow-visible ![text-overflow:clip]" title={entry.actor_email}>
+                          <td className="!overflow-visible ![text-overflow:clip]" title={entry.actor_name || entry.actor_email}>
                             <span className="flex min-w-0 items-center gap-2 font-medium text-text">
                               <ActorAvatar email={entry.actor_email} />
                               <span className="break-all whitespace-normal">{actorName(entry)}</span>

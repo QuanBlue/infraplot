@@ -620,7 +620,7 @@ test("saved expiry sort uses certificate dates and registration dates stay hidde
   await open(["/domains?domains.sort=expires_on.asc"]);
   expect(names()).toEqual(["first", "later"]);
   expect(box.textContent).not.toContain("2020");
-  expect(box.querySelectorAll("tbody .status svg[aria-hidden=true]")).toHaveLength(2);
+  expect(box.querySelectorAll("tbody .status svg")).toHaveLength(0);
 });
 
 test("editing a domain keeps hidden renewal fields unchanged", async () => {

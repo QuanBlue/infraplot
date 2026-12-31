@@ -107,17 +107,16 @@ const isoToday = () => {
   return [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((part) => String(part).padStart(2, "0")).join("-");
 };
 
-export function ExpiryBadge({ expiresOn, license }: { expiresOn: string | null; license?: boolean }) {
+export function ExpiryBadge({ expiresOn, license, plain }: { expiresOn: string | null; license?: boolean; plain?: boolean }) {
   const t = useT();
   const days = daysUntil(expiresOn ?? "");
   if (days === null) return <span className="text-muted">—</span>;
   const tone = days <= 14 ? "error" : days <= 30 ? "warn" : "ok";
-  return (
-    <Status tone={tone} icon={expiryIcon(days, license)}>
-      {days < 0 ? t(`Quá hạn ${-days} ngày`, `Expired ${-days}d ago`)
-        : days <= 30 ? t(`Còn ${days} ngày`, `${days}d left`) : date(expiresOn)}
-    </Status>
-  );
+  const text = days < 0 ? t(`Quá hạn ${-days} ngày`, `Expired ${-days}d ago`)
+    : days <= 30 ? t(`Còn ${days} ngày`, `${days}d left`) : date(expiresOn);
+  // Tables use the colour alone, so a long column stays easy to scan.
+  if (plain) return <span className={`font-medium ${tone === "error" ? "text-error" : tone === "warn" ? "text-warn" : "text-ok"}`}>{text}</span>;
+  return <Status tone={tone} icon={expiryIcon(days, license)}>{text}</Status>;
 }
 
 /** The date that counts for a record. A proxied domain without one says so, instead of showing the proxy's. */
@@ -127,7 +126,7 @@ export function RecordExpiry({ item }: { item: DomainRow }) {
   if (!expires && behindProxy(item) && item.protocol !== "http") {
     return <span className="text-muted" title={t("Chưa đọc được cert trên server gốc. Cert của proxy không được tính.", "The origin server's certificate has not been read. The proxy's certificate is not counted.")}>{t("Chưa rõ", "Unknown")}</span>;
   }
-  return <ExpiryBadge expiresOn={expires} license={item.kind === "license"} />;
+  return <ExpiryBadge expiresOn={expires} plain />;
 }
 
 const KIND_LABELS: Record<DomainKind, [string, string]> = {
@@ -565,7 +564,7 @@ export function DomainDetailPanel({
       label={domainHost(item)}
       title={item.kind === "domain" ? <span className="flex items-start gap-1.5">
         <span className="mt-1 inline-flex"><ProtocolIcon protocol={item.protocol} /></span>
-        <span className="min-w-0">{domainHost(item)}</span>
+        <span className="min-w-0">{domainHost(item)}<span className="ml-1 inline-flex align-middle"><CopyButton small value={address} /></span></span>
       </span> : domainHost(item)}
       status={
         <>
@@ -575,8 +574,7 @@ export function DomainDetailPanel({
       }
       actions={
         <>
-          <OpenSite item={item} className="btn btn--small btn--icon" />
-          <CopyButton small value={address} />
+          <OpenSite item={item} className="btn btn--small" />
           {editable && (
             <Button small aria-label={t(`Sửa ${item.name}`, `Edit ${item.name}`)} title={t("Sửa", "Edit")} onClick={onEdit}>
               <Icon name="edit" size={13} />

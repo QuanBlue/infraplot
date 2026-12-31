@@ -22,8 +22,9 @@ import { ENVIRONMENTS } from "../lib/labels";
 import { useProjectScope } from "../lib/store";
 import { useMe } from "../me";
 
-/** How many servers a project shows before linking to the full list. */
-const PER_PROJECT = 30;
+/** How many servers a project shows before linking to its own page. A search shows more, so matches are not hidden. */
+const PER_PROJECT = 5;
+const PER_PROJECT_SEARCH = 30;
 
 export function Overview() {
   const t = useT();
@@ -66,6 +67,7 @@ export function Overview() {
     else serversByProject.set(server.project_id, [server]);
   }
   const filtering = !!query || tab !== "all";
+  const limit = query ? PER_PROJECT_SEARCH : PER_PROJECT;
   const groups = (projects.data ?? [])
     .filter((project) => !scope || project.id === scope)
     .map((project) => ({ project, servers: serversByProject.get(project.id) ?? [] }))
@@ -139,7 +141,7 @@ export function Overview() {
           </Link>
         </section>
 
-        <div className="panel flex min-w-0 flex-none flex-col gap-3 px-5 pt-3.5 pb-5 max-sm:px-3">
+        <div className="overview-panel panel flex min-w-0 flex-none flex-col gap-3 px-5 pt-3.5 pb-5 max-sm:px-3">
 
         <div className="flex flex-none flex-wrap items-center justify-between gap-2">
           <div className="min-w-0 flex-1">
@@ -167,7 +169,7 @@ export function Overview() {
           )}
         </div>
         {tab === "changes" ? (
-          <div className="table-scroll">
+          <div className="table-scroll overview-scroll">
             <Loaded query={changes} skeleton="table">{(entries) => <History entries={entries} />}</Loaded>
           </div>
         ) : (
@@ -197,6 +199,7 @@ export function Overview() {
                 {t("Thu hết", "Collapse all")}
               </Button>
             </div>
+            <div className="overview-scroll">
             <Loaded query={{ data: servers.data && projects.data, error: tree.error, isPending: tree.isPending, refetch: tree.refetch }} skeleton="table">
               {() =>
                 groups.length ? (
@@ -213,8 +216,8 @@ export function Overview() {
                     </thead>
                     {groups.map(({ project, servers: rows }) => {
                       const open = isOpen(project.id);
-                      const visible = open ? rows.slice(0, PER_PROJECT) : [];
-                      const hasMore = rows.length > PER_PROJECT;
+                      const visible = open ? rows.slice(0, limit) : [];
+                      const hasMore = rows.length > limit;
                       return (
                         <tbody key={project.id}>
                           <tr className="project-tree-parent">
@@ -284,6 +287,7 @@ export function Overview() {
                 )
               }
             </Loaded>
+            </div>
           </>
         )}
         </div>

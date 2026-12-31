@@ -93,6 +93,20 @@ test("group disclosure toggles the project links and sums the visible search res
   expect(box.querySelectorAll('[title="3 domains"]')).toHaveLength(2);
 });
 
+test("the tree names each person column once and keeps empty places lined up", () => {
+  const { box, button, click } = mount();
+  const head = () => [...box.querySelectorAll(".project-tree-head .project-tree-fact")].map((el) => el.textContent);
+  const values = () => [...box.querySelectorAll(".project-tree-row--child")].map((row) =>
+    [...row.querySelectorAll(".project-tree-fact-value")].map((el) => el.textContent));
+  expect(head()).toEqual(["Owner", "PM", "Infra BO", "App BO", "Updated"]);
+  expect(values().map((row) => row.slice(0, 4))).toEqual([["Lan", "—", "Unassigned", "—"], ["Bình", "—", "Unassigned", "—"]]);
+  click(button("Table options"));
+  const owner = [...box.querySelectorAll("dialog label")].find((el) => el.textContent === "Owner")!;
+  click(owner.querySelector("input")!);
+  expect(head()).toEqual(["Infra BO", "App BO", "Updated"]);
+  expect(values()[0]).toHaveLength(3);
+});
+
 test("grouped sorting reorders projects within each group", () => {
   const { box, button, click } = mount();
   click(button("Sort projects"));

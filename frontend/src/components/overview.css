@@ -1,4 +1,4 @@
-/* The overview scrolls as one page, while a server's quick view stays in place beside it. */
+/* Only the list scrolls: the summary, tabs and filter stay put, and so does a server's quick view. */
 @media (min-width: 1121px) {
   .shell-main > .layout:has(.overview) {
     overflow: hidden;
@@ -10,8 +10,29 @@
   .shell-main > .layout:has(.overview) :is(.overview, .quick-panel) {
     max-height: 100%;
   }
+  /* A very short window still scrolls as a page rather than squeezing the list away. */
   .shell-main > .layout .overview {
     overflow-y: auto;
+  }
+  .overview .overview-panel {
+    flex: 0 1 auto;
+    min-height: 320px;
+  }
+  /* Reaches into the panel's padding so the scrollbar sits at its edge. */
+  .overview .overview-scroll {
+    flex: 0 1 auto;
+    min-height: 0;
+    margin-inline-end: -20px;
+    padding-inline-end: 20px;
+    overflow-y: auto;
+    position: relative;
+  }
+  .overview .overview-scroll .project-tree-table thead th {
+    position: sticky;
+    z-index: 2;
+    inset-block-start: 0;
+    background: var(--color-surface);
+    box-shadow: inset 0 -1px var(--color-border);
   }
 }
 /* Otherwise the table decides how wide the page is on a phone. */
@@ -22,9 +43,11 @@
   width: 100%;
   container-type: inline-size;
 }
-.overview .table-scroll {
-  flex: none;
-  overflow-y: visible;
+@media (max-width: 1120px) {
+  .overview .table-scroll {
+    flex: none;
+    overflow-y: visible;
+  }
 }
 .overview .proj-stats {
   grid-template-columns: 1.9fr 1fr 2.2fr 0.8fr;

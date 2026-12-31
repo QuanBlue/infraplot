@@ -306,11 +306,26 @@ test("the detail panel links and copies the full address using its saved protoco
   });
   await open(["/domains?open=app"]);
   expect(box.querySelector("tbody th")?.getAttribute("title")).toBe(address);
-  expect(box.querySelector(`aside a[href="${address}"]`)?.textContent).toBe(address);
+  expect(box.querySelector(`aside a.link[href="${address}"]`)?.textContent).toBe(address);
   await click("Copy");
   expect(writeText).toHaveBeenCalledWith(address);
   await click("Edit app.example.org");
   expect(box.querySelector<HTMLSelectElement>('[name="protocol"]')?.value).toBe("http");
+});
+
+test("a website opens from its row or the panel in a new tab, and wildcards offer no link", async () => {
+  const { box, open, query } = page([row("d1", { name: "shop.example.com", protocol: "http", port: 8080, path: "/app" }), row("d2", { name: "*.example.com" })]);
+  await open(["/domains"]);
+  const links = () => [...box.querySelectorAll<HTMLAnchorElement>('a[title="Open website"]')];
+  expect(links().map((link) => [link.getAttribute("href"), link.target, link.rel])).toEqual([
+    ["http://shop.example.com:8080/app", "_blank", "noopener noreferrer"],
+  ]);
+  links()[0]!.addEventListener("click", (event) => event.preventDefault());
+  await act(async () => links()[0]!.click());
+  // Opening the site does not also open the record.
+  expect(query()).toEqual({});
+  await act(async () => links()[0]!.closest("tr")!.click());
+  expect(box.querySelector('aside a[title="Open website"]')!.getAttribute("href")).toBe("http://shop.example.com:8080/app");
 });
 
 test("search, tab, sort, page and size survive a reload, and Back returns to the previous tab", async () => {

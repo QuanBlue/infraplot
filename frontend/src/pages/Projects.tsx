@@ -142,7 +142,7 @@ export function Projects() {
   const options = useTableOptions("projects", {
     code: sortColumns.code, ...(!useGroups ? { category: sortColumns.category } : {}),
     servers: sortColumns.servers, domains: sortColumns.domains, owner: sortColumns.owner, bo: sortColumns.bo,
-    maps: sortColumns.maps,
+    ...(!useGroups ? { maps: sortColumns.maps } : {}),
     // Archived projects are not checked.
     ...(!archived ? { completeness: sortColumns.completeness } : {}),
     updated_at: sortColumns.updated_at,
@@ -211,26 +211,36 @@ export function Projects() {
       )}
     </div>
   );
-  const renderPeople = (project: ProjectRow) => {
-    const people = [
-      ...(options.show("owner") ? [["Owner", "owner"], ["PM", "pm"]] as const : []),
-      ...(options.show("bo") ? [
-        [t("BO hạ tầng", "Infra BO"), "bo"], [t("BO ứng dụng", "App BO"), "app_bo"], ["Dev", "project_dev"], [t("Triển khai", "Deploy"), "deploy_dev"],
-      ] as const : []),
-    ];
-    return people.map(([label, key]) => {
-      const name = project[key];
-      if (!name && key !== "owner" && key !== "bo") return null;
-      return (
-        <span key={key} className="project-tree-fact">
-          <span>{label}</span>
-          {name
-            ? <ProfileHover contactId={project[`${key}_id`]} projectId={project.id} name={name} account={project[`${key}_account`]} />
-            : <Status tone="warn">{t("Chưa có", "Unassigned")}</Status>}
+  // The tree lines these up in columns named once at the top. Dev, deploy and maps are in the list view and on the project.
+  const treePeople = [
+    ...(options.show("owner") ? [["Owner", "owner"], ["PM", "pm"]] as const : []),
+    ...(options.show("bo") ? [[t("BO hạ tầng", "Infra BO"), "bo"], [t("BO ứng dụng", "App BO"), "app_bo"]] as const : []),
+  ];
+  const treeFacts = [...treePeople.map(([label]) => label), ...(options.show("updated_at") ? [sortColumns.updated_at] : [])];
+  const renderFacts = (project: ProjectRow) => treeFacts.length > 0 && (
+    <div className="project-tree-facts">
+      {treePeople.map(([label, key]) => {
+        const name = project[key];
+        const required = key === "owner" || key === "bo";
+        return (
+          <span key={key} className={`project-tree-fact${name || required ? "" : " is-empty"}`}>
+            <span className="project-tree-fact-label">{label}</span>
+            <span className="project-tree-fact-value">
+              {name
+                ? <ProfileHover contactId={project[`${key}_id`]} projectId={project.id} name={name} account={project[`${key}_account`]} />
+                : required ? <Status tone="warn">{t("Chưa có", "Unassigned")}</Status> : <span className="text-muted">—</span>}
+            </span>
+          </span>
+        );
+      })}
+      {options.show("updated_at") && (
+        <span className="project-tree-fact is-date">
+          <span className="project-tree-fact-label">{sortColumns.updated_at}</span>
+          <span className="project-tree-fact-value text-muted">{date(project.updated_at)}</span>
         </span>
-      );
-    });
-  };
+      )}
+    </div>
+  );
   const renderMaps = (project: ProjectRow) =>
     project.maps ? (
       t(`${project.maps} sơ đồ`, `${project.maps} ${project.maps === 1 ? "map" : "maps"}`)
@@ -552,7 +562,19 @@ export function Projects() {
 
           if (useGroups) {
             return (
-              <div className="table-scroll">
+              <div className="table-scroll project-tree-scroll">
+                {treeFacts.length > 0 && (
+                  <div className="project-tree project-tree-row project-tree-head" aria-hidden="true">
+                    <span>{t("Nhóm / Dự án", "Group / Project")}</span>
+                    <div className="project-tree-facts">
+                      {treeFacts.map((label, index) => (
+                        <span key={label} className={`project-tree-fact${index === treePeople.length ? " is-date" : ""}`}>{label}</span>
+                      ))}
+                    </div>
+                    <div className="project-tree-counts"><span /><span>{options.show("servers") && sortColumns.servers}</span><span>{options.show("domains") && sortColumns.domains}</span></div>
+                    {showTreeActions && <div className="project-tree-actions" />}
+                  </div>
+                )}
                 <ul className={`project-tree project-tree-list ${options.className}`} aria-label={t("Nhóm dự án", "Project groups")}>
                   {grouped.map((group) => {
                     const open = !collapsed.has(group.key);
@@ -583,21 +605,16 @@ export function Projects() {
                                 <Link to={`/projects/${project.id}`} className="project-tree-identity font-medium text-text no-underline hover:text-accent">
                                   <ProjectIcon project={project} size="sm" />
                                   <span className="project-tree-name" title={project.name}>{project.name}</span>
-                                  {options.show("code") && <span className="project-tree-tag mono" title={project.code}>{project.code}</span>}
                                 </Link>
                                 {renderCounts(project.servers, project.domains)}
                                 {showTreeActions && <div className="project-tree-actions">{renderActions(project, true)}</div>}
-                                {(options.show("owner") || options.show("bo") || options.show("maps") || options.show("updated_at") ||
-                                  (options.show("completeness") && scores.data?.[project.id])) && (
-                                  <div className="project-tree-meta">
+                                {(options.show("code") || (options.show("completeness") && scores.data?.[project.id])) && (
+                                  <div className="project-tree-sub">
+                                    {options.show("code") && <span className="project-tree-code mono" title={project.code}>{project.code}</span>}
                                     {options.show("completeness") && renderDetails(project)}
-                                    {renderPeople(project)}
-                                    {options.show("maps") && project.maps > 0 && <span>{renderMaps(project)}</span>}
-                                    {options.show("updated_at") && (
-                                      <span className="project-tree-fact"><span>{t("Cập nhật", "Updated")}</span>{date(project.updated_at)}</span>
-                                    )}
                                   </div>
                                 )}
+                                {renderFacts(project)}
                               </li>
                             ))}
                           </ul>

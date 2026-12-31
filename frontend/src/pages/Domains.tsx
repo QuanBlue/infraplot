@@ -138,6 +138,30 @@ function domainAddress(item: DomainRow) {
   return item.kind === "domain" ? `${item.protocol ?? "https"}://${domainHost(item)}` : item.name;
 }
 
+/** The address to open in a browser; a wildcard record names no single site. */
+function siteUrl(item: DomainRow) {
+  return item.kind === "domain" && !item.name.startsWith("*.") ? domainAddress(item) : null;
+}
+
+function OpenSite({ item, className }: { item: DomainRow; className: string }) {
+  const t = useT();
+  const url = siteUrl(item);
+  if (!url) return null;
+  return (
+    <a
+      className={className}
+      href={url}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={t(`Mở ${url} trong tab mới`, `Open ${url} in a new tab`)}
+      title={t("Mở trang web", "Open website")}
+      onClick={(event) => event.stopPropagation()}
+    >
+      <Icon name="externalLink" size={13} />
+    </a>
+  );
+}
+
 const DEFAULT_PORT: Record<Scheme, string> = { https: "443", http: "80" };
 
 function splitDomainUrl(value: string) {
@@ -349,10 +373,10 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
           {() =>
             filtered.length ? (
               <>
-                <div className="table-scroll max-[860px]:max-h-[65dvh] max-[860px]:flex-auto max-[860px]:overflow-auto">
+                <div className="table-scroll @container max-[860px]:max-h-[65dvh] max-[860px]:flex-auto max-[860px]:overflow-auto">
                   <table
                     style={options.style}
-                    className={`table max-sm:[&_td]:!px-1 max-sm:[&_th]:!px-1 max-sm:[&_td]:!text-[12px] ${isDomainTab ? `${embedded ? "min-w-[1064px]" : "min-w-[1244px]"}` : embedded ? "min-w-[964px]" : "min-w-[1074px]"}${options.className}`}
+                    className={`table max-sm:[&_td]:!px-1 max-sm:[&_th]:!px-1 max-sm:[&_td]:!text-[12px] ${isDomainTab ? `[--column-room:137px] max-[1560px]:[--column-room:128px] ${embedded ? "min-w-[1064px]" : "min-w-[1244px]"}` : embedded ? "min-w-[964px]" : "min-w-[1074px]"}${options.className}`}
                   >
                     <thead>
                       <tr>
@@ -362,7 +386,7 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
                         {options.show("expires_on") && <SortTh col="expires_on" sort={sort} onSort={toggleSort} className="w-[136px] max-sm:!w-[120px]">{expiryLabel}</SortTh>}
                         {options.show("status") && <SortTh col="status" sort={sort} onSort={toggleSort} className="w-[166px] max-[1560px]:!w-[102px]">{t("Trạng thái", "Status")}</SortTh>}
                         {options.show("project") && (
-                          <SortTh col="project" sort={sort} onSort={toggleSort} className={isDomainTab ? "w-[11%]" : "w-[106px]"}>{t("Dự án", "Project")}</SortTh>
+                          <SortTh col="project" sort={sort} onSort={toggleSort} className={isDomainTab ? "w-[11%] @min-[1200px]:w-[20%]" : "w-[106px]"}>{t("Dự án", "Project")}</SortTh>
                         )}
                         {options.show("record_type") && (
                           <SortTh col="record_type" sort={sort} onSort={toggleSort} className="w-[84px]">
@@ -396,6 +420,7 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
                                 {item.port && <span className="font-normal text-muted">:{item.port}</span>}
                                 {item.path && <span className="font-normal text-accent">{item.path}</span>}
                               </span>
+                              <OpenSite item={item} className="ml-auto grid size-6 flex-none place-items-center rounded text-muted hover:text-accent" />
                             </span> : item.name}
                           </th>
                           {options.show("expires_on") && <td>
@@ -540,6 +565,7 @@ export function DomainDetailPanel({
       }
       actions={
         <>
+          <OpenSite item={item} className="btn btn--small btn--icon" />
           <CopyButton small value={address} />
           {editable && (
             <Button small aria-label={t(`Sửa ${item.name}`, `Edit ${item.name}`)} title={t("Sửa", "Edit")} onClick={onEdit}>
@@ -567,7 +593,7 @@ export function DomainDetailPanel({
     >
       {item.kind !== "license" && <MonitorPanel item={item} editable={editable} canFiles={canFiles} />}
       <div className={item.kind !== "license" ? "border-t border-border pt-3" : undefined}>
-        {item.kind === "domain" && !item.name.startsWith("*.") && (
+        {siteUrl(item) && (
           <Row label={t("Trang web", "Website")} mono>
             <a className="link" href={address} target="_blank" rel="noopener noreferrer">{address}</a>
           </Row>

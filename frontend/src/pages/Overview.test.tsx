@@ -256,6 +256,25 @@ test("the tree says what is missing, sorts by the most missing, and lists every 
   expect(box.querySelector("tbody td.mono")).toBeNull();
 });
 
+test("a project previews five servers and links to its page for the rest, but a search shows every match", () => {
+  const servers = Array.from({ length: 7 }, (_, i) => server(`web-${i}`, "p1"));
+  const { box, button, click } = mount({ projects, servers: [...servers, ...servers.slice(0, 5).map((s) => ({ ...s, id: `b-${s.id}`, project_id: "p2" }))] });
+  click(button("Expand all"));
+  const body = (name: string) => [...box.querySelectorAll("tbody")].find((el) => el.textContent!.includes(name))!;
+  expect(body("Alpha").querySelectorAll(".project-tree-server-row")).toHaveLength(5);
+  const more = body("Alpha").querySelector<HTMLAnchorElement>(".project-tree-continuation a")!;
+  expect(more.textContent).toBe("View all 7 servers in project →");
+  expect(more.getAttribute("href")).toBe("/projects/p1?tab=servers");
+  expect(body("Beta").querySelectorAll(".project-tree-server-row")).toHaveLength(5);
+  expect(body("Beta").querySelector(".project-tree-continuation")).toBeNull();
+  const filter = box.querySelector<HTMLInputElement>('input[type="search"]')!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(filter, "web");
+    filter.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(body("Alpha").querySelectorAll(".project-tree-server-row")).toHaveLength(7);
+});
+
 test("down only includes stopped sign-in checks and supports filtering and Escape", () => {
   const { box, button, click } = mount({ projects, domains: [domain("web"), domain("login", { failure_reason: 15 })] });
   const trigger = button("Down");

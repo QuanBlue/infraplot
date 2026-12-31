@@ -4,7 +4,7 @@ import { useTableQuery, useTableTab } from "../lib/tableQuery";
 import { AccountDelivery, RequestInbox, useInbox } from "../components/AccountMail";
 import { SentMailPanel, useMailLogs } from "../components/MailLogs";
 import { ProfileHover } from "../components/ProfileCard";
-import { Bell, BellOff, KeyRound, Lock, ShieldOff, Trash2, Unlock } from "lucide-react";
+import { KeyRound, Lock, ShieldOff, Trash2, Unlock } from "lucide-react";
 import { useRef, useState } from "react";
 import { api } from "../api/client";
 import { type Saved, useAccounts, useContacts, useGroups, useProfileDetail, useProjects, useRefresh } from "../api/queries";
@@ -74,18 +74,67 @@ function AccountState({ account }: { account: AccountRow }) {
   return account.last_login_at ? <Status tone="ok">{t("Hoạt động", "Active")}</Status> : <Status tone="warn">{t("Chưa đăng nhập", "Never signed in")}</Status>;
 }
 
+function EmailState({ account }: { account: AccountRow }) {
+  const t = useT();
+  return account.receive_emails
+    ? <Status tone="ok">{t("Đang nhận", "Receiving")}</Status>
+    : <Status tone="off">{t("Đã tắt", "Muted")}</Status>;
+}
+
+/** Turns the emails of one account on or off from its row. People who may not edit it only see the state. */
+function EmailSwitch({ account, guardRef }: { account: AccountRow; guardRef: React.RefObject<(action: () => void) => void> }) {
+  const t = useT();
+  const { isSuperAdmin } = useMe();
+  const refresh = useRefresh();
+  const [busy, setBusy] = useState(false);
+  if (!isSuperAdmin && account.role !== "user") return <EmailState account={account} />;
+  const on = account.receive_emails;
+  const toggle = async () => {
+    setBusy(true);
+    try {
+      await api("PATCH", `/users/${account.id}`, {
+        username: account.username, name: account.name, role: account.role, active: account.active,
+        receive_emails: !on, version: account.version,
+      });
+      await refresh();
+      toast(on ? t(`Đã tắt nhận email cho ${account.name}`, `Muted emails for ${account.name}`)
+        : t(`Đã bật nhận email cho ${account.name}`, `Enabled emails for ${account.name}`));
+    } catch (error) {
+      toast(error instanceof Error ? error.message : t("Không lưu được", "Could not save"));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <button type="button" role="switch" aria-checked={on} disabled={busy}
+      aria-label={t(`Email thông báo cho ${account.name}`, `Email alerts for ${account.name}`)}
+      title={on ? t("Bấm để tắt email", "Click to mute emails") : t("Bấm để bật email", "Click to turn emails on")}
+      className="flex cursor-pointer items-center gap-2 py-1 disabled:cursor-wait disabled:opacity-60"
+      onClick={(event) => {
+        event.stopPropagation();
+        // Saving reloads an open panel, so its unsaved changes come first.
+        guardRef.current(() => void toggle());
+      }}>
+      <span aria-hidden className={`flex h-4 w-7 flex-none items-center rounded-full p-0.5 transition-colors ${on ? "justify-end bg-ok" : "justify-start bg-muted"}`}>
+        <span className="h-3 w-3 rounded-full bg-white" />
+      </span>
+      <span className={on ? undefined : "text-muted"}>{on ? t("Đang nhận", "Receiving") : t("Đã tắt", "Muted")}</span>
+    </button>
+  );
+}
+
 function Accounts({ tabs, guardRef }: { tabs: React.ReactNode; guardRef: React.MutableRefObject<(action: () => void) => void> }) {
   const { lang, t } = useI18n();
   const roleMap = roleLabels(lang);
   const accounts = useAccounts();
   const projects = useProjects();
   const refresh = useRefresh();
-  const state = useTableQuery("users.", { q: null, role: roles, no2fa: ["1"] }, ["name", "username", "email", "role", "projects", "two_factor", "status", "last_login_at"]);
+  const state = useTableQuery("users.", { q: null, role: roles, no2fa: ["1"] }, ["name", "username", "email", "role", "projects", "two_factor", "receive_emails", "status", "last_login_at"]);
   const { q: query, role, no2fa } = state.values;
   const noTwoFactor = no2fa === "1";
   const options = useTableOptions("users", {
     username: t("Tên đăng nhập", "Username"), email: "Email", role: t("Vai trò", "Role"),
-    projects: t("Dự án", "Projects"), two_factor: t("Hai lớp", "2FA"),
+    projects: t("Dự án", "Projects"), two_factor: t("Hai lớp", "2FA"), receive_emails: t("Email thông báo", "Email alerts"),
     status: t("Trạng thái", "Status"), last_login_at: t("Đăng nhập cuối", "Last sign-in"),
   }, state);
   const [selected, setSelected] = useState("");
@@ -102,7 +151,7 @@ function Accounts({ tabs, guardRef }: { tabs: React.ReactNode; guardRef: React.M
   };
   const { sorted, sort, toggle: toggleSort } = useSort(
     found,
-    (account, key: "name" | "username" | "email" | "role" | "projects" | "two_factor" | "status" | "last_login_at") => {
+    (account, key: "name" | "username" | "email" | "role" | "projects" | "two_factor" | "receive_emails" | "status" | "last_login_at") => {
       switch (key) {
         case "name":
           return account.name;
@@ -116,6 +165,8 @@ function Accounts({ tabs, guardRef }: { tabs: React.ReactNode; guardRef: React.M
           return scope(account);
         case "two_factor":
           return account.two_factor ? 1 : 0;
+        case "receive_emails":
+          return account.receive_emails ? 1 : 0;
         case "status":
           return !account.active ? 0 : account.last_login_at ? 2 : 1;
         case "last_login_at":
@@ -175,17 +226,18 @@ function Accounts({ tabs, guardRef }: { tabs: React.ReactNode; guardRef: React.M
             found.length ? (
               <>
                 <div className="table-scroll">
-                  <table style={options.style} className={`table user-table min-w-[880px] ${options.className} ${current ? "is-compact" : ""}`}>
+                  <table style={options.style} className={`table user-table min-w-[1118px] ${options.className} ${current ? "is-compact" : ""}`}>
                     <thead>
                       <tr>
                         <SortTh col="name" sort={sort} onSort={toggleSort} className="w-[14%]">{t("Họ tên", "Name")}</SortTh>
-                        {options.show("username") && <SortTh col="username" sort={sort} onSort={toggleSort} className="w-[13%]">{t("Tên đăng nhập", "Username")}</SortTh>}
+                        {options.show("username") && <SortTh col="username" sort={sort} onSort={toggleSort} className="w-[10%]">{t("Tên đăng nhập", "Username")}</SortTh>}
                         {options.show("email") && <SortTh col="email" sort={sort} onSort={toggleSort} className="w-[17%]">Email</SortTh>}
-                        {options.show("role") && <SortTh col="role" sort={sort} onSort={toggleSort} className="w-[11%]">{t("Vai trò", "Role")}</SortTh>}
+                        {options.show("role") && <SortTh col="role" sort={sort} onSort={toggleSort} className="w-[10%]">{t("Vai trò", "Role")}</SortTh>}
                         {options.show("projects") && <SortTh col="projects" sort={sort} onSort={toggleSort} className="col-flex">{t("Dự án", "Projects")}</SortTh>}
-                        {options.show("two_factor") && <SortTh col="two_factor" sort={sort} onSort={toggleSort} className="col-two-factor w-[9%]">{t("Hai lớp", "2FA")}</SortTh>}
-                        {options.show("status") && <SortTh col="status" sort={sort} onSort={toggleSort} className="w-[12%]">{t("Trạng thái", "Status")}</SortTh>}
-                        {options.show("last_login_at") && <SortTh col="last_login_at" sort={sort} onSort={toggleSort} className="w-[13%]">{t("Đăng nhập cuối", "Last sign-in")}</SortTh>}
+                        {options.show("two_factor") && <SortTh col="two_factor" sort={sort} onSort={toggleSort} className="col-two-factor w-[8%]">{t("Hai lớp", "2FA")}</SortTh>}
+                        {options.show("receive_emails") && <SortTh col="receive_emails" sort={sort} onSort={toggleSort} className="w-[10%]">{t("Email thông báo", "Email alerts")}</SortTh>}
+                        {options.show("status") && <SortTh col="status" sort={sort} onSort={toggleSort} className="w-[11%]">{t("Trạng thái", "Status")}</SortTh>}
+                        {options.show("last_login_at") && <SortTh col="last_login_at" sort={sort} onSort={toggleSort} className="w-[9%]">{t("Đăng nhập cuối", "Last sign-in")}</SortTh>}
                       </tr>
                     </thead>
                     <tbody>
@@ -206,6 +258,7 @@ function Accounts({ tabs, guardRef }: { tabs: React.ReactNode; guardRef: React.M
                           {options.show("role") && <td>{roleMap[account.role][0]}</td>}
                           {options.show("projects") && <td title={scope(account)}>{scope(account) || <span className="text-muted">{t("Chưa gán", "Unassigned")}</span>}</td>}
                           {options.show("two_factor") && <td className="col-two-factor">{account.two_factor ? <Status tone="ok">{t("Đã bật", "Enabled")}</Status> : <span className="missing">{t("Chưa bật", "Off")}</span>}</td>}
+                          {options.show("receive_emails") && <td><EmailSwitch account={account} guardRef={guardRef} /></td>}
                           {options.show("status") && <td>
                             <AccountState account={account} />
                           </td>}
@@ -409,6 +462,9 @@ function RoleField({ value, disabled, onChange }: { value: Role; disabled?: bool
   );
 }
 
+/** On a short screen the confirmation can open below the visible part of the panel. */
+const reveal = (element: HTMLElement | null) => element?.scrollIntoView?.({ block: "nearest" });
+
 function AccountPanel({
   account,
   guardRef,
@@ -485,6 +541,102 @@ function AccountPanel({
       ...change,
     });
 
+  const ask = (action: NonNullable<typeof confirmAction>) => {
+    setActionError(null);
+    setConfirmAction(confirmAction === action ? null : action);
+  };
+  const unlock = () => void runAccountAction(async () => {
+    await update({ active: true });
+    await refresh();
+    toast(t(`Đã mở khóa ${account.name}`, `Unlocked ${account.name}`));
+  });
+  const toggleEmails = () => {
+    const next = !account.receive_emails;
+    void runAccountAction(async () => {
+      await update({ receive_emails: next });
+      await refresh();
+      toast(
+        next
+          ? t(`Đã bật nhận email cho ${account.name}`, `Enabled emails for ${account.name}`)
+          : t(`Đã tắt nhận email cho ${account.name}`, `Muted emails for ${account.name}`),
+      );
+    });
+  };
+  const confirmation = confirmAction && (
+    <div role="alertdialog" ref={reveal} className="flex flex-col gap-2.5 rounded-lg border border-border bg-subtle p-3">
+      <p className="text-[13px] leading-relaxed">
+        {confirmAction === "reset-password" &&
+          t(
+            "Cấp mật khẩu tạm và gửi qua email nếu đã cấu hình? Mọi phiên đăng nhập sẽ kết thúc.",
+            "Issue a temporary password and email it if configured? All sessions will end.",
+          )}
+        {confirmAction === "lock" &&
+          t(
+            "Khóa tài khoản này? Người dùng bị đăng xuất ngay và không vào lại được.",
+            "Lock this account? The user will be signed out immediately and unable to sign back in.",
+          )}
+        {confirmAction === "delete" &&
+          t(
+            `Xóa vĩnh viễn tài khoản ${account.username}? Không hoàn tác được. Lịch sử thao tác vẫn được giữ.`,
+            `Permanently delete ${account.username}? This cannot be undone. Their activity history is kept.`,
+          )}
+        {confirmAction === "reset-2fa" &&
+          t(
+            "Đặt lại xác thực hai lớp? Lần đăng nhập tới, người này phải quét mã QR mới.",
+            "Reset 2FA? On next sign-in, this user must scan a new QR code.",
+          )}
+      </p>
+      <ErrorMessage error={actionError} />
+      <div className="cluster">
+        <Button
+          variant={confirmAction === "lock" || confirmAction === "delete" ? "danger" : "primary"}
+          disabled={acting}
+          onClick={() => {
+            if (confirmAction === "reset-password") {
+              void runAccountAction(async () => {
+                const result = await api<AccountWithPassword>("POST", `/users/${account.id}/reset-password`);
+                await refresh();
+                onPassword(result);
+              });
+            } else if (confirmAction === "lock") {
+              void runAccountAction(async () => {
+                await update({ active: false });
+                await refresh();
+                toast(t(`Đã khóa ${account.name}`, `Locked ${account.name}`));
+              });
+            } else if (confirmAction === "delete") {
+              void runAccountAction(async () => {
+                await api("DELETE", `/users/${account.id}`);
+                onClose();
+                await refresh();
+                toast(t(`Đã xóa ${account.name}`, `Deleted ${account.name}`));
+              });
+            } else if (confirmAction === "reset-2fa") {
+              void runAccountAction(async () => {
+                await api("POST", `/users/${account.id}/reset-2fa`);
+                await refresh();
+                toast(t("Đã đặt lại xác thực hai lớp", "2FA has been reset"));
+              });
+            }
+          }}
+        >
+          {acting
+            ? t("Đang xử lý…", "Working…")
+            : confirmAction === "reset-password"
+              ? t("Xác nhận cấp lại", "Confirm reset")
+              : confirmAction === "lock"
+                ? t("Xác nhận khóa", "Confirm lock")
+                : confirmAction === "delete"
+                  ? t("Xác nhận xóa", "Confirm delete")
+                  : t("Xác nhận đặt lại", "Confirm reset")}
+        </Button>
+        <Button disabled={acting} onClick={() => setConfirmAction(null)}>
+          {t("Hủy", "Cancel")}
+        </Button>
+      </div>
+    </div>
+  );
+
   const resetDraft = () => {
     setName(account.name);
     setUsername(account.username);
@@ -537,6 +689,12 @@ function AccountPanel({
         label={t(`Tài khoản ${account.name}`, `Account ${account.name}`)}
         title={account.name}
         status={<AccountState account={account} />}
+        actions={manages && !editing && (
+          <Button small onClick={() => setEditing(true)}>
+            <Icon name="edit" size={13} />
+            {t("Chỉnh sửa", "Edit")}
+          </Button>
+        )}
         onClose={() => guard(onClose)}
         width={344}
       >
@@ -632,32 +790,7 @@ function AccountPanel({
           </form>
         ) : (
           <>
-            {manages ? (
-              <div className="cluster">
-                <Button onClick={() => setEditing(true)}>
-                  <Icon name="edit" size={14} />
-                  {t("Chỉnh sửa", "Edit")}
-                </Button>
-                <Button
-                  disabled={acting}
-                  onClick={() => {
-                    const next = !account.receive_emails;
-                    void runAccountAction(async () => {
-                      await update({ receive_emails: next });
-                      await refresh();
-                      toast(
-                        next
-                          ? t(`Đã bật nhận email cho ${account.name}`, `Enabled emails for ${account.name}`)
-                          : t(`Đã tắt nhận email cho ${account.name}`, `Muted emails for ${account.name}`),
-                      );
-                    });
-                  }}
-                >
-                  {account.receive_emails ? <BellOff size={14} /> : <Bell size={14} />}
-                  {account.receive_emails ? t("Tắt email", "Mute emails") : t("Bật email", "Enable emails")}
-                </Button>
-              </div>
-            ) : (
+            {!manages && (
               <p className="text-muted">{t("Chỉ Super Admin mới sửa được tài khoản này.", "Only a Super Admin can change this account.")}</p>
             )}
             <div>
@@ -668,150 +801,57 @@ function AccountPanel({
               <Row label={t("Nhóm quyền", "Permission groups")}>{own.map((group) => group.name).join(", ")}</Row>
               <Row label={t("Hai lớp", "2FA")}>{account.two_factor ? t("Đã bật", "Enabled") : t("Chưa bật", "Off")}</Row>
               <Row label={t("Email thông báo", "Email alerts")}>
-                <Status tone={account.receive_emails ? "ok" : "off"}>
-                  {account.receive_emails ? t("Đang nhận", "Receiving") : t("Đã tắt", "Muted")}
-                </Status>
+                <span className="inline-flex items-center gap-2.5">
+                  <EmailState account={account} />
+                  {manages && (
+                    <Button small disabled={acting} onClick={toggleEmails}
+                      aria-label={account.receive_emails ? t("Tắt email thông báo", "Turn off email alerts") : t("Bật email thông báo", "Turn on email alerts")}>
+                      {account.receive_emails ? t("Tắt", "Turn off") : t("Bật", "Turn on")}
+                    </Button>
+                  )}
+                </span>
               </Row>
               <Row label={t("Tạo ngày", "Created")}>{date(account.created_at)}</Row>
               <Row label={t("Đăng nhập cuối", "Last sign-in")}>{account.last_login_at ? dateTime(account.last_login_at) : t("Chưa có", "Never")}</Row>
             </div>
+            {!confirmAction && <ErrorMessage error={actionError} />}
             {!me && manages && (
-              <div className="flex flex-col gap-3 border-t border-border pt-3.5">
-                <div className="cluster">
-                  <Button
-                    active={confirmAction === "reset-password"}
-                    disabled={acting}
-                    onClick={() => {
-                      setActionError(null);
-                      setConfirmAction(confirmAction === "reset-password" ? null : "reset-password");
-                    }}
-                  >
-                    <KeyRound size={14} />
-                    {t("Cấp lại mật khẩu", "Reset password")}
-                  </Button>
-                  <Button
-                    variant={account.active ? "danger" : "secondary"}
-                    active={confirmAction === "lock"}
-                    disabled={acting}
-                    title={account.active ? t("Khóa tài khoản", "Lock account") : t("Mở khóa tài khoản", "Unlock account")}
-                    onClick={() => {
-                      setActionError(null);
-                      if (account.active) {
-                        setConfirmAction(confirmAction === "lock" ? null : "lock");
-                      } else {
-                        void runAccountAction(async () => {
-                          await update({ active: true });
-                          await refresh();
-                          toast(t(`Đã mở khóa ${account.name}`, `Unlocked ${account.name}`));
-                        });
-                      }
-                    }}
-                  >
-                    {account.active ? <Lock size={14} /> : <Unlock size={14} />}
-                    {account.active ? t("Khóa", "Lock") : t("Mở khóa", "Unlock")}
-                  </Button>
-                  <Button
-                    variant="danger"
-                    active={confirmAction === "delete"}
-                    disabled={acting}
-                    title={t("Xóa tài khoản", "Delete account")}
-                    onClick={() => {
-                      setActionError(null);
-                      setConfirmAction(confirmAction === "delete" ? null : "delete");
-                    }}
-                  >
-                    <Trash2 size={14} />
-                    {t("Xóa", "Delete")}
-                  </Button>
-                  {account.two_factor && (
-                    <Button
-                      active={confirmAction === "reset-2fa"}
-                      disabled={acting}
-                      onClick={() => {
-                        setActionError(null);
-                        setConfirmAction(confirmAction === "reset-2fa" ? null : "reset-2fa");
-                      }}
-                    >
-                      <ShieldOff size={14} />
-                      {t("Đặt lại hai lớp", "Reset 2FA")}
+              <>
+                <section className="flex flex-col gap-2.5 border-t border-border pt-3.5">
+                  <h3 className="text-[12px] font-semibold text-muted">{t("Đăng nhập", "Sign-in")}</h3>
+                  <div className={`grid gap-2 ${account.two_factor ? "grid-cols-2" : ""}`}>
+                    <Button active={confirmAction === "reset-password"} disabled={acting} onClick={() => ask("reset-password")}>
+                      <KeyRound size={14} />
+                      {t("Cấp lại mật khẩu", "Reset password")}
                     </Button>
-                  )}
-                </div>
-                {confirmAction && (
-                  <div role="alertdialog" className="flex flex-col gap-2.5 rounded-lg border border-border bg-subtle p-3">
-                    <p className="text-[13px] leading-relaxed">
-                      {confirmAction === "reset-password" &&
-                        t(
-                          "Cấp mật khẩu tạm và gửi qua email nếu đã cấu hình? Mọi phiên đăng nhập sẽ kết thúc.",
-                          "Issue a temporary password and email it if configured? All sessions will end.",
-                        )}
-                      {confirmAction === "lock" &&
-                        t(
-                          "Khóa tài khoản này? Người dùng bị đăng xuất ngay và không vào lại được.",
-                          "Lock this account? The user will be signed out immediately and unable to sign back in.",
-                        )}
-                      {confirmAction === "delete" &&
-                        t(
-                          `Xóa vĩnh viễn tài khoản ${account.username}? Không hoàn tác được. Lịch sử thao tác vẫn được giữ.`,
-                          `Permanently delete ${account.username}? This cannot be undone. Their activity history is kept.`,
-                        )}
-                      {confirmAction === "reset-2fa" &&
-                        t(
-                          "Đặt lại xác thực hai lớp? Lần đăng nhập tới, người này phải quét mã QR mới.",
-                          "Reset 2FA? On next sign-in, this user must scan a new QR code.",
-                        )}
-                    </p>
-                    <div className="cluster">
-                      <Button
-                        variant={confirmAction === "lock" || confirmAction === "delete" ? "danger" : "primary"}
-                        disabled={acting}
-                        onClick={() => {
-                          if (confirmAction === "reset-password") {
-                            void runAccountAction(async () => {
-                              const result = await api<AccountWithPassword>("POST", `/users/${account.id}/reset-password`);
-                              await refresh();
-                              onPassword(result);
-                            });
-                          } else if (confirmAction === "lock") {
-                            void runAccountAction(async () => {
-                              await update({ active: false });
-                              await refresh();
-                              toast(t(`Đã khóa ${account.name}`, `Locked ${account.name}`));
-                            });
-                          } else if (confirmAction === "delete") {
-                            void runAccountAction(async () => {
-                              await api("DELETE", `/users/${account.id}`);
-                              onClose();
-                              await refresh();
-                              toast(t(`Đã xóa ${account.name}`, `Deleted ${account.name}`));
-                            });
-                          } else if (confirmAction === "reset-2fa") {
-                            void runAccountAction(async () => {
-                              await api("POST", `/users/${account.id}/reset-2fa`);
-                              await refresh();
-                              toast(t("Đã đặt lại xác thực hai lớp", "2FA has been reset"));
-                            });
-                          }
-                        }}
-                      >
-                        {acting
-                          ? t("Đang xử lý…", "Working…")
-                          : confirmAction === "reset-password"
-                            ? t("Xác nhận cấp lại", "Confirm reset")
-                            : confirmAction === "lock"
-                              ? t("Xác nhận khóa", "Confirm lock")
-                              : confirmAction === "delete"
-                                ? t("Xác nhận xóa", "Confirm delete")
-                                : t("Xác nhận đặt lại", "Confirm reset")}
+                    {account.two_factor && (
+                      <Button active={confirmAction === "reset-2fa"} disabled={acting} onClick={() => ask("reset-2fa")}>
+                        <ShieldOff size={14} />
+                        {t("Đặt lại hai lớp", "Reset 2FA")}
                       </Button>
-                      <Button disabled={acting} onClick={() => setConfirmAction(null)}>
-                        {t("Hủy", "Cancel")}
-                      </Button>
-                    </div>
+                    )}
                   </div>
-                )}
-                <ErrorMessage error={actionError} />
-              </div>
+                  {(confirmAction === "reset-password" || confirmAction === "reset-2fa") && confirmation}
+                </section>
+                <section className="flex flex-col gap-2.5 border-t border-border pt-3.5">
+                  <h3 className="text-[12px] font-semibold text-muted">{t("Tài khoản", "Account")}</h3>
+                  <div className="grid grid-cols-2 gap-2">
+                    {/* Locking can be undone, so only deleting is red. */}
+                    <Button active={confirmAction === "lock"} disabled={acting}
+                      title={account.active ? t("Khóa tài khoản", "Lock account") : t("Mở khóa tài khoản", "Unlock account")}
+                      onClick={account.active ? () => ask("lock") : unlock}>
+                      {account.active ? <Lock size={14} /> : <Unlock size={14} />}
+                      {account.active ? t("Khóa", "Lock") : t("Mở khóa", "Unlock")}
+                    </Button>
+                    <Button variant="danger" active={confirmAction === "delete"} disabled={acting}
+                      title={t("Xóa tài khoản", "Delete account")} onClick={() => ask("delete")}>
+                      <Trash2 size={14} />
+                      {t("Xóa", "Delete")}
+                    </Button>
+                  </div>
+                  {(confirmAction === "lock" || confirmAction === "delete") && confirmation}
+                </section>
+              </>
             )}
           </>
         )}

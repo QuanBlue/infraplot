@@ -431,6 +431,41 @@ function tableSetup() {
   return { ...setupResult, type, click };
 }
 
+test("accounts show who receives alerts, switch it in place, and confirm beside the chosen action", async () => {
+  const { client, fetch, render, box, click } = tableSetup();
+  const person = { ...viewer.user, role: "user", active: true, last_login_at: "2026-01-01T00:00:00Z", project_ids: [], version: 3 };
+  const users = [
+    { ...person, id: "on", name: "On", two_factor: true, receive_emails: true },
+    { ...person, id: "off", name: "Off", two_factor: false, receive_emails: false },
+  ];
+  client.setQueryData(["users"], users);
+  fetch.mockImplementation(async (url) => Response.json(url === "/api/v1/users" ? users : []));
+  const router = createMemoryRouter([{ path: "/", element: <Users /> }]);
+  render(<RouterProvider router={router} />, viewer, null);
+  const rows = [...box.querySelectorAll<HTMLElement>("tbody tr")];
+  expect(rows.map((row) => /Receiving|Muted/.exec(row.textContent!)?.[0])).toEqual(["Receiving", "Muted"]);
+  await act(async () => rows[0]!.querySelector<HTMLElement>('[role="switch"][aria-checked="true"]')!.click());
+  const muted = fetch.mock.calls.find(([url, options]) => url === "/api/v1/users/on" && options.method === "PATCH")!;
+  expect(JSON.parse(muted[1].body as string)).toMatchObject({ receive_emails: false, active: true, version: 3 });
+  expect(box.querySelector("aside section")).toBeNull();
+  const labels = () => [...box.querySelectorAll("aside section")].map((group) => [...group.querySelectorAll("button")].map((el) => el.textContent));
+  await act(async () => rows[1]!.click());
+  expect(labels()).toEqual([["Reset password"], ["Lock", "Delete"]]);
+  await click("Turn on email alerts");
+  const [, init] = fetch.mock.calls.find(([url, options]) => url === "/api/v1/users/off" && options.method === "PATCH")!;
+  expect(JSON.parse(init.body as string)).toMatchObject({ receive_emails: true, active: true, version: 3 });
+
+  await act(async () => box.querySelector<HTMLElement>("tbody tr")!.click());
+  expect(labels()).toEqual([["Reset password", "Reset 2FA"], ["Lock", "Delete"]]);
+  await click("Reset 2FA");
+  const groups = () => [...box.querySelectorAll("aside section")].map((group) => group.querySelector('[role="alertdialog"]')?.textContent);
+  expect(groups()[0]).toContain("scan a new QR code");
+  await click("Delete");
+  expect(groups()[0]).toBeUndefined();
+  expect(groups()[1]).toContain("Permanently delete");
+  expect(fetch.mock.calls.some(([, options]) => options.method === "DELETE" || options.method === "POST")).toBe(false);
+});
+
 test("account filters replace history, keep foreign keys and preserve a dirty editor until real navigation", async () => {
   const { client, render, box, type, click } = tableSetup();
   client.setQueryData(["users"], [{
@@ -467,7 +502,7 @@ test("grouped project columns, density and saved filters survive a remount and a
   client.setQueryData(["projects"], [{ id: "a", name: "Alpha", code: "A", category: "Team", servers: 0, domains: 0, maps: 0, archived: false, updated_at: "2026-01-01" }]);
   const path = "/?projects.q=Alpha&projects.sort=code.desc&tab=outer";
   render(<Projects />, viewer, path);
-  const code = () => box.querySelector(".project-tree-row--child .project-tree-tag")?.textContent;
+  const code = () => box.querySelector(".project-tree-row--child .project-tree-code")?.textContent;
   const sort = () => box.querySelector('[aria-label="Sort projects"]')?.textContent;
   expect(code()).toBe("A");
   expect(sort()).toBe("Code ↓");

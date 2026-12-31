@@ -322,7 +322,7 @@ export function MailLogsView({ senderOptions }: { senderOptions?: string[] }) {
         {() =>
           filtered.length ? (
             <>
-              <div className="table-scroll scroll-hover">
+              <div className="table-scroll">
                 <table className="table min-w-[920px]">
                   <thead>
                     <tr>
@@ -526,7 +526,7 @@ export function MailLogsView({ senderOptions }: { senderOptions?: string[] }) {
                   </span>
                 )}
               </div>
-              <div className="scroll-hover max-h-72 overflow-auto rounded-lg border border-border">
+              <div className="table-scroll max-h-72 !flex-none rounded-lg border border-border">
                 <table className="table">
                   <thead>
                     <tr>

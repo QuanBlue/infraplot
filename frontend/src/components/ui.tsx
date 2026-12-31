@@ -532,14 +532,14 @@ export function Dialog({
         }}
         className={`sheet ${wide ? "sheet--wide" : ""} ${className}`}
       >
-        <div className="flex min-h-0 flex-[1_1_auto] flex-col gap-3.5" onMouseDown={(event) => event.stopPropagation()}>
-          <div className="flex items-start gap-2">
+        <div className="flex min-h-0 flex-[1_1_auto] flex-col" onMouseDown={(event) => event.stopPropagation()}>
+          <div className="sheet__head flex items-start gap-2">
             <h2 id={id} className="flex-1 !text-[17px]">{title}</h2>
             <IconButton label={t("Đóng", "Close")} className="-mt-1 -mr-2" onClick={requestClose}>
               <Icon name="close" />
             </IconButton>
           </div>
-          {children}
+          <div className="sheet__body flex min-h-0 flex-col gap-3.5">{children}</div>
         </div>
         <Toaster inDialog />
       </dialog>
@@ -700,8 +700,8 @@ export function QuickPanel({
     return () => window.removeEventListener("keydown", close);
   }, [onClose]);
   return (
-    <aside className="panel quick-panel flex flex-none flex-col gap-4 p-4" aria-label={label} style={{ width }}>
-      <div className="flex items-start gap-2">
+    <aside className="panel quick-panel flex flex-none flex-col" aria-label={label} style={{ width }}>
+      <div className="quick-panel__head flex items-start gap-2">
         <div className="min-w-0 flex-1">
           <h2 className="!text-[17px] !leading-6 [overflow-wrap:anywhere]">{title}</h2>
           {status}
@@ -710,7 +710,7 @@ export function QuickPanel({
           <Icon name="close" />
         </IconButton>
       </div>
-      {children}
+      <div className="quick-panel__body flex flex-col gap-4">{children}</div>
     </aside>
   );
 }

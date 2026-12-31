@@ -465,7 +465,7 @@ function ReportEditor({ allowAccess }: { allowAccess: boolean }) {
                 </table>
               </div>
               <div
-                className="report-preview__wrap scroll-hover"
+                className="report-preview__wrap"
                 onScroll={(event) => {
                   if (headScrollRef.current) headScrollRef.current.scrollLeft = event.currentTarget.scrollLeft;
                 }}

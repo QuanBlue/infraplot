@@ -651,9 +651,8 @@
     .quick-panel {
       position: fixed !important;
       inset: 0;
-      z-index: 15;
+      z-index: 35;
       width: 100% !important;
-      overflow: auto;
       border-radius: 0 !important;
     }
   }

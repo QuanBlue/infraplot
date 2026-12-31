@@ -574,82 +574,86 @@ function Editor({ view }: { view: MapView }) {
       )}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {edit && (
-          <aside className="hide-mobile scroll-hover flex w-[252px] min-h-0 flex-none flex-col overflow-y-auto border-r border-border px-2.5 py-2.5" aria-label={t("Khối để kéo vào sơ đồ", "Blocks to drag onto the map")}>
-            <button
-              type="button"
-              className="flex w-full items-center gap-1.5 rounded-[6px] px-2 py-1.5 text-left text-[11.5px] font-semibold text-muted hover:bg-hover hover:text-text"
-              aria-expanded={openServers}
-              onClick={() => setOpenServers(!openServers)}
-            >
-              <Icon name={openServers ? "down" : "right"} size={13} />
-              <span className="flex-1 truncate">{t("Server của dự án", "Project servers")}</span>
-              <span className="tabular-nums text-[11px] opacity-75">{own.length}</span>
-            </button>
-            {openServers && (
-              <div className="mt-0.5 flex flex-col gap-0.5 pb-2">
-                {own.map((server) => {
-                  const on = placed.has(server.id);
-                  return (
-                    <button
-                      key={server.id}
-                      type="button"
-                      className={`map-item ${on ? "text-muted" : ""}`}
-                      draggable={!on}
-                      title={`${server.name} ${server.primary_ip ?? ""}`}
-                      onDragStart={(event) => event.dataTransfer.setData("application/infraplot", `server:${server.id}`)}
-                      onClick={() => {
-                        if (!on) return place("server", server.id);
-                        const node = data.nodes.find((item) => item.server_id === server.id);
-                        if (!node) return;
-                        setSelected(node.id);
-                        void flow.fitView({ nodes: [{ id: node.id }], duration: 400, maxZoom: 1 });
-                      }}
-                    >
-                      <Icon name="server" size={14} className="text-muted" />
-                      <span className="min-w-0 flex-1 truncate">{server.name}</span>
-                      {!on && <span className="text-[11px] font-medium text-accent">{t("Mới", "New")}</span>}
-                    </button>
-                  );
-                })}
-                {servers.isSuccess && !own.length && <p className="px-2 py-1 text-muted">{t("Dự án chưa có server.", "No servers in this project.")}</p>}
-                {missing.length > 1 && (
-                  <Button small className="mx-1 mt-1.5" onClick={autoPlace}>
-                    {t(`Tự xếp ${missing.length} server`, `Auto-place ${missing.length} servers`)}
-                  </Button>
-                )}
-              </div>
-            )}
+          <aside className="hide-mobile flex w-[252px] min-h-0 flex-none flex-col overflow-y-auto border-r border-border px-2.5 py-2.5" aria-label={t("Khối để kéo vào sơ đồ", "Blocks to drag onto the map")}>
+            <section className="flex-none">
+              <button
+                type="button"
+                className="sticky -top-2.5 z-10 flex w-full bg-surface items-center gap-1.5 rounded-[6px] px-2 py-1.5 text-left text-[11.5px] font-semibold text-muted hover:bg-hover hover:text-text"
+                aria-expanded={openServers}
+                onClick={() => setOpenServers(!openServers)}
+              >
+                <Icon name={openServers ? "down" : "right"} size={13} />
+                <span className="flex-1 truncate">{t("Server của dự án", "Project servers")}</span>
+                <span className="tabular-nums text-[11px] opacity-75">{own.length}</span>
+              </button>
+              {openServers && (
+                <div className="mt-0.5 flex flex-col gap-0.5 pb-2">
+                  {own.map((server) => {
+                    const on = placed.has(server.id);
+                    return (
+                      <button
+                        key={server.id}
+                        type="button"
+                        className={`map-item ${on ? "text-muted" : ""}`}
+                        draggable={!on}
+                        title={`${server.name} ${server.primary_ip ?? ""}`}
+                        onDragStart={(event) => event.dataTransfer.setData("application/infraplot", `server:${server.id}`)}
+                        onClick={() => {
+                          if (!on) return place("server", server.id);
+                          const node = data.nodes.find((item) => item.server_id === server.id);
+                          if (!node) return;
+                          setSelected(node.id);
+                          void flow.fitView({ nodes: [{ id: node.id }], duration: 400, maxZoom: 1 });
+                        }}
+                      >
+                        <Icon name="server" size={14} className="text-muted" />
+                        <span className="min-w-0 flex-1 truncate">{server.name}</span>
+                        {!on && <span className="text-[11px] font-medium text-accent">{t("Mới", "New")}</span>}
+                      </button>
+                    );
+                  })}
+                  {servers.isSuccess && !own.length && <p className="px-2 py-1 text-muted">{t("Dự án chưa có server.", "No servers in this project.")}</p>}
+                  {missing.length > 1 && (
+                    <Button small className="mx-1 mt-1.5" onClick={autoPlace}>
+                      {t(`Tự xếp ${missing.length} server`, `Auto-place ${missing.length} servers`)}
+                    </Button>
+                  )}
+                </div>
+              )}
+            </section>
 
             <div className="my-1 border-t border-border" />
 
-            <button
-              type="button"
-              className="flex w-full items-center gap-1.5 rounded-[6px] px-2 py-1.5 text-left text-[11.5px] font-semibold text-muted hover:bg-hover hover:text-text"
-              aria-expanded={openBlocks}
-              onClick={() => setOpenBlocks(!openBlocks)}
-            >
-              <Icon name={openBlocks ? "down" : "right"} size={13} />
-              <span className="flex-1 truncate">{t("Khối kiến trúc", "Architecture blocks")}</span>
-              <span className="tabular-nums text-[11px] opacity-75">{BLOCKS.length}</span>
-            </button>
-            {openBlocks && (
-              <div className="mt-0.5 flex flex-col gap-0.5 pb-2">
-                {BLOCKS.map((kind) => (
-                  <button
-                    key={kind}
-                    type="button"
-                    className="map-item"
-                    title={kinds[kind]}
-                    draggable
-                    onDragStart={(event) => event.dataTransfer.setData("application/infraplot", `${kind}:`)}
-                    onClick={() => place(kind, null)}
-                  >
-                    <Icon name={ICONS[kind]} size={15} className="text-muted" />
-                    <span className="min-w-0 flex-1 truncate">{kinds[kind]}</span>
-                  </button>
-                ))}
-              </div>
-            )}
+            <section className="flex-none">
+              <button
+                type="button"
+                className="sticky -top-2.5 z-10 flex w-full bg-surface items-center gap-1.5 rounded-[6px] px-2 py-1.5 text-left text-[11.5px] font-semibold text-muted hover:bg-hover hover:text-text"
+                aria-expanded={openBlocks}
+                onClick={() => setOpenBlocks(!openBlocks)}
+              >
+                <Icon name={openBlocks ? "down" : "right"} size={13} />
+                <span className="flex-1 truncate">{t("Khối kiến trúc", "Architecture blocks")}</span>
+                <span className="tabular-nums text-[11px] opacity-75">{BLOCKS.length}</span>
+              </button>
+              {openBlocks && (
+                <div className="mt-0.5 flex flex-col gap-0.5 pb-2">
+                  {BLOCKS.map((kind) => (
+                    <button
+                      key={kind}
+                      type="button"
+                      className="map-item"
+                      title={kinds[kind]}
+                      draggable
+                      onDragStart={(event) => event.dataTransfer.setData("application/infraplot", `${kind}:`)}
+                      onClick={() => place(kind, null)}
+                    >
+                      <Icon name={ICONS[kind]} size={15} className="text-muted" />
+                      <span className="min-w-0 flex-1 truncate">{kinds[kind]}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
 
             <div className="mt-1 border-t border-border px-1 pt-3">
               <Picker
@@ -764,7 +768,7 @@ function Editor({ view }: { view: MapView }) {
           <Zoom />
         </div>
         {rightOpen && (
-          <aside className="hide-mobile scroll-hover flex w-[256px] min-h-0 flex-none flex-col gap-3 overflow-y-auto border-l border-border px-4 py-3.5" aria-label={t("Thuộc tính", "Properties")}>
+          <aside className="hide-mobile flex w-[256px] min-h-0 flex-none flex-col gap-3 overflow-y-auto border-l border-border px-4 py-3.5" aria-label={t("Thuộc tính", "Properties")}>
             <Properties
               key={selected}
               projectId={view.map.project_id}
@@ -1182,7 +1186,7 @@ function Properties(props: {
   }
   return (
     <div className="swap flex flex-col gap-3">
-      <div>
+      <div className="sticky -top-3.5 z-10 bg-surface pb-1">
         <h3>{node ? kinds[node.kind] : t("Đường nối", "Connection")}</h3>
         <h2 className="[overflow-wrap:anywhere]">
           {node?.kind === "note" ? t("Ghi chú", "Note") : node ? title(node) : `${title(byId.get(edge?.source ?? ""))} → ${title(byId.get(edge?.target ?? ""))}`}

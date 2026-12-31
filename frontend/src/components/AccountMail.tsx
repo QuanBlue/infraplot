@@ -78,7 +78,7 @@ export function RequestInbox({ tabs }: { tabs: ReactNode }) {
         {(rows) => {
           const visible = rows.filter((r) => (r.status !== "pending") === history);
           return (
-            <div className="scroll-hover flex min-h-0 flex-col gap-3 overflow-auto">
+            <div className="flex min-h-0 flex-col gap-3 overflow-auto">
               {!visible.length && <Empty title={t("Không có yêu cầu", "No requests")} />}
               {visible.map(({ id, details: d, status, created_at }) => (
                 <div className="shrink-0 rounded-xl border border-border p-4" key={id}>

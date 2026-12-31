@@ -360,7 +360,7 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
               embedded && groupByRole ? (() => {
                 const colSpan = options.count + 1;
                 return (
-                  <div className="table-scroll scroll-hover">
+                  <div className="table-scroll">
                     <table style={options.style} className={`table min-w-[680px] ${options.className}`}>
                       <thead>
                         <tr>
@@ -472,7 +472,7 @@ export function Servers({ projectId }: { projectId?: string } = {}) {
                   </div>
                 );
               })() : (
-              <div className="table-scroll scroll-hover">
+              <div className="table-scroll">
                 <table style={options.style} className={`table server-table${options.className} ${current ? "is-compact" : ""}`}>
                   <thead>
                     <tr>

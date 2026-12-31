@@ -198,7 +198,7 @@ function Identity({ profile: p, detail = false }: { profile: Profile; detail?: b
   return (
     <div className="person-info">
       <div className="person-banner">{p.contact_kind === "team" && <span>{t("Nhóm", "Team")}</span>}</div>
-      <div className="flex gap-3 px-4">
+      <div className="sticky top-0 z-10 flex gap-3 bg-surface px-4">
         <div className="person-avatar">
           {avatarSrc && !failed ? (
             <img alt="" src={avatarSrc} onError={() => setFailed(true)} />

@@ -173,7 +173,7 @@ function Accounts({ tabs, guardRef }: { tabs: React.ReactNode; guardRef: React.M
           {() =>
             found.length ? (
               <>
-                <div className="table-scroll scroll-hover">
+                <div className="table-scroll">
                   <table style={options.style} className={`table user-table min-w-[880px] ${options.className} ${current ? "is-compact" : ""}`}>
                     <thead>
                       <tr>
@@ -602,7 +602,7 @@ function AccountPanel({
               <fieldset>
                 <legend className="pb-1 font-semibold">{t("Dự án được xem", "Visible projects")}</legend>
                 {checkRoles && <ErrorMessage error={profile.error} />}
-                <div className="scroll-hover max-h-52 overflow-auto rounded-[7px] border border-border px-2.5 py-1">
+                <div className="max-h-52 overflow-auto rounded-[7px] border border-border px-2.5 py-1">
                   {projects.data?.map((project) => (
                     <label key={project.id} className="flex cursor-pointer items-center gap-2 py-1">
                       <input

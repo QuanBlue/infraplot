@@ -187,7 +187,7 @@ export function Firewall() {
         {() =>
           filtered.length ? (
             <>
-              <div className="table-scroll scroll-hover">
+              <div className="table-scroll">
                 <table style={options.style} className={`table min-w-[920px] ${options.className}`}>
                   <thead>
                     <tr>

@@ -248,7 +248,7 @@ function Gap({ label, records, nameOf, linkOf, onFill, onMark }: {
         )}
       </div>
       {ids.length > 0 && (
-        <ul className={`m-0 mt-1 list-none border-l-2 border-border p-0 pl-3 ${all ? "scroll-hover max-h-[320px] overflow-y-auto" : ""}`}>
+        <ul className={`m-0 mt-1 list-none border-l-2 border-border p-0 pl-3 ${all ? "max-h-[320px] overflow-y-auto" : ""}`}>
           {(all ? ids : ids.slice(0, SHORT)).map((id) => (
             <li key={id} className="flex min-h-[28px] items-center gap-2">
               <Link className="link min-w-0 truncate" to={linkOf(id) ?? ""}>{nameOf(id)}</Link>

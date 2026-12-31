@@ -168,7 +168,7 @@ export function Picker(props: {
             id={listId}
             role="listbox"
             aria-label={props.label}
-            className={`dd-menu scroll-hover m-0 list-none ${rect.openUp ? "dd-menu--up" : ""}`}
+            className={`dd-menu m-0 list-none ${rect.openUp ? "dd-menu--up" : ""}`}
             style={{
               left: rect.left,
               top: rect.top,

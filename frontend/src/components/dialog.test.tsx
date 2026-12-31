@@ -203,3 +203,10 @@ test("panel Save & continue stays blocked on failure and proceeds on success", a
   await act(async () => { click("Save & continue"); });
   expect(router.state.location.pathname).toBe("/away");
 });
+
+test("the dialog title and close button stay outside the scrolling form", () => {
+  const { top } = setup();
+  expect(top().querySelector(".sheet__head h2")?.textContent).toBe("Editor");
+  expect(top().querySelector(".sheet__head button")).toBeTruthy();
+  expect(top().querySelector(".sheet__head + .sheet__body form")).toBeTruthy();
+});

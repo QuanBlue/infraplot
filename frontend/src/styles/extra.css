@@ -80,6 +80,12 @@
     min-height: 0;
     overflow: hidden;
   }
+  /* Sticky offsets include the scroll container's top padding. */
+  @media (min-width: 761px) {
+    .shell-main > .layout {
+      --card-top: -1rem;
+    }
+  }
   .shell-main > .layout {
     flex: 1 1 0;
     min-height: 0;
@@ -110,18 +116,11 @@
     min-height: 0;
   }
   .panel.panel--fill {
+    --card-top: 0px;
     height: 100%;
     min-height: 0;
     overflow: hidden;
   }
-  /*
-   * Global Table Scrollbar Rule:
-   * 1. Never reserve a dead right gutter when there is no overflow (`scrollbar-gutter: auto`).
-   * 2. Scrollbar must NEVER climb into `<thead>` (`margin-top: 34px` on vertical track = thead th height).
-   * 3. Sleek minimal thumb only (no OS arrow buttons).
-   * Note: Do NOT set standard `scrollbar-width` / `scrollbar-color` on WebKit/Chromium browsers,
-   * because Chromium 121+ disables `::-webkit-scrollbar*` (including `margin-top`) whenever they are set.
-   */
   .table-scroll {
     /* Holds hidden labels inside, or they widen the page on phones. */
     position: relative;
@@ -130,35 +129,10 @@
     overflow: auto;
     scrollbar-gutter: auto;
   }
-  .table-scroll::-webkit-scrollbar,
-  .sheet-table::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
+  .overflow-x-auto:has(> .table > thead) {
+    max-height: 65dvh;
   }
-  .table-scroll::-webkit-scrollbar-button,
-  .sheet-table::-webkit-scrollbar-button {
-    display: none;
-    width: 0;
-    height: 0;
-  }
-  .table-scroll::-webkit-scrollbar-track,
-  .sheet-table::-webkit-scrollbar-track {
-    background: transparent;
-  }
-  .table-scroll::-webkit-scrollbar-track:vertical,
-  .sheet-table::-webkit-scrollbar-track:vertical {
-    margin-top: 34px;
-  }
-  .table-scroll::-webkit-scrollbar-thumb,
-  .sheet-table::-webkit-scrollbar-thumb {
-    background: color-mix(in srgb, var(--color-text-muted) 28%, transparent);
-    border-radius: 999px;
-  }
-  .table-scroll::-webkit-scrollbar-thumb:hover,
-  .sheet-table::-webkit-scrollbar-thumb:hover {
-    background: color-mix(in srgb, var(--color-text-muted) 56%, transparent);
-  }
-  .table-scroll .table thead th {
+  :is(.table-scroll, .overflow-x-auto) .table thead th {
     position: sticky;
     top: 0;
     z-index: 2;
@@ -177,7 +151,6 @@
   }
   .shell-main > .layout:has(.panel--fill) .quick-panel {
     max-height: 100%;
-    overflow-y: auto;
   }
   .app--shell .topbar {
     display: grid;
@@ -831,42 +804,6 @@
     color: rgba(255, 255, 255, 0.72);
   }
 
-  /* Sleek overlay-style scrollbar: hidden by default, appears smoothly on hover without dead right gutter */
-  .scroll-hover {
-    scrollbar-gutter: auto;
-  }
-  @supports not selector(::-webkit-scrollbar) {
-    .scroll-hover {
-      scrollbar-width: thin;
-      scrollbar-color: transparent transparent;
-    }
-    .scroll-hover:hover {
-      scrollbar-color: var(--color-border-strong) transparent;
-    }
-  }
-  .scroll-hover::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
-  }
-  .scroll-hover::-webkit-scrollbar-button {
-    display: none;
-    width: 0;
-    height: 0;
-  }
-  .scroll-hover::-webkit-scrollbar-track {
-    background: transparent;
-  }
-  .scroll-hover::-webkit-scrollbar-thumb {
-    background: transparent;
-    border-radius: 999px;
-    transition: background-color 0.16s ease;
-  }
-  .scroll-hover:hover::-webkit-scrollbar-thumb {
-    background: color-mix(in srgb, var(--color-text-muted) 32%, transparent);
-  }
-  .scroll-hover::-webkit-scrollbar-thumb:hover {
-    background: color-mix(in srgb, var(--color-text-muted) 58%, transparent);
-  }
   .app .map-item {
     border-radius: 7px;
     transition:
@@ -953,12 +890,7 @@
     align-items: center;
     gap: 18px;
   }
-  .profile-card {
-    background: var(--color-surface);
-    border: 1px solid var(--color-border);
-    border-radius: 10px;
-    overflow: hidden;
-  }
+
   .profile-avatar.profile-avatar--lg {
     width: 84px;
     height: 84px;
@@ -990,7 +922,26 @@
     border: 1px solid color-mix(in srgb, var(--color-accent) 10%, var(--color-border-strong));
     border-radius: 12px;
     box-shadow: var(--shadow-card);
-    overflow: hidden;
+    overflow: clip;
+  }
+  .quick-panel {
+    overflow: clip;
+  }
+  .quick-panel__body {
+    overflow: auto;
+    padding: 16px;
+  }
+  .quick-panel__head {
+    flex: none;
+    padding: 16px;
+    border-bottom: 1px solid var(--color-border);
+  }
+  .quick-panel__head,
+  .profile-card__head {
+    position: sticky;
+    top: var(--card-top, 0px);
+    z-index: 3;
+    background: var(--color-surface);
   }
   .profile-card__head {
     padding: 15px 18px 6px;
@@ -1508,32 +1459,24 @@
     max-width: calc(100vw - 32px);
     max-height: calc(100dvh - 48px);
     margin: auto;
-    padding: var(--space-20) var(--space-24);
-    overflow-x: hidden;
-    overflow-y: auto;
-    scrollbar-width: thin;
-    scrollbar-color: transparent transparent;
+    --sheet-x: var(--space-24);
+    --sheet-y: var(--space-20);
+    padding: 0;
+    overflow: hidden;
     background: var(--color-surface);
     color: var(--color-text);
     border: 1px solid var(--color-border-strong);
     border-radius: 12px;
     box-shadow: 0 20px 50px -12px rgb(0 0 0 / 0.25);
   }
-  dialog.sheet:hover {
-    scrollbar-color: var(--color-border-strong) transparent;
+  .sheet__head {
+    flex: none;
+    padding: var(--sheet-y) var(--sheet-x) 12px;
+    border-bottom: 1px solid var(--color-border);
   }
-  dialog.sheet::-webkit-scrollbar {
-    width: 6px;
-  }
-  dialog.sheet::-webkit-scrollbar-track {
-    background: transparent;
-  }
-  dialog.sheet::-webkit-scrollbar-thumb {
-    background: transparent;
-    border-radius: 999px;
-  }
-  dialog.sheet:hover::-webkit-scrollbar-thumb {
-    background: color-mix(in srgb, var(--color-text-muted) 32%, transparent);
+  .sheet__body {
+    padding: 14px var(--sheet-x) var(--sheet-y);
+    overflow: auto;
   }
   dialog.sheet[open] {
     display: flex;
@@ -1544,10 +1487,10 @@
   }
   dialog.sheet .form-actions {
     position: sticky;
-    bottom: calc(-1 * var(--space-20));
+    bottom: calc(-1 * var(--sheet-y));
     z-index: 2;
-    margin: 4px calc(-1 * var(--space-24)) calc(-1 * var(--space-20));
-    padding: 12px var(--space-24) var(--space-20);
+    margin: 4px calc(-1 * var(--sheet-x)) calc(-1 * var(--sheet-y));
+    padding: 12px var(--sheet-x) var(--sheet-y);
     background: var(--color-surface);
     border-top: 1px solid var(--color-border);
   }
@@ -2114,10 +2057,6 @@
     gap: 12px;
     overflow-y: auto;
     overscroll-behavior: contain;
-    scrollbar-width: none;
-  }
-  .auth-card__body::-webkit-scrollbar {
-    display: none;
   }
   .auth-card .input,
   .auth-card .dd-trigger {
@@ -2752,6 +2691,7 @@
       flex: 1 1 0;
       min-height: 0;
       overflow-y: auto;
+      --card-top: -2px;
       padding: 2px 2px 12px;
     }
     .proj-shell--detail .proj-subnav-pane > .profile-card {
@@ -2767,17 +2707,6 @@
       flex: 1 1 0;
       min-height: 0;
       overflow-y: auto;
-    }
-    .proj-shell--detail .proj-subnav-pane > .profile-card > .profile-card__body::-webkit-scrollbar {
-      width: 6px;
-      height: 6px;
-    }
-    .proj-shell--detail .proj-subnav-pane > .profile-card > .profile-card__body::-webkit-scrollbar-thumb {
-      background: transparent;
-      border-radius: 999px;
-    }
-    .proj-shell--detail .proj-subnav-pane > .profile-card > .profile-card__body:hover::-webkit-scrollbar-thumb {
-      background: color-mix(in srgb, var(--color-text-muted) 32%, transparent);
     }
     .subnav.self-start {
       min-height: 0;
@@ -2852,23 +2781,20 @@
   .proj-shell--detail > .quick-panel {
     position: fixed;
     inset: 72px 16px 16px auto;
-    overflow: auto;
-    z-index: 15;
+    z-index: 35;
   }
   @container project-content (width < 1140px) {
     .quick-panel {
       position: fixed;
       inset: 72px 16px 16px auto;
-      overflow: auto;
-      z-index: 15;
+      z-index: 35;
     }
   }
   @media (max-width: 1180px) {
     :is(.proj-shell--detail, .vuln-list) .quick-panel {
       position: fixed;
       inset: 0;
-      z-index: 15;
-      overflow: auto;
+      z-index: 35;
     }
   }
   /* Shared theme-synced Breadcrumb integrated into Headerbar */
@@ -3320,7 +3246,7 @@
   }
 
   @media (max-width: 760px) {
-    .quick-panel {
+    .quick-panel__body {
       padding-bottom: 48px;
     }
   }
@@ -3941,7 +3867,6 @@ dialog.sheet.person-dialog { width: 570px; overflow: hidden; }
   flex: none;
   max-height: max(90px, 100dvh - 310px);
   overflow-y: auto;
-  scrollbar-width: thin;
 }
 .person-links {
   display: flex;
@@ -3970,7 +3895,6 @@ dialog.sheet.person-dialog { width: 570px; overflow: hidden; }
   gap: 6px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
   scrollbar-gutter: stable;
 }
 .person-resources a { display: grid; grid-template-columns: auto minmax(0,1fr) auto auto; align-items: center; gap: 10px; padding: 11px 10px; border: 1px solid var(--color-border); border-radius: 10px; }
@@ -3982,7 +3906,7 @@ dialog.sheet.person-dialog { width: 570px; overflow: hidden; }
 .person-links small { display: block; margin-top: 2px; color: var(--color-text-muted); font-size: var(--text-xs); }
 .person-empty { padding: 28px 4px; display: grid; justify-items: center; gap: 8px; color: var(--color-text-muted); }
 @media (max-width: 480px) {
-  dialog.sheet.person-dialog { padding: 14px; max-width: calc(100vw - 16px); }
+  dialog.sheet.person-dialog { --sheet-x: 14px; --sheet-y: 14px; max-width: calc(100vw - 16px); }
   .person-links .tab { font-size: 12px; gap: 3px; }
   .person-resources a { gap: 6px; padding: 8px; grid-template-columns: minmax(0,1fr) auto auto; }
   .person-resources a > svg:first-child { display: none; }

@@ -177,7 +177,7 @@ export function MonitorPanel({ item, editable, canFiles }: { item: DomainRow; ed
   const none = <span className="text-muted">—</span>;
   const kind = { tls: "TLS", http: t("Trang web", "Website"), login: t("Đăng nhập", "Sign-in") }[m.check_type];
   const last = m.beats[0];
-  return <section className="flex min-w-0 flex-col gap-3 border-t border-border pt-3 text-[13px] [overflow-wrap:anywhere]">
+  return <section className="flex min-w-0 flex-col gap-3 text-[13px] [overflow-wrap:anywhere]">
     <div className="cluster justify-between">
       <div className="flex items-center gap-2"><h3>{t("Giám sát", "Monitoring")}</h3>{m.enabled && <span className="tag">{kind}</span>}</div>
       <HealthPill state={state} />

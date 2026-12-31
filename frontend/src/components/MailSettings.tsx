@@ -54,7 +54,7 @@ export function MailSettings() {
           </nav>
 
           {section === "mailboxes" ? (
-            <div className="scroll-hover flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto pr-1">
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto pr-1">
               <div className="cluster">
                 <div className="min-w-0 flex-1">
                   <h2>{t("Hộp thư gửi", "Outgoing mailboxes")}</h2>

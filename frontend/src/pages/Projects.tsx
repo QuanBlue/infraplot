@@ -362,7 +362,7 @@ export function Projects() {
                   </Empty>
                 )
               ) : (
-                <div className="table-scroll scroll-hover">
+                <div className="table-scroll">
                   <table className="table min-w-[960px]">
                     <thead>
                       <tr>
@@ -478,7 +478,7 @@ export function Projects() {
 
           if (useGroups) {
             return (
-              <div className="table-scroll scroll-hover">
+              <div className="table-scroll">
                 <table style={options.style} className={`table [--column-room:122px] min-w-[1260px] ${options.className}`}>
                   <thead>
                     <tr>
@@ -557,7 +557,7 @@ export function Projects() {
 
           return (
             <>
-              <div className="table-scroll scroll-hover">
+              <div className="table-scroll">
                 <table style={options.style} className={`table [--column-room:122px] min-w-[1380px] ${options.className}`}>
                   <thead>
                     <tr>

@@ -52,7 +52,7 @@ export function System() {
           ["integrations", t("Tích hợp", "Integrations")],
         ]}
       />
-      <div key={tab} className={`swap flex min-h-0 flex-1 flex-col gap-4 ${tab === "audit" || tab === "backups" || tab === "mail" ? "" : "scroll-hover overflow-y-auto pr-1"}`}>
+      <div key={tab} className={`swap flex min-h-0 flex-1 flex-col gap-4 ${tab === "audit" || tab === "backups" || tab === "mail" ? "" : "overflow-y-auto pr-1"}`}>
         {tab === "audit" && <Audit />}
         {tab === "backups" && <Backups />}
         {tab === "appearance" && <AppearanceSettings />}
@@ -988,7 +988,7 @@ function Audit() {
             <>
               {continuation}
               {audit.hasNextPage && <small className="text-muted">{t("Chỉ sắp xếp các dòng đã tải.", "Sorting applies to loaded entries only.")}</small>}
-              <div className="table-scroll scroll-hover">
+              <div className="table-scroll">
                 <table className="table table--wrap min-w-[1040px]">
                   <thead>
                     <tr>
@@ -1158,7 +1158,7 @@ function Backups() {
             </div>
 
             {data.files.length ? (
-              <div className="table-scroll scroll-hover">
+              <div className="table-scroll">
                 <table className="table min-w-[640px]">
                   <thead>
                     <tr>

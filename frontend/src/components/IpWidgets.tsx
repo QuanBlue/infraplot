@@ -200,7 +200,7 @@ export function IpAddresses({
                 )}
               </div>
 
-              <div className="scroll-hover flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto pr-0.5">
+              <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto pr-0.5">
                 {ip ? (
                   <>
                     {isInactiveStaffIp(ip) && (
@@ -588,7 +588,7 @@ export function IpTable({ ips, editable = false }: { ips: IpRow[]; editable?: bo
   if (!ips.length) return <p className="text-muted">{t("Chưa có IP nào đang dùng.", "No IPs in use yet.")}</p>;
   return (
     <div className="flex flex-col gap-2">
-      <div className="table-scroll scroll-hover !flex-none max-h-96">
+      <div className="table-scroll !flex-none max-h-96">
         <table className="table">
           <thead>
             <tr>

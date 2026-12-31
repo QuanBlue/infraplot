@@ -145,7 +145,7 @@ export function Overview() {
           )}
         </div>
         {tab === "vulnerabilities" ? (
-          <div className="table-scroll scroll-hover">
+          <div className="table-scroll">
             {vulnerabilityIssues.length === 0 && <Empty title={t("Không có cảnh báo lỗ hổng ATTT", "No vulnerability alerts")} />}
             {vulnerabilityIssues.map((issue) => (
               <Link key={`${issue.id}-${issue.issue}`} to={`/vulnerabilities/${issue.id}`} className="list-item">
@@ -159,7 +159,7 @@ export function Overview() {
             ))}
           </div>
         ) : tab === "changes" ? (
-          <div className="table-scroll scroll-hover">
+          <div className="table-scroll">
             <Loaded query={changes} skeleton="table">{(entries) => <History entries={entries} />}</Loaded>
           </div>
         ) : (
@@ -192,7 +192,7 @@ export function Overview() {
             <Loaded query={servers.data && projects.data ? servers : projects.data ? servers : { ...projects, data: undefined }}>
               {() =>
                 groups.length ? (
-                  <div className="table-scroll scroll-hover">
+                  <div className="table-scroll">
                     <table className={`table min-w-[760px] ${current ? "is-compact" : ""}`}>
                       <thead>
                         <tr>

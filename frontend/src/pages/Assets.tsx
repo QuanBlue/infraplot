@@ -182,7 +182,7 @@ export function Assets() {
               {() =>
                 found.length ? (
                   <>
-                    <div className="table-scroll scroll-hover">
+                    <div className="table-scroll">
                       <table style={options.style} className={`table min-w-[720px] ${options.className} ${id ? "is-compact" : ""}`}>
                         <thead>
                           <tr>

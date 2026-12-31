@@ -252,7 +252,7 @@ export function Import() {
       )}
       <details open className="rounded-[9px] border border-border bg-subtle px-4 py-3">
         <summary className="cursor-pointer font-medium">{t("Các cột trong file", "File columns")}</summary>
-        <div className="table-scroll scroll-hover !flex-none mt-3 max-h-[340px] rounded-[8px] border border-border bg-surface">
+        <div className="table-scroll !flex-none mt-3 max-h-[340px] rounded-[8px] border border-border bg-surface">
           <table className="table table--wrap">
             <thead>
               <tr>

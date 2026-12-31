@@ -287,7 +287,7 @@ export function ProjectDocs({ project }: { project: Project }) {
   const showWikiHub = wikiConfigured && (sourceFilter === "all" || sourceFilter === "wikihub");
 
   return (
-    <div className="proj-body scroll-hover flex flex-col gap-4">
+    <div className="proj-body flex flex-col gap-4">
       <ErrorMessage error={docsQuery.error ?? actionError} />
 
       {/* Top filter & actions bar */}
@@ -1239,7 +1239,7 @@ function DocEditorDialog({
               />
             )}
             {viewMode !== "write" && (
-              <div className="scroll-hover min-h-[280px] max-h-[420px] overflow-y-auto rounded-lg border border-border bg-subtle/30 p-3.5">
+              <div className="min-h-[280px] max-h-[420px] overflow-y-auto rounded-lg border border-border bg-subtle/30 p-3.5">
                 {content.trim() ? (
                   <MarkdownView content={content} />
                 ) : (
@@ -1323,7 +1323,7 @@ function RevisionHistoryDialog({
           <Empty title={t("Chưa có lịch sử", "No revisions")} />
         ) : (
           <div className="grid grid-cols-1 gap-3 md:grid-cols-[240px_minmax(0,1fr)]">
-            <div className="scroll-hover flex max-h-[60vh] flex-col gap-1 overflow-y-auto pr-1">
+            <div className="flex max-h-[60vh] flex-col gap-1 overflow-y-auto pr-1">
               {revisions.map((rev) => {
                 const isSelected = active?.version === rev.version;
                 return (
@@ -1375,7 +1375,7 @@ function RevisionHistoryDialog({
                   </div>
                 </div>
 
-                <div className="scroll-hover max-h-[50vh] overflow-y-auto rounded-md border border-border bg-surface p-3">
+                <div className="max-h-[50vh] overflow-y-auto rounded-md border border-border bg-surface p-3">
                   {showDiff && active.version !== doc.version ? (
                     <div className="mono text-[12px] leading-relaxed">
                       <div className="mb-2 text-[11px] font-sans text-muted">
@@ -1531,7 +1531,7 @@ function WikiHubBindingDialog({
         {spaceKey && spacePages.length > 0 && (
           <div className="form-field">
             <label>{t(`Ghim trang quan trọng (${pinnedPages.length}/30)`, `Pin important pages (${pinnedPages.length}/30)`)}</label>
-            <div className="scroll-hover max-h-[200px] overflow-y-auto rounded-lg border border-border bg-subtle/30 p-2">
+            <div className="max-h-[200px] overflow-y-auto rounded-lg border border-border bg-subtle/30 p-2">
               <div className="flex flex-col gap-1">
                 {spacePages.map((page) => {
                   const checked = pinnedPages.some((p) => p.id === page.id);

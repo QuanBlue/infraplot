@@ -298,7 +298,7 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
           {() =>
             filtered.length ? (
               <>
-                <div className="table-scroll scroll-hover max-[860px]:max-h-[65dvh] max-[860px]:flex-auto max-[860px]:overflow-auto">
+                <div className="table-scroll max-[860px]:max-h-[65dvh] max-[860px]:flex-auto max-[860px]:overflow-auto">
                   <table
                     style={options.style}
                     className={`table ${isDomainTab ? (embedded ? "min-w-[1144px]" : "min-w-[1244px]") : (embedded ? "min-w-[964px]" : "min-w-[1074px]")}${options.className}`}
@@ -423,7 +423,7 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
       </Panel>
 
       {selected && (
-        <div className="contents max-[1181px]:fixed max-[1181px]:inset-0 max-[1181px]:z-15 max-[1181px]:flex">
+        <div className="contents max-[1181px]:fixed max-[1181px]:inset-0 max-[1181px]:z-35 max-[1181px]:flex">
           <DomainDetailPanel
             item={selected}
             onClose={() => select("")}
@@ -521,7 +521,8 @@ export function DomainDetailPanel({
         </div>
       </div>
 
-      <div>
+      {item.kind !== "license" && <MonitorPanel item={item} editable={editable} canFiles={canFiles} />}
+      <div className={item.kind !== "license" ? "border-t border-border pt-3" : undefined}>
         {item.project_id && (
           <Row label={t("Dự án", "Project")}>
             <Link className="link" to={`/projects/${item.project_id}`}>
@@ -568,7 +569,6 @@ export function DomainDetailPanel({
         {item.note && <Row label={t("Ghi chú", "Note")}>{item.note}</Row>}
       </div>
 
-      {item.kind !== "license" && <MonitorPanel item={item} editable={editable} canFiles={canFiles} />}
       {canFiles && <DomainCertVault host={item.kind === "license" ? undefined : item.name} domainId={item.id} editable={canFiles} />}
     </QuickPanel>
   );

@@ -1464,7 +1464,7 @@ function SecurityGroupRulesTable({
         <>
           <div className="flex flex-col overflow-hidden rounded-lg border border-border">
             <div
-              className="table-scroll scroll-hover"
+              className="table-scroll"
               style={scrollable ? { height: boxHeight, maxHeight: boxHeight, flex: "none" } : undefined}
             >
               <table className="table table-fixed min-w-[760px]">

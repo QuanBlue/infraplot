@@ -76,6 +76,17 @@ test.each(["secrets", "history"])("restricted ?tab=%s lands on overview and keep
   expect(client.getQueryState(["changes", "s"])).toBeUndefined();
 });
 
+test("domain title stays outside the scrolling body and monitoring precedes details", () => {
+  const { box, render } = setup();
+  const item = { id: "d", kind: "domain", provider: "", name: "sample.test", project_id: "owned", cost: null } as DomainRow;
+  render(<DomainDetailPanel item={item} onClose={vi.fn()} onEdit={vi.fn()} />);
+  const body = box.querySelector(".quick-panel__head + .quick-panel__body")!;
+  expect(box.querySelector(".quick-panel__head h2")?.textContent).toContain(item.name);
+  expect(body.textContent).toMatch(/Monitoring.*Project.*Encrypted Cert Vault/);
+  render(<DomainDetailPanel item={{ ...item, kind: "license" }} onClose={vi.fn()} onEdit={vi.fn()} />);
+  expect(body.textContent).not.toContain("Monitoring");
+});
+
 test("domain files are only requested when the viewer has the project role", () => {
   const { box, fetch, render } = setup();
   const panel = (project_id: string | null) => {

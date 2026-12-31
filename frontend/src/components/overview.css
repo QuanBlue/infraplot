@@ -9,6 +9,8 @@
   }
   .shell-main > .layout:has(.overview) :is(.overview, .quick-panel) {
     max-height: 100%;
+  }
+  .shell-main > .layout .overview {
     overflow-y: auto;
   }
 }

@@ -318,7 +318,7 @@ function Palette({ pages, dark, onClose, onCreate }: Omit<Props, "open"> & { onC
           </button>
         </div>
 
-        <div className="cmd-body scroll-hover" ref={list}>
+        <div className="cmd-body" ref={list}>
           <div id="cmdk-list" role="listbox" aria-label={t("Lệnh và kết quả", "Commands and results")} aria-busy={loading}>
             {groups.map((group, index) => (
               <div key={group.name} role="group" aria-labelledby={`cmdk-group-${index}`}>

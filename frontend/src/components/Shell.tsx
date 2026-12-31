@@ -296,7 +296,7 @@ export function Shell() {
             </IconButton>
           </div>
         </header>
-        <div className="layout scroll-hover flex min-w-0 flex-1 gap-3 p-4">
+        <div className="layout flex min-w-0 flex-1 gap-3 p-4">
           <main id="main" key={location.pathname.replace(/^\/assets\/[0-9a-f-]{36}$/, "/assets")} className="layout-split flex min-w-0 flex-1 gap-3">
             <Outlet />
           </main>
@@ -397,7 +397,7 @@ function AlertsBell() {
           </div>
         </div>
         {items.length > 0 ? (
-          <div className="scroll-hover max-h-[360px] overflow-y-auto">
+          <div className="max-h-[360px] overflow-y-auto">
             {items.slice(0, 30).map((item, idx) => {
               const key = alertKey(item);
               const isRead = readSet.has(key);

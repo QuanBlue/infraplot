@@ -154,7 +154,7 @@ function ContactsView({ tabs, guardRef }: { tabs: React.ReactNode; guardRef: Mut
             if (!found.length) return <Empty title={query ? t("Không có ai khớp", "No matching contacts") : t("Chưa có người phụ trách nào", "No contacts yet")} />;
             return (
               <>
-                <div className="table-scroll scroll-hover">
+                <div className="table-scroll">
                   <table className={`table min-w-[780px] ${current ? "is-compact" : ""}`}>
                     <thead>
                       <tr>
@@ -537,7 +537,7 @@ function CatalogView({
           {() =>
             all.length ? (
               <>
-                <div className="table-scroll scroll-hover">
+                <div className="table-scroll">
                   <table className="table">
                     <thead>
                       <tr>

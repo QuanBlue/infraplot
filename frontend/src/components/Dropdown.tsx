@@ -251,7 +251,7 @@ export function Dropdown({
             id={listId}
             role="listbox"
             aria-label={ariaLabel}
-            className={`dd-menu scroll-hover ${rect.openUp ? "dd-menu--up" : ""}`}
+            className={`dd-menu ${rect.openUp ? "dd-menu--up" : ""}`}
             style={{
               left: rect.left,
               top: rect.top,

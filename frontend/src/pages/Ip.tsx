@@ -323,7 +323,7 @@ export function Ip() {
         </div>
         {sortedStaffIps.length > 0 ? (
           <>
-            <div className="table-scroll scroll-hover !flex-none max-h-[420px] rounded-md border border-border bg-surface">
+            <div className="table-scroll !flex-none max-h-[420px] rounded-md border border-border bg-surface">
               <table className="table min-w-[680px]">
                 <thead>
                   <tr>

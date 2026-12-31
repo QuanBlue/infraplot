@@ -1205,8 +1205,8 @@ function FreeAddresses({ prefix, onPick }: { prefix: string; onPick: (address: s
   const size = range(chosen.cidr);
   const used = (ips.data ?? []).filter((ip) => ip.network_id === chosen.network_id && contains(chosen.cidr, ip.address)).length;
   return (
-    <section className="panel quick-panel flex w-[272px] flex-none flex-col gap-3.5 self-start p-4" aria-label={t("IP trống", "Free IPs")}>
-      <div>
+    <section className="panel quick-panel flex w-[272px] flex-none flex-col self-start" aria-label={t("IP trống", "Free IPs")}>
+      <div className="quick-panel__head">
         <h3>{t("Dải mạng đang chọn", "Selected prefix")}</h3>
         <div className="mono !text-base leading-[26px]">{chosen.cidr}</div>
         <p className="text-muted">
@@ -1214,7 +1214,7 @@ function FreeAddresses({ prefix, onPick }: { prefix: string; onPick: (address: s
         </p>
         {size && <p>{t(`${used} đã dùng, ${size.usable - used} trống`, `${used} used, ${size.usable - used} free`)}</p>}
       </div>
-      <div>
+      <div className="quick-panel__body">
         <h3 className="pb-1.5">{t("IP trống, bấm để điền", "Free IPs, click to fill")}</h3>
         <div>
           {free.data?.map((address) => (

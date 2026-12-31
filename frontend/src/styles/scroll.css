@@ -1,0 +1,45 @@
+@layer base {
+  .sidebar {
+    --scroll-ink: white;
+  }
+
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  *::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+  *::-webkit-scrollbar-track,
+  *::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  /* Reset on each element so hovering a parent never reveals a nested bar. */
+  * {
+    --scroll-thumb: transparent;
+  }
+  *:hover {
+    --scroll-thumb: color-mix(in srgb, var(--scroll-ink, var(--color-text-muted)) 32%, transparent);
+  }
+  *::-webkit-scrollbar-thumb {
+    background: var(--scroll-thumb);
+    border-radius: 999px;
+  }
+  *::-webkit-scrollbar-thumb:hover,
+  *::-webkit-scrollbar-thumb:active {
+    background: color-mix(in srgb, var(--scroll-ink, var(--color-text-muted)) 58%, transparent);
+  }
+  :is(.table-scroll, .sheet-table, .overflow-x-auto:has(> .table > thead))::-webkit-scrollbar-track:vertical {
+    margin-top: 34px;
+  }
+
+  /* Standard properties override the custom track and thumb in Chromium. */
+  @supports not selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: var(--scroll-thumb) transparent;
+    }
+  }
+}

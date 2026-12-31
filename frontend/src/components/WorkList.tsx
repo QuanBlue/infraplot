@@ -71,7 +71,7 @@ export function WorkList({ groups }: { groups: WorkGroup[] }) {
         </div>
       ) : (
         <div>
-          <ul className={`work-list ${all ? "scroll-hover max-h-[440px] overflow-y-auto" : ""}`}>
+          <ul className={`work-list ${all ? "max-h-[440px] overflow-y-auto" : ""}`}>
             {(all ? rows : rows.slice(0, SHORT)).map((row) => <li key={row.key}><Row row={row} stage={stage} /></li>)}
           </ul>
           {rows.length > SHORT && (

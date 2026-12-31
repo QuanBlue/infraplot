@@ -243,7 +243,7 @@ export function ProjectDetail() {
       ) : activeTab === "network" ? (
         <ProjectCloudNetwork project={project} editable={editable || canServers} />
       ) : (
-        <div key={activeTab} className="proj-body scroll-hover">
+        <div key={activeTab} className="proj-body">
           {/* 4-column Compact KPI Strip */}
           <section className="proj-stats" aria-label={t("Chỉ số dự án", "Project metrics")}>
             <button type="button" onClick={() => setTab("servers")} className="proj-stat cursor-pointer text-left">

@@ -768,7 +768,7 @@ function ServerMultiSelect({
                 </button>
               )}
             </div>
-            <div className="scroll-hover min-h-0 flex-1 overflow-y-auto p-1">
+            <div className="min-h-0 flex-1 overflow-y-auto p-1">
               {filtered.length === 0 ? (
                 <div className="px-2 py-3 text-center text-[12px] text-muted">
                   {t("Không tìm thấy server phù hợp.", "No matching servers.")}

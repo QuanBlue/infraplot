@@ -1,4 +1,5 @@
 import type JSZip from "jszip";
+import { markPairedBorders } from "./docxView";
 import { child, mainPart, openZip, readXml, writeXml, zipBytes } from "./office";
 
 const XML_NS = "http://www.w3.org/XML/1998/namespace";
@@ -119,6 +120,7 @@ export async function openDocx(data: ArrayBuffer | Uint8Array): Promise<DocxFile
     paragraphs: find(xml),
     marked: () => {
       const copy = xml.cloneNode(true) as Document;
+      markPairedBorders(copy);
       find(copy).forEach((paragraph, index) => {
         const mark = make(paragraph, "bookmarkStart");
         const prefix = paragraph.prefix ? `${paragraph.prefix}:` : "";

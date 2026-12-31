@@ -4,6 +4,7 @@ import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api, download, replaceFile } from "../api/client";
 import type { ProjectDocDetail, ProjectDocFile, ProjectDocFileVersion } from "../api/types";
 import { type DocxFile, editableParagraphs, editedText, openDocx, setParagraphText } from "../lib/docx";
+import { matchWord } from "../lib/docxView";
 import { ago, dateTime, fileSize } from "../lib/format";
 import { useT } from "../lib/i18n";
 import { MarkdownView } from "../lib/markdown";
@@ -93,6 +94,7 @@ function WordView({ data: latest, editing, onDirty, output }: ViewerProps) {
           renderAltChunks: false, ignoreFonts: true, ignoreWidth: narrow, ignoreHeight: true,
         });
         if (!current) return;
+        matchWord(root, styles);
         root.querySelectorAll("a").forEach((link) => {
           const href = link.getAttribute("href") ?? "";
           if (/^(https?:|mailto:)/i.test(href)) {

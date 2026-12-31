@@ -443,7 +443,7 @@ test("accounts show who receives alerts, switch it in place, and confirm beside 
   const router = createMemoryRouter([{ path: "/", element: <Users /> }]);
   render(<RouterProvider router={router} />, viewer, null);
   const rows = [...box.querySelectorAll<HTMLElement>("tbody tr")];
-  expect(rows.map((row) => /Receiving|Muted/.exec(row.textContent!)?.[0])).toEqual(["Receiving", "Muted"]);
+  expect(rows.map((row) => row.querySelector('[role="switch"]')!.getAttribute("aria-checked"))).toEqual(["true", "false"]);
   await act(async () => rows[0]!.querySelector<HTMLElement>('[role="switch"][aria-checked="true"]')!.click());
   const muted = fetch.mock.calls.find(([url, options]) => url === "/api/v1/users/on" && options.method === "PATCH")!;
   expect(JSON.parse(muted[1].body as string)).toMatchObject({ receive_emails: false, active: true, version: 3 });

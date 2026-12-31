@@ -108,8 +108,8 @@ function EmailSwitch({ account, guardRef }: { account: AccountRow; guardRef: Rea
   return (
     <button type="button" role="switch" aria-checked={on} disabled={busy}
       aria-label={t(`Email thông báo cho ${account.name}`, `Email alerts for ${account.name}`)}
-      title={on ? t("Bấm để tắt email", "Click to mute emails") : t("Bấm để bật email", "Click to turn emails on")}
-      className="flex cursor-pointer items-center gap-2 py-1 disabled:cursor-wait disabled:opacity-60"
+      title={on ? t("Đang nhận email, bấm để tắt", "Receiving emails, click to mute") : t("Đã tắt email, bấm để bật", "Emails muted, click to turn on")}
+      className="flex cursor-pointer items-center py-1 disabled:cursor-wait disabled:opacity-60"
       onClick={(event) => {
         event.stopPropagation();
         // Saving reloads an open panel, so its unsaved changes come first.
@@ -118,7 +118,6 @@ function EmailSwitch({ account, guardRef }: { account: AccountRow; guardRef: Rea
       <span aria-hidden className={`flex h-4 w-7 flex-none items-center rounded-full p-0.5 transition-colors ${on ? "justify-end bg-ok" : "justify-start bg-zinc-400"}`}>
         <span className="h-3 w-3 rounded-full bg-white" />
       </span>
-      <span className={on ? undefined : "text-muted"}>{on ? t("Đang nhận", "Receiving") : t("Đã tắt", "Muted")}</span>
     </button>
   );
 }

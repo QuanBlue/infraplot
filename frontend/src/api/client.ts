@@ -7,7 +7,9 @@ export class ApiError extends Error {
   readonly field: string | null;
 
   constructor(status: number, body: ErrorBody) {
-    super(body.message);
+    super(body.code === "invalid_domain"
+      ? tx("Nhập tên miền hợp lệ (vd: api.company.vn) hoặc URL HTTP/HTTPS.", "Enter a valid domain name (e.g. api.company.vn) or HTTP/HTTPS URL.")
+      : body.message);
     this.status = status;
     this.code = body.code;
     this.field = body.field;

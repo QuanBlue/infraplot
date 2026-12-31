@@ -106,3 +106,17 @@
     white-space: normal;
   }
 }
+
+/* Loading and metrics take the same space. The notice only appears after a failure. */
+.work-card .work-card__body {
+  min-height: 44px;
+}
+.work-card__notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.work-card__notice .btn {
+  flex: none;
+}

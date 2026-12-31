@@ -7,6 +7,7 @@ import type { Me } from "../api/types";
 import { useTableQuery, useTableTab } from "../lib/tableQuery";
 import { MeContext } from "../me";
 import { Assets } from "../pages/Assets";
+import { Projects } from "../pages/Projects";
 import { Firewall } from "../pages/Firewall";
 import { Servers } from "../pages/Servers";
 import { SearchInput } from "./SearchInput";
@@ -163,7 +164,12 @@ test("search text appears at once, before the router commits the new URL", async
 });
 
 test("flat server table hides, restores and spans columns, and exports the same data", async () => {
-  const { box, click, column, fetch, head, open, widths } = setup({ '["servers"]': [server("a"), server("b", { project_id: "q", project_name: "Shop" })] });
+  const { box, click, column, fetch, head, open, widths } = setup({
+    '["servers"]': [
+      server("a", { owner_id: "c1", owner: "Trần Mai An", owner_account: "tranmaian" }),
+      server("b", { project_id: "q", project_name: "Shop" }),
+    ],
+  });
   localStorage.setItem("infraplot-group-servers", "1");
   localStorage.setItem("infraplot-hidden-columns", "specs func");
   await open(<Servers />, ["/servers?status=active"]);
@@ -191,6 +197,9 @@ test("flat server table hides, restores and spans columns, and exports the same 
   await click("Table options");
   await click("Reset to default");
   expect(widths()).toEqual([11, 11]);
+  await column("Owner");
+  expect(widths()).toEqual([12, 12]);
+  expect(box.querySelector('.person-trigger[title="Trần Mai An"]')?.textContent).toBe("tranmaian");
 });
 
 test("project server table keeps group rows aligned and its filters apart from the page's own", async () => {
@@ -284,4 +293,21 @@ test("blocked storage still changes the table and says the change is temporary",
   await column("Ticket");
   expect(widths()).toEqual([7, 7]);
   expect(box.querySelector('dialog [role="status"]')!.textContent).toContain("temporary");
+});
+
+
+test("project people can be found by account or Vietnamese full name", async () => {
+  const { box, open } = setup({
+    '["projects"]': [
+      { id: "p1", code: "PAY", name: "Payments", archived: false, owner_id: "c1", owner: "Trần Mai An", owner_account: "tranmaian", servers: 0, domains: 0, maps: 0 },
+      { id: "p2", code: "NEWS", name: "News", archived: false, owner_id: "c2", owner: "Team Blue", servers: 0, domains: 0, maps: 0 },
+    ],
+  });
+  for (const query of ["tranmaian", "Trần Mai An", "tran mai an"]) {
+    await open(<Projects />, [`/projects?projects.q=${encodeURIComponent(query)}`]);
+    const account = Array.from(box.querySelectorAll(".person-trigger")).find((el) => el.textContent === "tranmaian");
+    expect(account?.getAttribute("title")).toBe("Trần Mai An");
+    expect(box.textContent).toContain("Payments");
+    expect(box.textContent).not.toContain("News");
+  }
 });

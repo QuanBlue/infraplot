@@ -132,6 +132,12 @@ pub trait Resource: Serialize + DeserializeOwned + Send + Sync + 'static {
     fn may_edit_record(_user: &User, _row: &Value) -> ApiResult<()> {
         Ok(())
     }
+    fn enrich_list(
+        _state: &AppState,
+        _rows: &mut [Value],
+    ) -> impl Future<Output = ApiResult<()>> + Send {
+        std::future::ready(Ok(()))
+    }
     /// Trims and checks the values.
     fn clean(&mut self) -> ApiResult<()>;
 }
@@ -149,6 +155,7 @@ async fn list<R: Resource>(
     R::may_view(&user)?;
     let rows = sqlx::query_scalar(R::TABLE.list).fetch_all(&state.db).await?;
     let mut rows: Vec<Value> = state.cipher.decode_all(R::TABLE.name, rows)?;
+    R::enrich_list(&state, &mut rows).await?;
     if R::TABLE.name != "prefixes" {
         rows.sort_by_cached_key(|row| {
             (

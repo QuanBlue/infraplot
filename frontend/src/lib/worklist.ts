@@ -10,6 +10,7 @@ export interface WorkItem {
   issue: Issue;
   project: string;
   owner: string;
+  ownerName: string;
   /** Days until the deadline, negative when it has passed, null when there is no date. */
   days: number | null;
   note: string;
@@ -121,12 +122,16 @@ export function workGroups(
       };
       groups.set(key, group);
     }
+    const server = serverById.get(issue.id);
+    const ownerName = (issue.entity === "domain" ? project?.owner : issue.owner) ?? "";
+    const ownerAccount = issue.entity === "domain" ? project?.owner_account : issue.entity === "server" && server?.owner === ownerName ? server.owner_account : undefined;
     group.items.push({
       key: `${issue.entity}:${issue.id}:${kind}`,
       issue,
       project: project?.name ?? issue.project ?? "",
       // For domains the issue names the provider, who is not the person to ask.
-      owner: (issue.entity === "domain" ? project?.owner : issue.owner) ?? "",
+      owner: ownerAccount || ownerName,
+      ownerName,
       days,
       note: days === null ? (kind === "not_reviewed" ? "" : issue.detail) : timing(kind, days, lang),
       to: issueLink(issue, access),

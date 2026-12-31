@@ -1,3 +1,4 @@
+import { contactAccount, personDetail, personLabel } from "../lib/people";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
@@ -36,7 +37,7 @@ export function isProjectNetwork(
 export const isInactiveStaffIp = (ip: IpRow) => ip.used_by === "contact" && ip.contact_active === false;
 
 export const ipUsedByLabel = (ip: IpRow, reserved: string) =>
-  ip.server ?? ip.asset ?? (ip.contact ? (ip.contact_code ? `${ip.contact_code} · ${ip.contact}` : ip.contact) : reserved);
+  ip.server ?? ip.asset ?? (ip.contact ? [ip.contact_code, personLabel(ip.contact_account, ip.contact)].filter(Boolean).join(" · ") : reserved);
 
 export function IpAddresses({
   prefix,
@@ -106,15 +107,17 @@ export function IpAddresses({
                 const who = taken
                   ? taken.contact
                     ? taken.contact_code
-                      ? `${taken.contact_code}: ${taken.contact}`
-                      : taken.contact
+                      ? `${taken.contact_code}: ${personLabel(taken.contact_account, taken.contact)}`
+                      : personLabel(taken.contact_account, taken.contact)
                     : (taken.server ?? taken.asset ?? t("Giữ chỗ", "Reserved"))
                   : gateway
                     ? "Gateway"
                     : t("Còn trống", "Available");
+                const fullName = taken?.contact_account && taken.contact_account !== taken.contact ? taken.contact : "";
+                const holder = [who, fullName].filter(Boolean).join(" · ");
                 const tip = inactiveStaff
-                  ? `${address}\n${who}\n⚠ ${t("Đã nghỉ việc · Chưa thu hồi IP", "Inactive staff · IP not released")}`
-                  : `${address}\n${who}`;
+                  ? `${address}\n${holder}\n⚠ ${t("Đã nghỉ việc · Chưa thu hồi IP", "Inactive staff · IP not released")}`
+                  : `${address}\n${holder}`;
                 const isMine = !inactiveStaff && ((taken?.server_id && mine.has(taken.server_id)) || (allowStaffAssign && taken?.used_by === "contact"));
                 return (
                   <button
@@ -215,7 +218,7 @@ export function IpAddresses({
                       {ip.server && <Row label="Server">{ip.server}</Row>}
                       {ip.project && <Row label={t("Dự án", "Project")}>{ip.project}</Row>}
                       {ip.asset && <Row label={t("Thiết bị", "Device")}>{ip.asset}</Row>}
-                      {ip.contact && <Row label={t("Nhân viên", "Employee")}>{ip.contact}</Row>}
+                      {ip.contact && <Row label={t("Nhân viên", "Employee")}><span title={ip.contact}>{personLabel(ip.contact_account, ip.contact)}</span></Row>}
                       {ip.contact_code && (
                         <Row label={t("Mã NV", "Emp ID")} mono>
                           {ip.contact_code}
@@ -383,7 +386,7 @@ export function AssignEmployeeIpDialog({
     .map((item) => ({
       id: item.id,
       name: item.employee_code ? `${item.employee_code} · ${item.name}` : item.name,
-      detail: item.department || item.email,
+      detail: personDetail(contactAccount(item), item.department || item.email),
     }));
 
   const addPerson = async (personName: string) => {
@@ -603,7 +606,7 @@ export function IpTable({ ips, editable = false }: { ips: IpRow[]; editable?: bo
             {paged.items.map((ip) => (
               <tr key={ip.id}>
                 <th className="mono">{ip.address}</th>
-                <td>
+                <td title={ip.contact ?? undefined}>
                   {ip.server_id ? (
                     <Link className="link" to={`/servers/${ip.server_id}`}>
                       {ip.server}

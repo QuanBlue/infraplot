@@ -31,3 +31,5 @@ All endpoints are mounted under `/api/v1` and return JSON (except binary file/ex
 | **IPAM & Assets** | `/api/v1/ipam/*`, `/api/v1/assets/*` | Office subnets, IP matrix, IT devices, QR label SVG generation. |
 | **Import / Reports** | `/api/v1/import/*`, `/api/v1/reports/*` | Excel/CSV templates & bulk import, custom filtered report exports. |
 | **System** | `/api/v1/settings/*`, `/api/v1/audit`, `/api/v1/backups` | Appearance (18 theme presets & brand icon), immutable audit log, encrypted backups. |
+
+Domain records accept `protocol` as `"https"` or `"http"`. It defaults to HTTPS on create. An update that omits it keeps the stored protocol. You can supply a URL such as `http://app.example.org:8080/status` in `name`. Its scheme, explicit port, and non-root path populate `protocol`, `port`, and `path`. Without an explicit port, the address uses the protocol default (443 for HTTPS, 80 for HTTP). New website checks default to the domain protocol and retain their own settings after creation.

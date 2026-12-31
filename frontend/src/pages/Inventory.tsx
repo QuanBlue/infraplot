@@ -31,7 +31,7 @@ export function Inventory() {
   const open = can("assets.edit") && !!summary && !summary.closed_at;
   const all = items.data ?? [];
   const count = (result: CheckResult) => all.filter((item) => item.result === result).length;
-  const shown = all.filter((item) => (tab === "all" || item.result === tab) && matches(query, item.tag, item.model, item.holder, item.location));
+  const shown = all.filter((item) => (tab === "all" || item.result === tab) && matches(query, item.tag, item.model, item.holder, item.holder_account, item.location));
 
   /** Marks at once and puts the old value back if saving fails, so walking a room stays quick. */
   const mark = async (item: InventoryItem, change: Partial<Pick<InventoryItem, "result" | "note">>) => {
@@ -126,7 +126,7 @@ export function Inventory() {
                         </Link>
                       </th>
                       <td title={item.model}>{deviceName(item.type, item.model)}</td>
-                      <td><ProfileHover contactId={item.holder_id} name={item.holder} /></td>
+                      <td><ProfileHover contactId={item.holder_id} name={item.holder} account={item.holder_account} /></td>
                       <td>{item.location}</td>
                       <td>
                         {open ? (

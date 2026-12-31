@@ -214,19 +214,12 @@ async fn reports(
     }
     let ids: Vec<_> = projects.keys().copied().collect();
 
-    // Whether each security group has any rule.
-    let mut groups: HashMap<(Uuid, Uuid), bool> = HashMap::new();
-    let rows: Vec<(Uuid, Uuid, Value)> = sqlx::query_as(
+    let security_groups: Vec<(Uuid, Uuid, Value)> = sqlx::query_as(
         "SELECT project_id, id, rules FROM project_security_groups WHERE project_id = ANY($1)",
     )
     .bind(&ids)
     .fetch_all(&mut *tx)
     .await?;
-    for (project, id, rules) in rows {
-        let rules =
-            state.cipher.decrypt_json(&format!("project_security_groups.rules:{id}"), &rules)?;
-        groups.insert((project, id), rules.as_array().is_some_and(|rules| !rules.is_empty()));
-    }
 
     #[derive(sqlx::FromRow)]
     struct Server {
@@ -243,15 +236,49 @@ async fn reports(
         has_ports: bool,
     }
     let servers: Vec<Server> = sqlx::query_as(
-        "SELECT project_id, id, os, cloud, security_group_ids, vpc_id IS NOT NULL AS has_vpc,
-                ips <> '' AS has_ip, cpu IS NOT NULL AS has_cpu, ram_gb IS NOT NULL AS has_ram,
-                disk_gb IS NOT NULL AS has_disk, ports <> '' AS has_ports
-         FROM server_rows WHERE project_id = ANY($1) AND status <> 'retired'
-         ORDER BY created_at, id",
+        "SELECT s.project_id, s.id, s.os, source.cloud, s.security_group_ids,
+                s.vpc_id IS NOT NULL AS has_vpc,
+                EXISTS (SELECT 1 FROM ip_addresses ip WHERE ip.server_id = s.id) AS has_ip,
+                s.cpu IS NOT NULL AS has_cpu, s.ram_gb IS NOT NULL AS has_ram,
+                s.disk_gb IS NOT NULL AS has_disk,
+                EXISTS (SELECT 1 FROM server_ports port WHERE port.server_id = s.id) AS has_ports
+         FROM servers s JOIN catalog source ON source.id = s.source_id
+         WHERE s.project_id = ANY($1) AND s.status <> 'retired'
+         ORDER BY s.created_at, s.id",
     )
     .bind(&ids)
     .fetch_all(&mut *tx)
     .await?;
+
+    let domains: Vec<(Uuid, Uuid, bool)> = sqlx::query_as(
+        "SELECT project_id, id, expires_on IS NOT NULL FROM domains
+         WHERE kind <> 'domain' AND project_id = ANY($1) ORDER BY created_at, id",
+    )
+    .bind(&ids)
+    .fetch_all(&mut *tx)
+    .await?;
+    // A retired server keeps its marks in case it comes back, but they are not listed.
+    let rows: Vec<(Uuid, Uuid, Field, Option<Uuid>, String)> = sqlx::query_as(
+        "SELECT m.project_id, m.id, m.field, coalesce(m.server_id, m.domain_id), m.reason
+         FROM completeness_marks m LEFT JOIN servers s ON s.id = m.server_id
+         LEFT JOIN domains d ON d.id = m.domain_id
+         WHERE m.project_id = ANY($1) AND m.field <> 'review' AND s.status IS DISTINCT FROM 'retired'
+           AND d.kind IS DISTINCT FROM 'domain'
+         ORDER BY m.id",
+    )
+    .bind(&ids)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    // Whether each security group has any rule.
+    let mut groups = HashMap::new();
+    for (project, id, rules) in security_groups {
+        let rules =
+            state.cipher.decrypt_json(&format!("project_security_groups.rules:{id}"), &rules)?;
+        groups.insert((project, id), rules.as_array().is_some_and(|rules| !rules.is_empty()));
+    }
+
     for server in servers {
         let Some(checks) = projects.get_mut(&server.project_id) else { continue };
         let mut rules =
@@ -271,31 +298,12 @@ async fn reports(
         checks.add(Some(server.id), &SERVER, &values);
     }
 
-    let rows: Vec<(Uuid, Uuid, bool)> = sqlx::query_as(
-        "SELECT project_id, id, expires_on IS NOT NULL FROM domains
-         WHERE kind <> 'domain' AND project_id = ANY($1) ORDER BY created_at, id",
-    )
-    .bind(&ids)
-    .fetch_all(&mut *tx)
-    .await?;
-    for (project, id, has_expiry) in rows {
+    for (project, id, has_expiry) in domains {
         if let Some(checks) = projects.get_mut(&project) {
             checks.add(Some(id), &[Field::Expiry], &[Some(has_expiry)]);
         }
     }
 
-    // A retired server keeps its marks in case it comes back, but they are not listed.
-    let rows: Vec<(Uuid, Uuid, Field, Option<Uuid>, String)> = sqlx::query_as(
-        "SELECT m.project_id, m.id, m.field, coalesce(m.server_id, m.domain_id), m.reason
-         FROM completeness_marks m LEFT JOIN servers s ON s.id = m.server_id
-         LEFT JOIN domains d ON d.id = m.domain_id
-         WHERE m.project_id = ANY($1) AND m.field <> 'review' AND s.status IS DISTINCT FROM 'retired'
-           AND d.kind IS DISTINCT FROM 'domain'
-         ORDER BY m.id",
-    )
-    .bind(&ids)
-    .fetch_all(&mut *tx)
-    .await?;
     for (project, id, field, record, reason) in rows {
         // A reason is free text and may mention what only editors know, such as a restricted doc.
         let reason = if user.can_manage_project(project) {
@@ -307,7 +315,6 @@ async fn reports(
             checks.marks.push(CompletenessMark { field, record, reason });
         }
     }
-    tx.commit().await?;
     Ok(projects.into_iter().map(|(id, checks)| (id, checks.report())).collect())
 }
 

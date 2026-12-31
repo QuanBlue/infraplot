@@ -70,6 +70,12 @@ pub struct AuditEntry {
     at: DateTime<Utc>,
     actor_id: Option<Uuid>,
     actor_email: String,
+    #[sqlx(default)]
+    #[ts(optional)]
+    actor_account: Option<String>,
+    #[sqlx(default)]
+    #[ts(optional)]
+    actor_name: Option<String>,
     action: String,
     entity: String,
     entity_id: String,
@@ -139,12 +145,14 @@ async fn list(
     loop {
         let batch = if q.is_empty() { PAGE_SIZE } else { 500.min((SCAN_LIMIT - scanned) as i64) };
         let rows: Vec<AuditEntry> = sqlx::query_as(
-            "SELECT * FROM audit_log WHERE ($1::bigint IS NULL OR id < $1)
+            "SELECT a.*, u.username AS actor_account, u.name AS actor_name
+             FROM audit_log a LEFT JOIN users u ON u.id = a.actor_id
+             WHERE ($1::bigint IS NULL OR a.id < $1)
                 AND ($3::text IS NULL OR entity = $3) AND ($4::text IS NULL OR entity_id = $4)
                 AND ($5::text IS NULL OR action = $5)
                 AND ($6::timestamptz IS NULL OR at >= $6)
                 AND ($7::timestamptz IS NULL OR at < $7)
-             ORDER BY id DESC LIMIT $2",
+             ORDER BY a.id DESC LIMIT $2",
         )
         .bind(before)
         .bind(batch + 1)
@@ -193,7 +201,7 @@ async fn list(
 }
 
 // Keep the browser's accent-insensitive, all-words search across fields.
-fn fold(text: &str) -> String {
+pub(crate) fn fold(text: &str) -> String {
     text.to_lowercase().replace('đ', "d").nfd().filter(|c| !is_combining_mark(*c)).collect()
 }
 
@@ -230,6 +238,12 @@ impl SearchLabels {
         }
         let mut text =
             format!("{} {} {} {}", entry.actor_email, entry.entity, entry.entity_id, entry.action);
+        for actor in
+            [entry.actor_account.as_deref(), entry.actor_name.as_deref()].into_iter().flatten()
+        {
+            text.push(' ');
+            text.push_str(actor);
+        }
         values(&entry.detail, &mut text);
         let add_label = |text: &mut String, labels: &Labels, key: &str| {
             if let Some(label) = labels.get(key) {
@@ -279,7 +293,8 @@ async fn server_changes(
     // Project editors only see changes in projects they maintain. Group editors
     // still need visibility, even when they can edit servers across projects.
     let changes: Vec<Change> = sqlx::query_as(
-        "SELECT a.*, s.project_id FROM audit_log a
+        "SELECT a.*, s.project_id, u.username AS actor_account, u.name AS actor_name
+         FROM audit_log a LEFT JOIN users u ON u.id = a.actor_id
          LEFT JOIN servers s ON s.id::text = a.entity_id
          LEFT JOIN projects p ON p.id = s.project_id
          WHERE a.entity = 'server' AND ($1::text IS NULL OR a.entity_id = $1)
@@ -331,6 +346,10 @@ fn redact_access(user: &User, allowed: bool, detail: &mut Value) {
 
 impl AuditEntry {
     fn decrypt(&mut self, cipher: &crate::crypto::Cipher) -> ApiResult<()> {
+        if let Some(id) = self.actor_id {
+            self.actor_name =
+                cipher.decrypt_opt(&format!("users.name:{id}"), self.actor_name.as_deref())?;
+        }
         self.actor_email = cipher
             .decrypt_text(&format!("audit_log.actor_email:{}", self.id), &self.actor_email)?;
         self.detail =

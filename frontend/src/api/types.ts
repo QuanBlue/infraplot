@@ -30,7 +30,7 @@ export type AssetDetail = { asset: AssetRow, ips: Array<AssignedIp>, assignments
 
 export type AssetInput = { tag: string, type_id: string, model: string, serial: string, status: AssetStatus, location_id: string | null, purchased_on: string | null, price: number | null, currency: string, supplier: string, warranty_until: string | null, note: string, };
 
-export type AssetRow = { id: string, tag: string, type_id: string, type: string, model: string, serial: string, status: AssetStatus, holder_id: string | null, holder: string | null, department: string | null, location_id: string | null, location: string | null, purchased_on: string | null, price: number | null, currency: string, supplier: string, warranty_until: string | null, note: string, version: number, updated_at: string, };
+export type AssetRow = { id: string, tag: string, type_id: string, type: string, model: string, serial: string, status: AssetStatus, holder_id: string | null, holder: string | null, holder_account?: string, department: string | null, location_id: string | null, location: string | null, purchased_on: string | null, price: number | null, currency: string, supplier: string, warranty_until: string | null, note: string, version: number, updated_at: string, };
 
 export type AssetStatus = "in_stock" | "in_use" | "repair" | "lost" | "retired";
 
@@ -45,11 +45,11 @@ export type AssignedIp = { network_id: string, address: string, mac: string, is_
  */
 external_id: string, };
 
-export type Assignment = { contact_id: string, id: string, contact: string, note: string, assigned_by: string, assigned_at: string, confirmed_at: string | null, returned_by: string | null, returned_at: string | null, return_note: string, };
+export type Assignment = { contact_id: string, id: string, contact: string, contact_account?: string, note: string, assigned_by: string, assigned_at: string, confirmed_at: string | null, returned_by: string | null, returned_at: string | null, return_note: string, };
 
 export type Attachment = { id: string, name: string, size: number, category: string, uploaded_by: string, created_at: string, };
 
-export type AuditEntry = { id: number, at: string, actor_id: string | null, actor_email: string, action: string, entity: string, entity_id: string, detail: Record<string, unknown>, };
+export type AuditEntry = { id: number, at: string, actor_id: string | null, actor_email: string, actor_account?: string, actor_name?: string, action: string, entity: string, entity_id: string, detail: Record<string, unknown>, };
 
 export type AuditPage = { entries: Array<AuditEntry>, next: number | null, scan_limited: boolean, 
 /**
@@ -138,7 +138,7 @@ score: number | null, missing: number, };
 
 export type CompletenessTotal = { section: CompletenessSection, passed: number, applicable: number, };
 
-export type Contact = { kind: ContactKind, employee_code?: string, username?: string, name: string, email: string, phone: string, department: string, active: boolean, avatar_version?: number, };
+export type Contact = { kind: ContactKind, employee_code?: string, username?: string, account?: string, name: string, email: string, phone: string, department: string, active: boolean, avatar_version?: number, };
 
 export type ContactKind = "person" | "team";
 
@@ -164,7 +164,7 @@ export type DocStatus = "draft" | "published" | "deprecated";
 
 export type DomainFile = { id: string, domain_id: string, name: string, kind: string, size: number, uploaded_by: string, certificate: Certificate | null, created_at: string, };
 
-export type DomainInput = { kind: DomainKind, name: string, project_id: string | null, server_id: string | null, record_type: string, proxied: boolean, zero_trust: boolean, port: number | null, path: string, target: string, provider: string, expires_on: string | null, auto_renew: boolean, cost: number | null, currency: string, note: string, };
+export type DomainInput = { kind: DomainKind, name: string, project_id: string | null, server_id: string | null, record_type: string, proxied: boolean, zero_trust: boolean, protocol?: Scheme | null, port: number | null, path: string, target: string, provider: string, expires_on: string | null, auto_renew: boolean, cost: number | null, currency: string, note: string, };
 
 export type DomainKind = "domain" | "ssl" | "license";
 
@@ -176,7 +176,7 @@ uptime?: number | null, live_until?: string | null, file_until?: string | null,
 /**
  * Which certificate counts (`live`, `file`, or `stale` for an old live reading) and its last day.
  */
-cert_source?: string | null, cert_until?: string | null, version: number, created_at: string, updated_at: string, };
+cert_source?: string | null, cert_until?: string | null, version: number, created_at: string, updated_at: string, protocol: Scheme, };
 
 export type Environment = "production" | "staging" | "development" | "test" | "dr";
 
@@ -232,7 +232,7 @@ saved: boolean, };
 
 export type InternetLink = { name: string, provider: string, public_ips: string, bandwidth: string, note: string, };
 
-export type InventoryItem = { holder_id: string | null, asset_id: string, tag: string, type: string, model: string, holder: string | null, location: string | null, result: CheckResult, note: string, checked_by: string | null, };
+export type InventoryItem = { holder_id: string | null, asset_id: string, tag: string, type: string, model: string, holder: string | null, holder_account?: string, location: string | null, result: CheckResult, note: string, checked_by: string | null, };
 
 export type InventorySummary = { id: string, name: string, created_by: string, created_at: string, closed_at: string | null, total: number, checked: number, problems: number, };
 
@@ -240,7 +240,7 @@ export type IpRow = { id: string, network_id: string, network: string, address: 
 /**
  * `server`, `asset`, `contact` or `reserved`.
  */
-used_by: string, server_id: string | null, server: string | null, project: string | null, asset_id: string | null, asset: string | null, contact_id: string | null, contact: string | null, contact_code: string | null, contact_department: string | null, contact_active: boolean | null, mac: string, is_primary: boolean, note: string, prefix: string | null, };
+used_by: string, server_id: string | null, server: string | null, project: string | null, asset_id: string | null, asset: string | null, contact_id: string | null, contact: string | null, contact_account?: string, contact_code: string | null, contact_department: string | null, contact_active: boolean | null, mac: string, is_primary: boolean, note: string, prefix: string | null, };
 
 export type ItemCheck = { result: CheckResult, note: string, };
 
@@ -337,7 +337,7 @@ export type Permission = "projects.view" | "projects.edit" | "servers.edit" | "m
 /**
  * Minimal list used to pick project members.
  */
-export type Person = { id: string, name: string, email: string, };
+export type Person = { id: string, username?: string, name: string, email: string, };
 
 export type Port = { port: number, protocol: Protocol, service: string, 
 /**
@@ -347,7 +347,7 @@ allowed_from: string, };
 
 export type Prefix = { network_id: string, project_id: string | null, cidr: string, vlan: number | null, gateway: string | null, note: string, };
 
-export type Profile = { user_id: string | null, username: string | null, name: string, email: string, role: Role | null, active: boolean, avatar_version: number, contact_id: string | null, contact_avatar_version: number, contact_kind: ContactKind | null, department: string, phone: string, employee_code: string, project_role: ProjectRole | null, can_view_assets: boolean, projects: Array<ProfileProject>, servers: Array<ProfileServer>, assets: Array<ProfileAsset>, };
+export type Profile = { user_id: string | null, username: string | null, account?: string, name: string, email: string, role: Role | null, active: boolean, avatar_version: number, contact_id: string | null, contact_avatar_version: number, contact_kind: ContactKind | null, department: string, phone: string, employee_code: string, project_role: ProjectRole | null, can_view_assets: boolean, projects: Array<ProfileProject>, servers: Array<ProfileServer>, assets: Array<ProfileAsset>, };
 
 export type ProfileAsset = { id: string, tag: string, asset_type: string, model: string, serial: string, status: AssetStatus, };
 
@@ -381,7 +381,7 @@ export type ProjectLink = { kind: string, label: string, url: string, };
 
 export type ProjectList = { project_ids: Array<string>, };
 
-export type ProjectMember = { id: string, name: string, email: string, role: ProjectRole, };
+export type ProjectMember = { id: string, username?: string, name: string, email: string, role: ProjectRole, };
 
 export type ProjectMemberList = { members: Array<MemberEntry>, };
 
@@ -389,7 +389,7 @@ export type ProjectPeering = { id: string, project_id: string, name: string, kin
 
 export type ProjectRole = "owner" | "infra_bo" | "app_bo" | "member";
 
-export type ProjectRow = { owner: string | null, bo: string | null, pm: string | null, app_bo: string | null, deploy_dev: string | null, project_dev: string | null, servers: number, domains: number, maps: number, id: string, code: string, name: string, category: string, summary: string, description: string, icon_name: string | null, icon_color: string | null, icon_data: string | null, links: Array<ProjectLink>, archived: boolean, 
+export type ProjectRow = { owner: string | null, bo: string | null, pm: string | null, app_bo: string | null, deploy_dev: string | null, project_dev: string | null, owner_account?: string, bo_account?: string, pm_account?: string, app_bo_account?: string, deploy_dev_account?: string, project_dev_account?: string, servers: number, domains: number, maps: number, id: string, code: string, name: string, category: string, summary: string, description: string, icon_name: string | null, icon_color: string | null, icon_data: string | null, links: Array<ProjectLink>, archived: boolean, 
 /**
  * Suggested owner, PM, infra BO, application BO, deployment dev, and project dev contacts.
  */
@@ -495,7 +495,7 @@ elastic_ip_id: string, vpc_id: string | null, security_group_ids: Array<string>,
 /**
  * A server with every name resolved, as in the `server_rows` view.
  */
-export type ServerRow = { id: string, name: string, vmid: string, source_id: string, source: string, project_id: string, project: string, project_name: string, owner_id: string | null, owner: string, bo_id: string | null, bo: string, role_id: string, role: string, location_id: string | null, location: string | null, environment: Environment, status: ServerStatus, primary_ip: string | null, ips: string, ports: string, os: string, services: string, cpu: number | null, ram_gb: number | null, disk_gb: number | null, bandwidth: string, bandwidth_mbps?: number | null, zone: string, gpu: number | null, gpu_ram_gb: number | null, vip_ip: string, elastic_ip: string, elastic_ip_id: string, vpc_id: string | null, vpc_name: string | null, security_group_ids: Array<string>, server_group_id: string | null, server_group_name: string | null, server_group_icon: string | null, access: string, note: string, reviewed_at: string, review_months: number, review_due: string, created_at: string, version: number, updated_at: string, };
+export type ServerRow = { id: string, name: string, vmid: string, source_id: string, source: string, project_id: string, project: string, project_name: string, owner_id: string | null, owner: string, owner_account?: string, bo_id: string | null, bo: string, bo_account?: string, role_id: string, role: string, location_id: string | null, location: string | null, environment: Environment, status: ServerStatus, primary_ip: string | null, ips: string, ports: string, os: string, services: string, cpu: number | null, ram_gb: number | null, disk_gb: number | null, bandwidth: string, bandwidth_mbps?: number | null, zone: string, gpu: number | null, gpu_ram_gb: number | null, vip_ip: string, elastic_ip: string, elastic_ip_id: string, vpc_id: string | null, vpc_name: string | null, security_group_ids: Array<string>, server_group_id: string | null, server_group_name: string | null, server_group_icon: string | null, access: string, note: string, reviewed_at: string, review_months: number, review_due: string, created_at: string, version: number, updated_at: string, };
 
 export type ServerService = { id?: string, name: string, kind: ServerServiceKind, version: string, port: string, status: ServerServiceStatus, config_path: string, note: string, };
 
@@ -553,7 +553,7 @@ export type SignInMode = "basic" | "form";
 
 export type SubnetInput = { vpc_id: string, name: string, external_id: string, cidr: string, note: string, };
 
-export type TrashedProjectRow = { owner: string | null, bo: string | null, pm: string | null, app_bo: string | null, deploy_dev: string | null, project_dev: string | null, servers: number, domains: number, maps: number, deleted_at: string, purge_at: string, deleted_by: string | null, deleted_by_name: string | null, deleted_by_email: string | null, id: string, code: string, name: string, category: string, summary: string, description: string, icon_name: string | null, icon_color: string | null, icon_data: string | null, links: Array<ProjectLink>, archived: boolean, 
+export type TrashedProjectRow = { owner: string | null, bo: string | null, pm: string | null, app_bo: string | null, deploy_dev: string | null, project_dev: string | null, owner_account?: string, bo_account?: string, pm_account?: string, app_bo_account?: string, deploy_dev_account?: string, project_dev_account?: string, servers: number, domains: number, maps: number, deleted_at: string, purge_at: string, deleted_by: string | null, deleted_by_name: string | null, deleted_by_account?: string, deleted_by_email: string | null, id: string, code: string, name: string, category: string, summary: string, description: string, icon_name: string | null, icon_color: string | null, icon_data: string | null, links: Array<ProjectLink>, archived: boolean, 
 /**
  * Suggested owner, PM, infra BO, application BO, deployment dev, and project dev contacts.
  */
@@ -605,7 +605,7 @@ export type VulnImportQuery = { project_id: string, filename?: string, format?: 
 
 export type VulnImportSummary = { created: number, skipped: number, updated: number, reopened: number, };
 
-export type VulnerabilityActivity = { id: string, vulnerability_id: string, kind: string, actor_id: string | null, actor_name: string, body: string, meta: Record<string, unknown>, created_at: string, };
+export type VulnerabilityActivity = { id: string, vulnerability_id: string, kind: string, actor_id: string | null, actor_name: string, actor_account?: string, body: string, meta: Record<string, unknown>, created_at: string, };
 
 export type VulnerabilityAssetInput = { server_id?: string | null, domain_id?: string | null, cloud_service_id?: string | null, ip_address_id?: string | null, };
 
@@ -621,7 +621,7 @@ export type VulnerabilityChanges = { title?: string, severity?: string, cvss_sco
 
 export type VulnerabilityComment = { body: string, };
 
-export type VulnerabilityDetail = { assets: Array<VulnerabilityAssetLink>, watchers: Array<VulnerabilityWatcher>, activities: Array<VulnerabilityActivity>, id: string, seq: number, code: string, project_id: string, project: string, project_name: string, status: VulnerabilityStatus, assignee_user_name: string | null, assignee_contact_name: string | null, reporter_user_id: string | null, reporter_name: string | null, accepted_until: string | null, fixed_at: string | null, verified_at: string | null, verified_by: string | null, verified_by_name: string | null, version: number, created_at: string, updated_at: string, asset_count: number, comment_count: number, attachment_count: number, is_assigned_to_me: boolean, can_edit: boolean, can_verify: boolean, can_transition_fix: boolean, title: string, severity: string, cvss_score: number | null, cvss_vector: string, cve: string, cwe: string, owasp: string, rule_id: string, source: string, assessment: string, affected_target: string, description: string, poc: string, impact: string, remediation: string, assignee_user_id: string | null, assignee_contact_id: string | null, due_date: string | null, };
+export type VulnerabilityDetail = { assets: Array<VulnerabilityAssetLink>, watchers: Array<VulnerabilityWatcher>, activities: Array<VulnerabilityActivity>, id: string, seq: number, code: string, project_id: string, project: string, project_name: string, status: VulnerabilityStatus, assignee_user_name: string | null, assignee_contact_name: string | null, assignee_account?: string, reporter_user_id: string | null, reporter_name: string | null, reporter_account?: string, accepted_until: string | null, fixed_at: string | null, verified_at: string | null, verified_by: string | null, verified_by_name: string | null, verified_by_account?: string, version: number, created_at: string, updated_at: string, asset_count: number, comment_count: number, attachment_count: number, is_assigned_to_me: boolean, can_edit: boolean, can_verify: boolean, can_transition_fix: boolean, title: string, severity: string, cvss_score: number | null, cvss_vector: string, cve: string, cwe: string, owasp: string, rule_id: string, source: string, assessment: string, affected_target: string, description: string, poc: string, impact: string, remediation: string, assignee_user_id: string | null, assignee_contact_id: string | null, due_date: string | null, };
 
 export type VulnerabilityFields = { title: string, severity: string, cvss_score: number | null, cvss_vector: string, cve: string, cwe: string, owasp: string, rule_id: string, source: string, assessment: string, affected_target: string, description: string, poc: string, impact: string, remediation: string, assignee_user_id: string | null, assignee_contact_id: string | null, due_date: string | null, };
 
@@ -631,7 +631,7 @@ export type VulnerabilityPatch = { version: number, assets?: Array<Vulnerability
 
 export type VulnerabilityQuery = { project_id?: string, severity?: string, status?: VulnerabilityStatus, mine?: boolean, overdue?: boolean, assessment?: string, source?: string, q?: string, format?: FileFormat, };
 
-export type VulnerabilityRow = { id: string, seq: number, code: string, project_id: string, project: string, project_name: string, status: VulnerabilityStatus, assignee_user_name: string | null, assignee_contact_name: string | null, reporter_user_id: string | null, reporter_name: string | null, accepted_until: string | null, fixed_at: string | null, verified_at: string | null, verified_by: string | null, verified_by_name: string | null, version: number, created_at: string, updated_at: string, asset_count: number, comment_count: number, attachment_count: number, is_assigned_to_me: boolean, can_edit: boolean, can_verify: boolean, can_transition_fix: boolean, title: string, severity: string, cvss_score: number | null, cvss_vector: string, cve: string, cwe: string, owasp: string, rule_id: string, source: string, assessment: string, affected_target: string, description: string, poc: string, impact: string, remediation: string, assignee_user_id: string | null, assignee_contact_id: string | null, due_date: string | null, };
+export type VulnerabilityRow = { id: string, seq: number, code: string, project_id: string, project: string, project_name: string, status: VulnerabilityStatus, assignee_user_name: string | null, assignee_contact_name: string | null, assignee_account?: string, reporter_user_id: string | null, reporter_name: string | null, reporter_account?: string, accepted_until: string | null, fixed_at: string | null, verified_at: string | null, verified_by: string | null, verified_by_name: string | null, verified_by_account?: string, version: number, created_at: string, updated_at: string, asset_count: number, comment_count: number, attachment_count: number, is_assigned_to_me: boolean, can_edit: boolean, can_verify: boolean, can_transition_fix: boolean, title: string, severity: string, cvss_score: number | null, cvss_vector: string, cve: string, cwe: string, owasp: string, rule_id: string, source: string, assessment: string, affected_target: string, description: string, poc: string, impact: string, remediation: string, assignee_user_id: string | null, assignee_contact_id: string | null, due_date: string | null, };
 
 export type VulnerabilitySlaSettings = { critical_days: number, high_days: number, medium_days: number, low_days: number, info_days: number, warn_days: number, };
 
@@ -641,7 +641,7 @@ export type VulnerabilityTransition = { status: VulnerabilityStatus, note?: stri
 
 export type VulnerabilityVersion = { version?: number, };
 
-export type VulnerabilityWatcher = { id: string, name: string, user_id?: string | null, contact_id?: string | null, };
+export type VulnerabilityWatcher = { id: string, account?: string, name: string, user_id?: string | null, contact_id?: string | null, };
 
 export type VulnerabilityWatcherInput = { user_id?: string | null, contact_id?: string | null, };
 

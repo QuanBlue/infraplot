@@ -224,13 +224,22 @@ pub struct VulnerabilityRow {
     pub status: VulnerabilityStatus,
     pub assignee_user_name: Option<String>,
     pub assignee_contact_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub assignee_account: Option<String>,
     pub reporter_user_id: Option<Uuid>,
     pub reporter_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reporter_account: Option<String>,
     pub accepted_until: Option<NaiveDate>,
     pub fixed_at: Option<DateTime<Utc>>,
     pub verified_at: Option<DateTime<Utc>>,
     pub verified_by: Option<Uuid>,
     pub verified_by_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub verified_by_account: Option<String>,
     pub version: i32,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -275,7 +284,9 @@ pub(crate) async fn user_contact_ids(
             .fetch_all(db)
             .await?;
     for (id, email) in matches {
-        let email = cipher.decrypt_text(&format!("contacts.email:{id}"), &email)?;
+        let email = cipher.decrypt_text(&format!("contacts.email:{id}"), &email).inspect_err(|_| {
+            tracing::error!(table = "contacts", record_id = %id, "cannot decrypt contact for assignment lookup");
+        })?;
         if email.to_lowercase() == user.email.to_lowercase() {
             ids.push(id);
         }
@@ -305,15 +316,36 @@ async fn visible_rows(
          ORDER BY v.created_at DESC, v.seq DESC")
         .bind(user.id).bind(&contacts).bind(user.can_view_all_vulnerabilities())
         .bind(id).bind(f.project_id).bind(&f.severity).bind(f.status).bind(&f.source)
-        .bind(f.mine.unwrap_or(false)).bind(f.overdue.unwrap_or(false)).fetch_all(db).await?;
+        .bind(f.mine.unwrap_or(false)).bind(f.overdue.unwrap_or(false)).fetch_all(&mut *db).await?;
     let mut rows: Vec<VulnerabilityRow> = cipher.decode_all("vulnerabilities", raw)?;
-    let q = f.q.as_deref().unwrap_or_default().trim().to_lowercase();
+    let contact_accounts = crate::directory::contact_accounts(
+        db,
+        cipher,
+        rows.iter().filter_map(|row| row.fields.assignee_contact_id).collect(),
+    )
+    .await?;
+    let user_accounts = crate::directory::user_accounts(
+        db,
+        rows.iter()
+            .flat_map(|row| [row.fields.assignee_user_id, row.reporter_user_id, row.verified_by])
+            .flatten()
+            .collect(),
+    )
+    .await?;
+    let q = crate::audit::fold(f.q.as_deref().unwrap_or_default().trim());
     rows.retain_mut(|r| {
         r.code = format!("{}-V-{:03}", r.project, r.seq);
         r.can_edit = user.can_manage_project_vulnerabilities(r.project_id);
         r.can_verify = r.can_edit;
         r.can_transition_fix = r.can_edit || (r.is_assigned_to_me && r.status.active());
         let data = &r.fields;
+        r.assignee_account = data
+            .assignee_user_id
+            .and_then(|id| user_accounts.get(&id))
+            .or_else(|| data.assignee_contact_id.and_then(|id| contact_accounts.get(&id)))
+            .cloned();
+        r.reporter_account = r.reporter_user_id.and_then(|id| user_accounts.get(&id)).cloned();
+        r.verified_by_account = r.verified_by.and_then(|id| user_accounts.get(&id)).cloned();
         if let Some(a) = &f.assessment
             && data.assessment.to_lowercase() != a.trim().to_lowercase()
         {
@@ -337,9 +369,10 @@ async fn visible_rows(
                 &data.remediation,
                 r.assignee_user_name.as_deref().unwrap_or_default(),
                 r.assignee_contact_name.as_deref().unwrap_or_default(),
+                r.assignee_account.as_deref().unwrap_or_default(),
             ]
             .iter()
-            .any(|value: &&str| value.to_lowercase().contains(&q))
+            .any(|value: &&str| crate::audit::fold(value).contains(&q))
     });
     Ok(rows)
 }
@@ -427,6 +460,8 @@ pub struct VulnerabilityWatcher {
     pub id: Uuid,
     #[serde(flatten)]
     pub watcher: VulnerabilityWatcherInput,
+    #[ts(optional)]
+    pub account: Option<String>,
     pub name: String,
 }
 
@@ -438,6 +473,9 @@ pub struct VulnerabilityActivity {
     pub kind: String,
     pub actor_id: Option<Uuid>,
     pub actor_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub actor_account: Option<String>,
     pub body: String,
     #[ts(type = "Record<string, unknown>")]
     pub meta: Value,
@@ -501,6 +539,28 @@ async fn detail(
     .bind(id)
     .fetch_all(&mut *tx)
     .await?;
+    let contact_accounts = crate::directory::contact_accounts(
+        &mut tx,
+        &state.cipher,
+        people.iter().filter_map(|(_, _, contact_id, _)| *contact_id).collect(),
+    )
+    .await?;
+    let activities_raw = sqlx::query_scalar("SELECT to_jsonb(a) FROM vulnerability_activities a WHERE vulnerability_id=$1 ORDER BY created_at,id")
+        .bind(id).fetch_all(&mut *tx).await?;
+    let mut activities: Vec<VulnerabilityActivity> =
+        state.cipher.decode_all("vulnerability_activities", activities_raw)?;
+    let user_accounts = crate::directory::user_accounts(
+        &mut tx,
+        people
+            .iter()
+            .filter_map(|(_, user_id, _, _)| *user_id)
+            .chain(activities.iter().filter_map(|event| event.actor_id))
+            .collect(),
+    )
+    .await?;
+    for event in &mut activities {
+        event.actor_account = event.actor_id.and_then(|id| user_accounts.get(&id)).cloned();
+    }
     for (id, user_id, contact_id, name) in people {
         let watcher = VulnerabilityWatcherInput { user_id, contact_id };
         let name: String = name;
@@ -512,13 +572,14 @@ async fn detail(
         watchers.push(VulnerabilityWatcher {
             id,
             watcher,
+            account: user_id
+                .and_then(|id| user_accounts.get(&id))
+                .or_else(|| contact_id.and_then(|id| contact_accounts.get(&id)))
+                .cloned(),
             name: state.cipher.decrypt_text(&ctx, &name)?,
         });
     }
-    let raw = sqlx::query_scalar("SELECT to_jsonb(a) FROM vulnerability_activities a WHERE vulnerability_id=$1 ORDER BY created_at,id")
-        .bind(id).fetch_all(&mut *tx).await?;
     tx.commit().await?;
-    let activities = state.cipher.decode_all("vulnerability_activities", raw)?;
     Ok(Json(VulnerabilityDetail { row, assets, watchers, activities }))
 }
 

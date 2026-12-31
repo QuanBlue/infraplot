@@ -38,6 +38,8 @@ pub enum ApiError {
     /// A rejected value, tied to the form field that caused it.
     #[error("{message}")]
     Invalid { field: &'static str, message: String },
+    #[error("Nhập tên miền hợp lệ (vd: api.company.vn) hoặc URL HTTP/HTTPS.")]
+    InvalidDomain,
     #[error("Dữ liệu gửi lên không hợp lệ.")]
     BadRequest(StatusCode),
     #[error("Hệ thống gặp lỗi. Hãy thử lại sau.")]
@@ -83,6 +85,9 @@ impl IntoResponse for ApiError {
             Self::TooManyRequests => (StatusCode::TOO_MANY_REQUESTS, "too_many_requests", None),
             Self::Invalid { field, .. } => {
                 (StatusCode::UNPROCESSABLE_ENTITY, "invalid", Some(field.to_string()))
+            }
+            Self::InvalidDomain => {
+                (StatusCode::UNPROCESSABLE_ENTITY, "invalid_domain", Some("name".into()))
             }
             Self::BadRequest(status) => (*status, "bad_request", None),
             Self::Internal(error) => {

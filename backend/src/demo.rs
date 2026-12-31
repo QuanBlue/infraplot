@@ -248,6 +248,7 @@ pub async fn load(cipher: &Cipher, db: &PgPool) -> ApiResult<()> {
         ("Ngô Thanh Tùng", "tung.ngo@example.com", "Hành chính", true),
     ] {
         let contact = json!(Contact {
+            account: None,
             kind: ContactKind::Person,
             employee_code: format!("NV-{:03}", contacts.len() + 1),
             username: email.split('@').next().unwrap_or("").to_lowercase(),

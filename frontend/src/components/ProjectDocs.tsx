@@ -23,6 +23,7 @@ import { ago, dateTime, fileSize, matches } from "../lib/format";
 import { useT } from "../lib/i18n";
 import { MarkdownView, diffLines, sanitizeWikiHtml } from "../lib/markdown";
 import { useMe } from "../me";
+import { Dropdown } from "./Dropdown";
 import { Icon } from "./Icon";
 import { Skeleton } from "./Skeleton";
 import { toast } from "./toast";
@@ -658,7 +659,7 @@ export function ProjectDocs({ project }: { project: Project }) {
 
       {/* Inline PDF / Image Preview Dialog */}
       {previewFile && (
-        <Dialog title={previewFile.name} onClose={() => setPreviewFile(null)} className="!max-w-[960px]">
+        <Dialog title={previewFile.name} onClose={() => setPreviewFile(null)} className="!w-[960px]">
           <div className="flex flex-col gap-3">
             <div className="flex items-center justify-between text-[12px] text-muted">
               <span>
@@ -979,7 +980,9 @@ function DocEditorDialog({
   const [content, setContent] = useState(initialDoc?.content ?? "");
   const [summary, setSummary] = useState("");
   const [initialFile, setInitialFile] = useState<File | null>(null);
-  const [viewMode, setViewMode] = useState<"write" | "split" | "preview">("split");
+  const [viewMode, setViewMode] = useState<"write" | "split" | "preview">(kind === "file" ? "write" : "split");
+  const [customCategory, setCustomCategory] = useState(false);
+  const [dragging, setDragging] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -1001,14 +1004,24 @@ function DocEditorDialog({
     });
   };
 
+  const needsFile = !isEdit && kind === "file";
+  const pickFile = (file: File | null | undefined) => {
+    if (!file) return;
+    // Dropped files skip the picker's own filter.
+    const problem = !ACCEPTED_FILE_EXTENSIONS.split(",").some((extension) => file.name.toLowerCase().endsWith(extension))
+      ? t("Loại tệp này không được hỗ trợ.", "This file type is not supported.")
+      : file.size > MAX_FILE_BYTES ? t("Tệp vượt quá giới hạn 25 MB.", "File exceeds the 25 MB limit.") : "";
+    setError(problem ? new Error(problem) : null);
+    if (problem) return;
+    setInitialFile(file);
+    if (!title.trim()) setTitle(file.name.replace(/\.[^.]+$/, ""));
+  };
+  const categoryOptions = [...new Set([...DOC_CATEGORIES.map((c) => c.key as string), ...categories, ...(customCategory ? [] : [category])])].filter(Boolean);
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isEdit && kind === "file" && !initialFile) {
-      setError({ message: t("Vui lòng chọn tệp để tải lên.", "Please choose a file to upload.") });
-      return;
-    }
-    if (initialFile && initialFile.size > MAX_FILE_BYTES) {
-      setError({ message: t("Tệp vượt quá giới hạn 25 MB.", "File exceeds the 25 MB limit.") });
+    if (needsFile && !initialFile) {
+      setError(new Error(t("Vui lòng chọn tệp để tải lên.", "Please choose a file to upload.")));
       return;
     }
     setSaving(true);
@@ -1047,7 +1060,13 @@ function DocEditorDialog({
           summary: summary.trim() || t("Tạo mới tài liệu", "Initial version"),
         });
         if (initialFile) {
-          await upload(`/docs/${created.doc.id}/files?name=${encodeURIComponent(initialFile.name)}`, initialFile);
+          try {
+            await upload(`/docs/${created.doc.id}/files?name=${encodeURIComponent(initialFile.name)}`, initialFile);
+          } catch (failure) {
+            // Without its file the document is empty, and trying again would add a second one.
+            await api("DELETE", `/docs/${created.doc.id}`).catch(() => undefined);
+            throw failure;
+          }
         }
         toast(t("Đã tạo tài liệu vận hành", "Operational doc created"));
         onSaved(created.doc.id);
@@ -1073,190 +1092,209 @@ function DocEditorDialog({
             : t("Tạo tài liệu vận hành mới", "New operational document")
       }
       onClose={onClose}
-      className="!max-w-[960px]"
+      className="!w-[1080px]"
     >
-      <form className="flex flex-col gap-3.5" onSubmit={(e) => void submit(e)}>
+      <form className="flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
         <ErrorMessage error={error} />
 
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="form-field sm:col-span-2">
-            <label htmlFor="doc-title">
-              {t("Tiêu đề", "Title")} <span className="text-error">*</span>
-            </label>
-            <input
-              id="doc-title"
-              className="input"
-              required
-              maxLength={200}
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder={t("vd: Quy trình failover PostgreSQL Production", "e.g. Production PostgreSQL failover runbook")}
-            />
-          </div>
-
-          <div className="form-field">
-            <label htmlFor="doc-category">{t("Phân loại (chọn hoặc tự nhập)", "Category (preset or custom)")}</label>
-            <input
-              id="doc-category"
-              className="input"
-              list="doc-category-presets"
-              value={category}
-              onChange={(e) => setCategory(e.target.value)}
-              maxLength={60}
-            />
-            <datalist id="doc-category-presets">
-              {categories.map((cat) => (
-                <option key={cat} value={cat}>
-                  {docCategoryLabel(cat, t)}
-                </option>
-              ))}
-            </datalist>
-          </div>
-
-          <div className="form-field">
-            <label htmlFor="doc-status">{t("Trạng thái", "Status")}</label>
-            <select
-              id="doc-status"
-              className="input"
-              value={status}
-              onChange={(e) => setStatus(e.target.value as DocStatus)}
-            >
-              <option value="published">{t("Chính thức (Published)", "Published")}</option>
-              <option value="draft">{t("Nháp (Draft)", "Draft")}</option>
-              <option value="deprecated">{t("Lỗi thời (Deprecated)", "Deprecated")}</option>
-            </select>
-          </div>
-
-          <div className="form-field">
-            <label htmlFor="doc-tags">{t("Tags (ngăn cách bằng dấu phẩy)", "Tags (comma-separated)")}</label>
-            <input
-              id="doc-tags"
-              className="input"
-              value={tagsText}
-              onChange={(e) => setTagsText(e.target.value)}
-              placeholder="postgres, failover, dr"
-            />
-          </div>
-
-          <div className="form-field">
-            <label htmlFor="doc-summary">{t("Ghi chú phiên bản", "Revision summary")}</label>
-            <input
-              id="doc-summary"
-              className="input"
-              value={summary}
-              onChange={(e) => setSummary(e.target.value)}
-              maxLength={300}
-              placeholder={isEdit ? t("vd: Cập nhật bước kiểm tra replica", "e.g. Updated replica verification step") : t("Khởi tạo tài liệu", "Initial draft")}
-            />
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-4">
-          <label className="inline-flex cursor-pointer items-center gap-2 text-[13px]">
-            <input type="checkbox" className="checkbox" checked={pinned} onChange={(e) => setPinned(e.target.checked)} />
-            <span>{t("Ghim lên đầu danh sách & Tổng quan dự án", "Pin to top & Project Overview")}</span>
-          </label>
-
-          <label className="inline-flex cursor-pointer items-center gap-2 text-[13px]">
-            <input type="checkbox" className="checkbox" checked={restricted} onChange={(e) => setRestricted(e.target.checked)} />
-            <span className="inline-flex items-center gap-1 font-medium text-warn">
-              <Icon name="lock" size={13} />
-              {t("Hạn chế: chỉ Admin, Owner, BO được xem", "Restricted: Admin, Owner, BO only")}
-            </span>
-          </label>
-        </div>
-
-        {!isEdit && kind === "file" && (
-          <div className="form-field rounded-lg border border-dashed border-border bg-subtle/40 p-3">
-            <label htmlFor="doc-initial-file">
-              {t("Chọn tệp tải lên (tối đa 25 MB)", "Select file to upload (max 25 MB)")} <span className="text-error">*</span>
-            </label>
-            <input
-              id="doc-initial-file"
-              type="file"
-              accept={ACCEPTED_FILE_EXTENSIONS}
-              required
-              onChange={(e) => {
-                const file = e.target.files?.[0] ?? null;
-                setInitialFile(file);
-                if (file && !title.trim()) {
-                  setTitle(file.name.replace(/\.[^.]+$/, ""));
-                }
-              }}
-            />
-            {initialFile && (
-              <span className="text-[12px] text-muted">
-                {initialFile.name} · {fileSize(initialFile.size)}
-              </span>
+        <div className="grid gap-x-6 gap-y-4 md:grid-cols-[minmax(0,1fr)_272px]">
+          <div className="flex min-w-0 flex-col gap-4">
+            {needsFile && (
+              <label
+                onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+                onDragLeave={() => setDragging(false)}
+                onDrop={(e) => { e.preventDefault(); setDragging(false); pickFile(e.dataTransfer.files[0]); }}
+                className={`flex cursor-pointer items-center gap-3.5 rounded-lg border border-dashed p-4 transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent ${
+                  dragging ? "border-accent bg-accent/8" : initialFile ? "border-ok/50 bg-ok/8" : "border-border-strong bg-subtle/40 hover:bg-subtle"
+                }`}
+              >
+                <input
+                  id="doc-initial-file"
+                  type="file"
+                  className="sr-only"
+                  aria-label={t("Tệp tải lên", "File to upload")}
+                  accept={ACCEPTED_FILE_EXTENSIONS}
+                  onChange={(e) => { pickFile(e.target.files?.[0]); e.target.value = ""; }}
+                />
+                <span className="grid size-10 flex-none place-items-center rounded-lg border border-border bg-surface text-accent">
+                  <Icon name={initialFile ? "circleCheck" : "upload"} size={18} />
+                </span>
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <b className="font-semibold [overflow-wrap:anywhere]">{initialFile?.name ?? t("Kéo tệp vào đây hoặc bấm để chọn", "Drop a file here or click to choose")}</b>
+                  <small className="text-[12px] text-muted">{initialFile ? fileSize(initialFile.size) : t("PDF, Office, ảnh, văn bản hoặc tệp cấu hình, tối đa 25 MB", "PDF, Office, image, text or config file, up to 25 MB")}</small>
+                </span>
+                {initialFile && <span className="flex-none text-[12.5px] font-medium text-accent">{t("Đổi tệp", "Replace")}</span>}
+              </label>
             )}
-          </div>
-        )}
 
-        {/* Markdown Editor with Toolbar & Live Preview */}
-        <div className="flex flex-col gap-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1">
-              <span className="mr-1 text-[12px] font-medium text-muted">
-                {kind === "file" ? t("Mô tả / Ghi chú (Markdown)", "Description / Notes (Markdown)") : t("Nội dung Markdown", "Markdown content")}
-              </span>
-              <Button type="button" small variant="quiet" onClick={() => insertSnippet("\n## Tiêu đề mục\n")}>H2</Button>
-              <Button type="button" small variant="quiet" onClick={() => insertSnippet("**in đậm**")}>B</Button>
-              <Button type="button" small variant="quiet" onClick={() => insertSnippet("\n```bash\n# Lệnh kiểm tra\n```\n")}>Code</Button>
-              <Button type="button" small variant="quiet" onClick={() => insertSnippet("\n- [ ] Bước 1\n- [ ] Bước 2\n")}>Checklist</Button>
-              <Button type="button" small variant="quiet" onClick={() => insertSnippet("\n| Thành phần | Giá trị |\n| --- | --- |\n| Service | |\n")}>Table</Button>
-              <Button type="button" small variant="quiet" onClick={() => insertSnippet("\n> Lưu ý quan trọng trước khi thực hiện.\n")}>Callout</Button>
-            </div>
-            <div className="inline-flex rounded-md border border-border bg-subtle p-0.5 text-[11.5px]">
-              {(
-                [
-                  ["write", t("Viết", "Write")],
-                  ["split", t("Chia đôi", "Split")],
-                  ["preview", t("Xem trước", "Preview")],
-                ] as const
-              ).map(([m, label]) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => setViewMode(m)}
-                  className={`cursor-pointer rounded border-0 px-2 py-0.5 font-medium ${
-                    viewMode === m ? "bg-surface text-text shadow-xs" : "bg-transparent text-muted hover:text-text"
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className={`grid gap-3 ${viewMode === "split" ? "grid-cols-1 md:grid-cols-2" : "grid-cols-1"}`}>
-            {viewMode !== "preview" && (
-              <textarea
-                ref={textareaRef}
-                className="input mono min-h-[280px] resize-y !text-[12.5px] leading-relaxed"
-                value={content}
-                onChange={(e) => setContent(e.target.value)}
-                placeholder={t("# Quy trình vận hành\n\n## 1. Kiểm tra trước khi thực hiện\n- [ ] Kiểm tra backup gần nhất", "# Operational Runbook\n\n## 1. Pre-checks\n- [ ] Verify latest backup")}
+            <div className="form-field">
+              <label htmlFor="doc-title">
+                {t("Tiêu đề", "Title")} <span className="text-error">*</span>
+              </label>
+              <input
+                id="doc-title"
+                className="input"
+                required
+                maxLength={200}
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder={t("vd: Quy trình failover PostgreSQL Production", "e.g. Production PostgreSQL failover runbook")}
               />
-            )}
-            {viewMode !== "write" && (
-              <div className="min-h-[280px] max-h-[420px] overflow-y-auto rounded-lg border border-border bg-subtle/30 p-3.5">
-                {content.trim() ? (
-                  <MarkdownView content={content} />
-                ) : (
-                  <p className="text-[12.5px] italic text-muted">{t("Xem trước nội dung Markdown…", "Markdown preview…")}</p>
-                )}
+            </div>
+
+            <div className="form-field">
+              <label htmlFor="doc-content">{kind === "file" ? t("Mô tả (không bắt buộc)", "Description (optional)") : t("Nội dung", "Content")}</label>
+              <div className="overflow-hidden rounded-lg border border-border-strong bg-surface focus-within:border-accent">
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-border bg-subtle/60 px-2 py-1.5">
+                  <div className="flex flex-wrap items-center">
+                    {viewMode !== "preview" && ([
+                      ["H2", t("\n## Tiêu đề mục\n", "\n## Section title\n")],
+                      ["B", t("**in đậm**", "**bold**")],
+                      ["Code", t("\n```bash\n# Lệnh kiểm tra\n```\n", "\n```bash\n# Check command\n```\n")],
+                      ["Checklist", t("\n- [ ] Bước 1\n- [ ] Bước 2\n", "\n- [ ] Step 1\n- [ ] Step 2\n")],
+                      ["Table", t("\n| Thành phần | Giá trị |\n| --- | --- |\n| Service | |\n", "\n| Component | Value |\n| --- | --- |\n| Service | |\n")],
+                      ["Callout", t("\n> Lưu ý quan trọng trước khi thực hiện.\n", "\n> Important note before you start.\n")],
+                    ] as const).map(([label, snippet]) => (
+                      <Button key={label} type="button" small variant="quiet" className="!px-2" onClick={() => insertSnippet(snippet)}>{label}</Button>
+                    ))}
+                  </div>
+                  <div className="inline-flex rounded-md border border-border bg-subtle p-0.5 text-[12px]">
+                    {([
+                      ["write", t("Viết", "Write")],
+                      ["split", t("Chia đôi", "Split")],
+                      ["preview", t("Xem trước", "Preview")],
+                    ] as const).map(([m, label]) => (
+                      <button
+                        key={m}
+                        type="button"
+                        aria-pressed={viewMode === m}
+                        onClick={() => setViewMode(m)}
+                        className={`cursor-pointer rounded border-0 px-2 py-0.5 font-medium ${
+                          viewMode === m ? "bg-surface text-text shadow-xs" : "bg-transparent text-muted hover:text-text"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className={`grid ${kind === "file" ? "h-[220px]" : "h-[min(420px,50dvh)] min-h-[260px]"} ${viewMode === "split" ? "grid-cols-2 divide-x divide-border" : "grid-cols-1"}`}>
+                  {viewMode !== "preview" && (
+                    <textarea
+                      id="doc-content"
+                      ref={textareaRef}
+                      className="mono size-full min-w-0 resize-none border-0 bg-transparent p-3 text-[12.5px] leading-relaxed outline-none"
+                      value={content}
+                      onChange={(e) => setContent(e.target.value)}
+                      placeholder={kind === "file"
+                        ? t("Tệp này dùng khi nào, cần lưu ý gì… Viết được Markdown.", "When to use this file, what to watch for… Markdown works here.")
+                        : t("# Quy trình vận hành\n\n## 1. Kiểm tra trước khi thực hiện\n- [ ] Kiểm tra backup gần nhất", "# Operational Runbook\n\n## 1. Pre-checks\n- [ ] Verify latest backup")}
+                    />
+                  )}
+                  {viewMode !== "write" && (
+                    <div className="min-w-0 overflow-y-auto bg-subtle/30 p-3">
+                      {content.trim() ? (
+                        <MarkdownView content={content} />
+                      ) : (
+                        <p className="text-[12.5px] text-muted">{t("Bản xem trước hiện ở đây", "The preview appears here")}</p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex min-w-0 flex-col gap-4 md:border-l md:border-border md:pl-6">
+            <div className="form-field">
+              <label htmlFor="doc-category">{t("Phân loại", "Category")}</label>
+              <Dropdown
+                id="doc-category"
+                value={customCategory ? "+" : category}
+                options={[
+                  ...categoryOptions.map((value) => ({ value, label: docCategoryLabel(value, t) })),
+                  { value: "+", label: t("Tự nhập loại khác…", "Enter another…") },
+                ]}
+                onChange={(next) => {
+                  setCustomCategory(next === "+");
+                  setCategory(next === "+" ? "" : next);
+                }}
+              />
+              {customCategory && (
+                <input
+                  className="input"
+                  aria-label={t("Tên loại mới", "New category name")}
+                  placeholder={t("Tên loại mới", "New category name")}
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value)}
+                  maxLength={60}
+                  autoFocus
+                />
+              )}
+            </div>
+
+            <div className="form-field">
+              <label htmlFor="doc-status">{t("Trạng thái", "Status")}</label>
+              <Dropdown
+                id="doc-status"
+                value={status}
+                options={(["published", "draft", "deprecated"] as const).map((value) => ({ value, label: docStatusMeta(value, t)[0] }))}
+                onChange={(next) => setStatus(next as DocStatus)}
+              />
+            </div>
+
+            <div className="form-field">
+              <label htmlFor="doc-tags">Tags</label>
+              <input
+                id="doc-tags"
+                className="input"
+                value={tagsText}
+                onChange={(e) => setTagsText(e.target.value)}
+                placeholder="postgres, failover, dr"
+              />
+              <small className="text-[12px] text-muted">{t("Ngăn cách bằng dấu phẩy", "Separate with commas")}</small>
+            </div>
+
+            {isEdit && (
+              <div className="form-field">
+                <label htmlFor="doc-summary">{t("Ghi chú phiên bản", "Revision summary")}</label>
+                <input
+                  id="doc-summary"
+                  className="input"
+                  value={summary}
+                  onChange={(e) => setSummary(e.target.value)}
+                  maxLength={300}
+                  placeholder={t("vd: Cập nhật bước kiểm tra replica", "e.g. Updated replica verification step")}
+                />
               </div>
             )}
+
+            <div className="flex flex-col gap-3 border-t border-border pt-4 text-[13px]">
+              <label className="flex cursor-pointer items-start gap-2.5">
+                <input type="checkbox" className="checkbox mt-0.5" checked={pinned} onChange={(e) => setPinned(e.target.checked)} />
+                <span className="flex flex-col gap-0.5">
+                  <span className="font-medium">{t("Ghim lên đầu", "Pin to top")}</span>
+                  <small className="text-[12px] text-muted">{t("Hiện cả ở Tổng quan dự án", "Also shown on the project overview")}</small>
+                </span>
+              </label>
+              <label className="flex cursor-pointer items-start gap-2.5">
+                <input type="checkbox" className="checkbox mt-0.5" checked={restricted} onChange={(e) => setRestricted(e.target.checked)} />
+                <span className="flex flex-col gap-0.5">
+                  <span className="inline-flex items-center gap-1.5 font-medium"><Icon name="lock" size={13} />{t("Hạn chế người xem", "Restrict access")}</span>
+                  <small className="text-[12px] text-muted">{t("Chỉ Admin, Owner và BO xem được", "Only Admin, Owner and BO can view")}</small>
+                </span>
+              </label>
+            </div>
           </div>
         </div>
 
-        <div className="flex justify-end gap-2 pt-2">
+        <div className="form-actions flex justify-end gap-2">
           <Button type="button" onClick={onClose}>
             {t("Hủy", "Cancel")}
           </Button>
-          <Button type="submit" variant="primary" disabled={saving || !title.trim()}>
-            <Icon name="save" size={14} />
-            {saving ? t("Đang lưu…", "Saving…") : isEdit ? t("Lưu thay đổi", "Save changes") : t("Tạo tài liệu", "Create document")}
+          <Button type="submit" variant="primary" disabled={saving || !title.trim() || (needsFile && !initialFile)}>
+            <Icon name={needsFile ? "upload" : "save"} size={14} />
+            {saving ? t("Đang lưu…", "Saving…") : isEdit ? t("Lưu thay đổi", "Save changes") : needsFile ? t("Tải lên", "Upload") : t("Tạo tài liệu", "Create document")}
           </Button>
         </div>
       </form>
@@ -1313,7 +1351,7 @@ function RevisionHistoryDialog({
   };
 
   return (
-    <Dialog title={t(`Lịch sử phiên bản — ${doc.title}`, `Revision history — ${doc.title}`)} onClose={onClose} className="!max-w-[960px]">
+    <Dialog title={t(`Lịch sử phiên bản — ${doc.title}`, `Revision history — ${doc.title}`)} onClose={onClose} className="!w-[960px]">
       {confirmation}
       <div className="flex flex-col gap-3">
         <ErrorMessage error={query.error ?? error} />
@@ -1479,7 +1517,7 @@ function WikiHubBindingDialog({
   };
 
   return (
-    <Dialog draft={pinnedPages} title={t("Liên kết WikiHub Space cho dự án", "Link WikiHub Space to project")} onClose={onClose} className="!max-w-[680px]">
+    <Dialog draft={pinnedPages} title={t("Liên kết WikiHub Space cho dự án", "Link WikiHub Space to project")} onClose={onClose} className="!w-[680px]">
       <form className="flex flex-col gap-4" onSubmit={(e) => void save(e)}>
         <ErrorMessage error={spacesQuery.error ?? pagesQuery.error ?? error} />
 
@@ -1601,7 +1639,7 @@ function CreateWikiHubPageDialog({
   };
 
   return (
-    <Dialog title={t(`Tạo trang mới trên WikiHub (${binding.space_key})`, `Create new WikiHub page (${binding.space_key})`)} onClose={onClose} className="!max-w-[700px]">
+    <Dialog title={t(`Tạo trang mới trên WikiHub (${binding.space_key})`, `Create new WikiHub page (${binding.space_key})`)} onClose={onClose} className="!w-[700px]">
       <form className="flex flex-col gap-3.5" onSubmit={(e) => void submit(e)}>
         <ErrorMessage error={error} />
 

@@ -362,3 +362,36 @@ test("document snippets are guarded and delete confirmation closes without a sec
   click("Discard");
   expect(box.querySelector("dialog")).toBeNull();
 });
+
+test("a file is checked before upload, and a failed upload leaves no empty document", async () => {
+  const { client, box, render, fetchMock } = setup();
+  const original = HTMLDialogElement.prototype.showModal;
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  onTestFinished(() => { HTMLDialogElement.prototype.showModal = original; });
+  client.setQueryData(["project-docs", sampleProject.id], []);
+  client.setQueryData(["project-wikihub", sampleProject.id], { configured: false });
+  const calls: string[] = [];
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    calls.push(`${init?.method ?? "GET"} ${url}`);
+    if (url.includes("/files")) return Response.json({ code: "x", message: "Disk full" }, { status: 500 });
+    return init?.method === "DELETE" ? new Response(null, { status: 204 }) : Response.json({ doc: { id: "new" }, files: [], revision_count: 1 });
+  });
+  render(<ProjectDocs project={sampleProject} />, ownerMe);
+  const button = (text: string) => Array.from(box.querySelectorAll("button")).find((b) => b.textContent === text)!;
+  act(() => button("Upload file").click());
+  const pick = (name: string) => act(async () => {
+    const input = box.querySelector<HTMLInputElement>("#doc-initial-file")!;
+    Object.defineProperty(input, "files", { configurable: true, value: [new File(["x"], name)] });
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await pick("tool.exe");
+  expect(box.querySelector("dialog")!.textContent).toContain("not supported");
+  expect(button("Upload").disabled).toBe(true);
+  await pick("failover plan.pdf");
+  expect(box.querySelector<HTMLInputElement>("#doc-title")!.value).toBe("failover plan");
+  await act(async () => { button("Upload").click(); await new Promise((done) => setTimeout(done, 20)); });
+  expect(calls.filter((call) => !call.startsWith("GET"))).toEqual([
+    `POST /api/v1/projects/${sampleProject.id}/docs`, "POST /api/v1/docs/new/files?name=failover%20plan.pdf", "DELETE /api/v1/docs/new",
+  ]);
+  expect(box.querySelector("dialog")).not.toBeNull();
+});

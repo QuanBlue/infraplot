@@ -86,6 +86,87 @@ test("save precedes uploads and partial failure keeps record and names failed fi
   expect(box.textContent).toContain("Upload failed for bad.pem");
 });
 
+test("domain URLs fill protocol, port and subpath and preserve fields omitted from the URL", async () => {
+  const fetch = vi.fn(async (url: string, _init?: RequestInit) =>
+    Response.json(url.endsWith("/domains") ? { id: "saved" } : []));
+  vi.stubGlobal("fetch", fetch);
+  const box = render(<DomainDialog record={null} onClose={vi.fn()} />);
+  const form = box.querySelector("dialog form")!;
+  const field = (name: string) => form.querySelector<HTMLInputElement>(`[name="${name}"]`)!;
+  const paste = (url: string) => act(() => {
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", { value: { getData: () => url } });
+    field("name").dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+  });
+  expect(field("protocol").value).toBe("https");
+  expect(field("port").placeholder).toBe("443");
+  paste("https://shop.example.com:8443/dmsdata");
+  expect(field("name").value).toBe("shop.example.com");
+  expect(field("port").value).toBe("8443");
+  expect(field("path").value).toBe("/dmsdata");
+  paste("http://shop.example.com");
+  expect(field("protocol").value).toBe("http");
+  expect(field("port").value).toBe("8443");
+  expect(field("path").value).toBe("/dmsdata");
+
+  await act(async () => {
+    field("name").value = "https://app.example.org:9443/status";
+    field("name").dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+  });
+  expect(field("name").value).toBe("app.example.org");
+  expect(field("protocol").value).toBe("https");
+  expect(field("port").value).toBe("9443");
+  expect(field("path").value).toBe("/status");
+  await act(async () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+  const saved = fetch.mock.calls.find(([url]) => url.endsWith("/domains"))![1]!;
+  expect(JSON.parse(String(saved.body))).toMatchObject({
+    protocol: "https", name: "app.example.org", port: 9443, path: "/status",
+  });
+});
+
+test("protocol changes follow the default ports and keep custom ports", () => {
+  const box = render(<DomainDialog record={null} onClose={vi.fn()} />);
+  const protocol = box.querySelector<HTMLSelectElement>('[name="protocol"]')!;
+  const port = box.querySelector<HTMLInputElement>('[name="port"]')!;
+  const change = (value: string) => act(() => {
+    protocol.value = value;
+    protocol.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  change("http");
+  expect(port.value).toBe("80");
+  expect(box.textContent).toContain("Choose Website to check HTTP.");
+  change("https");
+  expect(port.value).toBe("443");
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(port, "3000");
+    port.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  change("http");
+  expect(port.value).toBe("3000");
+  for (const kind of ["ssl", "license"]) {
+    act(() => box.querySelector<HTMLInputElement>(`[name="kind"][value="${kind}"]`)!.click());
+    expect(box.querySelector('[name="protocol"]')).toBeNull();
+  }
+});
+
+test.each([
+  ["en", "Enter a valid domain name"],
+  ["vi", "Nhập tên miền hợp lệ"],
+] as const)("invalid domain errors follow the selected language (%s)", async (lang, message) => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+    code: "invalid_domain", field: "name", message: "Invalid domain from the API",
+  }, { status: 422 })));
+  const box = render(<DomainDialog record={null} onClose={vi.fn()} />);
+  act(() => setLang(lang));
+  const form = box.querySelector("dialog form")!;
+  const name = form.querySelector<HTMLInputElement>('[name="name"]')!;
+  name.value = "invalid";
+  await act(async () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+  expect(name.getAttribute("aria-invalid")).toBe("true");
+  expect(box.querySelector('[role="alert"]')?.textContent).toContain(message);
+});
+
 const isoDay = (days: number) => {
   const at = new Date();
   at.setDate(at.getDate() + days);
@@ -148,7 +229,7 @@ test("the panel follows the certificate chosen by the server", () => {
 
 const row = (id: string, more: Partial<DomainRow> = {}) => ({
   id, kind: "domain", name: `${id}.example.org`, project_id: "p", project: "PAY", project_name: "Pay", server_id: null, server: null,
-  record_type: "A", proxied: false, zero_trust: false, port: null, path: "", target: "10.0.0.1", provider: "VNPT", expires_on: null,
+  record_type: "A", proxied: false, zero_trust: false, protocol: "https", port: null, path: "", target: "10.0.0.1", provider: "VNPT", expires_on: null,
   auto_renew: false, cost: null, currency: "VND", note: "", file_count: 0, version: 1, ...more,
 }) as DomainRow;
 const many = Array.from({ length: 30 }, (_, n) => row(`n${String(n).padStart(2, "0")}`));
@@ -213,6 +294,25 @@ function page(cached: DomainRow[] = [...many, ...other], served = cached) {
   };
 }
 
+test("the detail panel links and copies the full address using its saved protocol", async () => {
+  const { box, click, open } = page([row("app", { protocol: "http", port: 8080, path: "/status" })]);
+  const address = "http://app.example.org:8080/status";
+  const writeText = vi.fn(async (_value: string) => {});
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  cleanups.push(() => {
+    if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  });
+  await open(["/domains?open=app"]);
+  expect(box.querySelector("tbody th")?.getAttribute("title")).toBe(address);
+  expect(box.querySelector(`aside a[href="${address}"]`)?.textContent).toBe(address);
+  await click("Copy");
+  expect(writeText).toHaveBeenCalledWith(address);
+  await click("Edit app.example.org");
+  expect(box.querySelector<HTMLSelectElement>('[name="protocol"]')?.value).toBe("http");
+});
+
 test("search, tab, sort, page and size survive a reload, and Back returns to the previous tab", async () => {
   const { back, box, click, names, open, path, query, tab, type } = page();
   await open(["/start", "/domains"]);
@@ -248,6 +348,7 @@ test("inside a project the page keeps its own parameters, columns and saved filt
   expect(panel()).toBeUndefined();
   expect(names()).toHaveLength(25);
   expect(head()).not.toContain("Project");
+  expect(box.querySelector('tbody th [aria-label="HTTPS"]')).not.toBeNull();
   await act(async () => box.querySelector<HTMLElement>("tbody tr")!.click());
   expect(query()).toEqual({ tab: "domains", open: "n01", q: "outer", "domains.open": "n00" });
   await type('input[type="search"]', "n0");
@@ -256,10 +357,10 @@ test("inside a project the page keeps its own parameters, columns and saved filt
   await column("Proxy");
   await type('[aria-label="Filter name"]', "Mine");
   await click("Save filters");
-  expect(widths()).toEqual([8]);
+  expect(widths()).toEqual([5]);
   // The full page starts clean, and a record of another project does not open in this one.
   await open(["/domains"]);
-  expect(widths()).toEqual([10]);
+  expect(widths()).toEqual([7]);
   await click("Table options");
   expect(box.querySelector('[aria-label="Delete Mine"]')).toBeNull();
   await open(["/projects/p?tab=domains&domains.open=cert2"], "p");
@@ -270,10 +371,17 @@ test("inside a project the page keeps its own parameters, columns and saved filt
 test("hidden columns leave no gaps, stay hidden per tab, and the name always shows", async () => {
   const { box, click, column, head, open, widths } = page();
   await open(["/domains"]);
-  expect(head()).toEqual(["Domain", "SSL expiry", "Status", "Project", "Record", "Target / Value", "Provider", "Proxy", "Zero Trust", "Note"]);
+  expect(head()).toEqual(["Domain", "SSL expiry", "Status", "Project", "Target / Value", "Proxy", "Zero Trust"]);
   await click("Table options");
-  expect(Array.from(box.querySelectorAll("dialog label"), (l) => l.textContent?.trim())).not.toContain("Domain");
-  for (const name of ["Record", "Provider", "Proxy", "Note"]) await column(name);
+  const choices = Array.from(box.querySelectorAll("dialog label"), (l) => l.textContent?.trim());
+  expect(choices).not.toContain("Domain");
+  expect(choices).not.toContain("Provider");
+  await column("Record");
+  await column("Note");
+  expect(head()).toContain("Record");
+  expect(head()).toContain("Note");
+  await click("Reset to default");
+  await column("Proxy");
   expect(head()).toEqual(["Domain", "SSL expiry", "Status", "Project", "Target / Value", "Zero Trust"]);
   expect(widths()).toEqual([6]);
   const table = box.querySelector("table")!;
@@ -283,10 +391,67 @@ test("hidden columns leave no gaps, stay hidden per tab, and the name always sho
   await click("Compact");
   expect(table.classList).toContain("dense-rows");
   await open(["/domains?domains.tab=ssl"]);
-  expect(head()).toEqual(["Name", "SSL expiry", "Status", "Project", "Target / Server"]);
+  expect(head()).toEqual(["Name", "SSL expiry", "Status", "Project", "Target / Server", "Provider", "Note"]);
   await click("Table options");
-  for (const name of ["Project", "Target / Server", "SSL expiry", "Status"]) await column(name);
+  for (const name of ["Project", "Target / Server", "SSL expiry", "Status", "Provider", "Note"]) await column(name);
   expect(head()).toEqual(["Name"]);
+});
+
+test("old table options pick up new hidden columns and retain density, filters and later column choices", async () => {
+  const { box, click, column, head, open, query } = page();
+  localStorage.setItem("infraplot-table-v1-domains-me", JSON.stringify({
+    compact: true, hidden: ["target"], views: [{ name: "Earlier", filters: { q: "n1" } }],
+  }));
+  await open(["/domains"]);
+  expect(head()).toEqual(["Domain", "SSL expiry", "Status", "Project", "Proxy", "Zero Trust"]);
+  expect(box.querySelector("table")?.classList.contains("dense-rows")).toBe(true);
+  expect(JSON.parse(localStorage.getItem("infraplot-table-v1-domains-me")!)).toMatchObject({
+    hidden: ["target", "record_type", "domain_note"], defaultHiddenApplied: true,
+  });
+  await click("Table options");
+  await column("Record");
+  await column("Note");
+  await open(["/domains"]);
+  expect(head()).toContain("Record");
+  expect(head()).toContain("Note");
+  expect(head()).not.toContain("Target / Value");
+  expect(box.querySelector("table")?.classList.contains("dense-rows")).toBe(true);
+  await click("Table options");
+  await click("Earlier");
+  expect(query()["domains.q"]).toBe("n1");
+});
+
+test("protocol, proxy and Zero Trust are identifiable in the table and details", async () => {
+  const { box, open } = page([
+    row("secured", { provider: "Cloudflare", proxied: true, zero_trust: true, monitoring: true, healthy: true, uptime: 1 }),
+    row("plain", { protocol: "http" }),
+    row("cert", { kind: "ssl" }),
+  ]);
+  await open(["/domains?open=secured"]);
+  const [secured, plain] = box.querySelectorAll("tbody tr");
+  expect(secured!.querySelector('[aria-label="HTTPS"] svg')?.classList.contains("lucide-lock")).toBe(true);
+  expect(plain!.querySelector('[aria-label="HTTP, not encrypted"]')?.getAttribute("title")).toBe("HTTP, not encrypted");
+  expect(plain!.querySelector('[aria-label="HTTP, not encrypted"]')?.classList.contains("text-warn")).toBe(true);
+  for (const section of [secured!, box.querySelector("aside")!]) {
+    const proxied = section.querySelector('[aria-label="Proxied (Cloudflare / CDN)"]');
+    expect(proxied?.querySelector("svg")?.classList.contains("fill-current")).toBe(true);
+    const trusted = section.querySelector('[aria-label="Cloudflare Zero Trust is on"]');
+    expect(trusted?.querySelector("svg")?.classList.contains("lucide-shield")).toBe(true);
+    expect(trusted?.classList.contains("bg-indigo-700")).toBe(true);
+  }
+  const dns = plain!.querySelector('[aria-label="DNS only (direct)"]');
+  expect(dns?.querySelector("svg")?.classList.contains("lucide-cloud")).toBe(true);
+  expect(dns?.querySelector("svg")?.classList.contains("fill-current")).toBe(false);
+  expect(plain!.querySelector("td:last-child")?.textContent).toBe("—");
+  const uptime = secured!.querySelector('[title="Uptime, last 24 hours"]');
+  expect(uptime?.textContent).toBe("24h 100%");
+  expect(uptime?.parentElement?.classList.contains("items-center")).toBe(true);
+  expect(box.querySelector('aside h2 [aria-label="HTTPS"]')).not.toBeNull();
+  await act(async () => setLang("vi"));
+  expect(plain!.querySelector('[aria-label="HTTP, không mã hóa"]')).not.toBeNull();
+  await open(["/domains?open=cert"]);
+  expect(box.querySelector("tbody th [role=img]")).toBeNull();
+  expect(box.querySelector("aside h2 [role=img]")).toBeNull();
 });
 
 test("a saved filter brings back the search and sort and leaves the tab alone", async () => {

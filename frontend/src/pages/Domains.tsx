@@ -6,7 +6,7 @@ import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } 
 import { Link, useSearchParams } from "react-router";
 import { api, upload } from "../api/client";
 import { useDomains, useProjects, useRefresh, useServers } from "../api/queries";
-import type { DomainFile, DomainInput, DomainKind, DomainRow } from "../api/types";
+import type { DomainFile, DomainInput, DomainKind, DomainRow, Scheme } from "../api/types";
 import { Icon } from "../components/Icon";
 import { SearchInput } from "../components/SearchInput";
 import { toast } from "../components/toast";
@@ -71,8 +71,35 @@ function isCloudflareDomain(item: DomainRow) {
   return item.kind === "domain" && isCloudflare(item.provider);
 }
 
-function proxyLabel(proxied: boolean) {
-  return proxied ? "Proxied" : "DNS only";
+function ProxyStatus({ proxied }: { proxied: boolean }) {
+  const t = useT();
+  const label = proxied ? t("Đi qua Proxy (Cloudflare / CDN)", "Proxied (Cloudflare / CDN)")
+    : t("Chỉ phân giải DNS (không qua Proxy)", "DNS only (direct)");
+  return <span role="img" aria-label={label} title={label} className="inline-flex items-center gap-1.5 align-middle">
+    <Icon name="cloud" className={proxied ? "fill-current text-orange-600" : "text-muted"} />
+    <span className={proxied ? undefined : "text-muted"}>{proxied ? t("Qua Proxy", "Proxied") : t("Chỉ DNS", "DNS only")}</span>
+  </span>;
+}
+
+function ZeroTrustStatus({ enabled }: { enabled: boolean }) {
+  const t = useT();
+  const label = t("Đã bật Cloudflare Zero Trust", "Cloudflare Zero Trust is on");
+  return enabled ? (
+    <span role="img" aria-label={label} title={label} className="inline-flex items-center gap-1.5 rounded-sm bg-indigo-700 px-1.5 py-0.5 text-xs font-medium text-white align-middle">
+      <Icon name="shield" size={12} />
+      {t("Bật", "On")}
+    </span>
+  ) : <span className="text-muted">—</span>;
+}
+
+function ProtocolIcon({ protocol }: { protocol: Scheme }) {
+  const t = useT();
+  const http = protocol === "http";
+  const label = http ? t("HTTP, không mã hóa", "HTTP, not encrypted") : "HTTPS";
+  return <span role="img" aria-label={label} title={label}
+    className={`inline-grid size-4 shrink-0 place-items-center align-middle ${http ? "text-warn" : "text-muted"}`}>
+    <Icon name={http ? "warning" : "lock"} size={14} />
+  </span>;
 }
 
 const isoToday = () => {
@@ -102,15 +129,31 @@ const KIND_LABELS: Record<DomainKind, [string, string]> = {
 const SORT_KEYS = ["name", "status", "project", "record_type", "target", "provider", "proxied", "zero_trust", "note", "expires_on"] as const;
 type SortKey = (typeof SORT_KEYS)[number];
 
-function domainAddress(item: Pick<DomainRow, "kind" | "name" | "port" | "path">) {
+function domainHost(item: Pick<DomainRow, "kind" | "name" | "port" | "path">) {
   if (item.kind !== "domain") return item.name;
   return `${item.name}${item.port ? `:${item.port}` : ""}${item.path || ""}`;
+}
+
+function domainAddress(item: DomainRow) {
+  return item.kind === "domain" ? `${item.protocol ?? "https"}://${domainHost(item)}` : item.name;
+}
+
+const DEFAULT_PORT: Record<Scheme, string> = { https: "443", http: "80" };
+
+function splitDomainUrl(value: string) {
+  // Keep an explicit default port, and let the same host and path checks used
+  // for separate fields validate the result.
+  const match = /^(https?):\/\/([^\s/:?#@]+)(?::(\d+))?(\/.*)?$/i.exec(value.trim());
+  if (!match) return null;
+  const [, scheme, name, port, path] = match;
+  const protocol = scheme!.toLowerCase() === "http" ? "http" : "https";
+  return { protocol, name: name!, port, path: path === "/" ? undefined : path } as const;
 }
 
 function sortValue(item: DomainRow, key: SortKey) {
   switch (key) {
     case "name":
-      return domainAddress(item);
+      return domainHost(item);
     case "expires_on":
       return expiryDate(item);
     case "status":
@@ -204,7 +247,7 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
         item.provider,
         item.note,
         item.record_type,
-        item.kind === "domain" ? proxyLabel(item.proxied) : null,
+        item.kind === "domain" ? (item.proxied ? "Proxied Qua Proxy" : "DNS only Chỉ DNS") : null,
         item.zero_trust && isCloudflareDomain(item) ? "zero trust zerotrust" : null,
       );
     });
@@ -216,19 +259,22 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
   }, [domains.data, effectiveScope, query, expiry]);
   const filtered = rows[tab];
   const isDomainTab = tab === "domain";
-  const { sorted, sort, toggle: toggleSort } = useSort(filtered, sortValue, null, state.control);
+  const sortControl = isDomainTab && state.control.sort?.key === "provider" ? { ...state.control, sort: null } : state.control;
+  const { sorted, sort, toggle: toggleSort } = useSort(filtered, sortValue, null, sortControl);
   const paged = usePagination(sorted, 25, state.pagination);
   const targetLabel = isDomainTab ? t("Trỏ tới / Giá trị", "Target / Value") : t("Server / Trỏ tới", "Target / Server");
   const expiryLabel = tab === "license" ? t("Hết hạn", "Expires") : t("Hạn SSL", "SSL expiry");
+  const noteColumn = isDomainTab ? "domain_note" : "note";
   const options = useTableOptions(embedded ? "project-domains" : "domains", {
     expires_on: expiryLabel,
     ...(tab === "license" ? {} : { status: t("Trạng thái", "Status") }),
     ...(embedded ? {} : { project: t("Dự án", "Project") }),
     ...(isDomainTab ? { record_type: t("Bản ghi", "Record") } : {}),
-    target: targetLabel, provider: t("Nhà cung cấp", "Provider"),
+    target: targetLabel,
+    ...(isDomainTab ? {} : { provider: t("Nhà cung cấp", "Provider") }),
     ...(isDomainTab ? { proxied: "Proxy", zero_trust: "Zero Trust" } : {}),
-    note: t("Ghi chú", "Note"),
-  }, state);
+    [noteColumn]: t("Ghi chú", "Note"),
+  }, state, undefined, ["record_type", "domain_note"]);
 
   const content = (
     <div className="flex min-h-0 min-w-0 flex-1 items-stretch gap-3">
@@ -306,30 +352,30 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
                 <div className="table-scroll max-[860px]:max-h-[65dvh] max-[860px]:flex-auto max-[860px]:overflow-auto">
                   <table
                     style={options.style}
-                    className={`table max-sm:[&_td]:!px-1 max-sm:[&_th]:!px-1 max-sm:[&_td]:!text-[12px] ${isDomainTab ? (embedded ? "min-w-[1144px]" : "min-w-[1244px]") : (embedded ? "min-w-[964px]" : "min-w-[1074px]")}${options.className}`}
+                    className={`table max-sm:[&_td]:!px-1 max-sm:[&_th]:!px-1 max-sm:[&_td]:!text-[12px] ${isDomainTab ? `[--column-room:155px] ${embedded ? "min-w-[1064px]" : "min-w-[1244px]"}` : embedded ? "min-w-[964px]" : "min-w-[1074px]"}${options.className}`}
                   >
                     <thead>
                       <tr>
-                        <SortTh col="name" sort={sort} onSort={toggleSort} className={`col-flex max-[1180px]:!w-[185px] max-sm:!w-[110px] ${isDomainTab ? (embedded ? "w-[29%]" : "w-[26%]") : "w-[28%]"}${selected ? " max-[1440px]:w-[190px]" : ""}`}>
+                        <SortTh col="name" sort={sort} onSort={toggleSort} className={`col-flex ${isDomainTab ? "" : "w-[28%] max-[1180px]:!w-[185px] max-sm:!w-[110px]"}`}>
                           {isDomainTab ? t("Tên miền", "Domain") : t("Tên chứng chỉ / Bản quyền", "Name")}
                         </SortTh>
-                        {options.show("expires_on") && <SortTh col="expires_on" sort={sort} onSort={toggleSort} className="w-[164px] max-[1180px]:!w-[134px] max-sm:!w-[115px]">{expiryLabel}</SortTh>}
-                        {options.show("status") && <SortTh col="status" sort={sort} onSort={toggleSort} className="w-[120px] max-sm:!w-[105px]">{t("Trạng thái", "Status")}</SortTh>}
+                        {options.show("expires_on") && <SortTh col="expires_on" sort={sort} onSort={toggleSort} className="w-[140px] max-sm:!w-[120px]">{expiryLabel}</SortTh>}
+                        {options.show("status") && <SortTh col="status" sort={sort} onSort={toggleSort} className="w-[166px]">{t("Trạng thái", "Status")}</SortTh>}
                         {options.show("project") && (
-                          <SortTh col="project" sort={sort} onSort={toggleSort} className="w-[106px]">{t("Dự án", "Project")}</SortTh>
+                          <SortTh col="project" sort={sort} onSort={toggleSort} className={isDomainTab ? "w-[196px]" : "w-[106px]"}>{t("Dự án", "Project")}</SortTh>
                         )}
                         {options.show("record_type") && (
                           <SortTh col="record_type" sort={sort} onSort={toggleSort} className="w-[84px]">
                             {t("Bản ghi", "Record")}
                           </SortTh>
                         )}
-                        {options.show("target") && <SortTh col="target" sort={sort} onSort={toggleSort} className="col-flex w-[148px]">{targetLabel}</SortTh>}
+                        {options.show("target") && <SortTh col="target" sort={sort} onSort={toggleSort} className={isDomainTab ? "w-[156px]" : "col-flex w-[148px]"}>{targetLabel}</SortTh>}
                         {options.show("provider") && <SortTh col="provider" sort={sort} onSort={toggleSort} className="w-[112px]">
                           {t("Nhà cung cấp", "Provider")}
                         </SortTh>}
                         {options.show("proxied") && <SortTh col="proxied" sort={sort} onSort={toggleSort} className="w-[116px]">Proxy</SortTh>}
                         {options.show("zero_trust") && <SortTh col="zero_trust" sort={sort} onSort={toggleSort} className="w-[96px]">Zero Trust</SortTh>}
-                        {options.show("note") && <SortTh col="note" sort={sort} onSort={toggleSort} className="col-flex">
+                        {options.show(noteColumn) && <SortTh col="note" sort={sort} onSort={toggleSort} className={isDomainTab ? "w-[154px]" : "col-flex"}>
                           {t("Ghi chú", "Note")}
                         </SortTh>}
                       </tr>
@@ -343,9 +389,14 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
                           onClick={() => select(item.id)}
                         >
                           <th className="mono font-medium max-sm:!whitespace-normal max-sm:![overflow-wrap:anywhere] max-sm:!text-[11px]" title={domainAddress(item)}>
-                            {item.name}
-                            {isDomainTab && item.port && <span className="font-normal text-muted">:{item.port}</span>}
-                            {isDomainTab && item.path && <span className="font-normal text-accent">{item.path}</span>}
+                            {isDomainTab ? <span className="flex items-center gap-1.5">
+                              <ProtocolIcon protocol={item.protocol} />
+                              <span className="min-w-0 max-sm:whitespace-normal sm:truncate">
+                                {item.name}
+                                {item.port && <span className="font-normal text-muted">:{item.port}</span>}
+                                {item.path && <span className="font-normal text-accent">{item.path}</span>}
+                              </span>
+                            </span> : item.name}
                           </th>
                           {options.show("expires_on") && <td>
                             <ExpiryBadge expiresOn={expiryDate(item)} license={item.kind === "license"} />
@@ -354,7 +405,7 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
                           {options.show("project") && (
                             <td>
                               {item.project_id ? (
-                                <Link className="link" to={`/projects/${item.project_id}`} onClick={(e) => e.stopPropagation()}>
+                                <Link className="link" title={item.project_name || item.project || undefined} to={`/projects/${item.project_id}`} onClick={(e) => e.stopPropagation()}>
                                   {item.project}
                                 </Link>
                               ) : (
@@ -372,30 +423,12 @@ export function Domains({ projectId }: { projectId?: string } = {}) {
                           {options.show("target") && <td className="mono text-muted" title={item.target || item.server || undefined}>{item.target || item.server || "—"}</td>}
                           {options.show("provider") && <td title={item.provider}>{item.provider || "—"}</td>}
                           {options.show("proxied") && (
-                            <td>
-                              <span
-                                className={`tag gap-1 ${item.proxied ? "border-warn/35 bg-warn/12 font-medium text-warn" : "text-muted"}`}
-                                title={item.proxied ? t("Đi qua Proxy (Cloudflare / CDN)", "Proxied (Cloudflare / CDN)") : t("Chỉ phân giải DNS (không qua Proxy)", "DNS only (direct)")}
-                              >
-                                <Icon name={item.proxied ? "cloud" : "globe"} size={12} />
-                                {proxyLabel(item.proxied)}
-                              </span>
-                            </td>
+                            <td><ProxyStatus proxied={item.proxied} /></td>
                           )}
                           {options.show("zero_trust") && (
-                            <td>
-                              {item.zero_trust && isCloudflareDomain(item) ? (
-                                <span
-                                  className="tag gap-1 border-accent/25 bg-accent-soft font-medium text-accent"
-                                  title="Cloudflare Zero Trust"
-                                >
-                                  <Icon name="shield" size={12} />
-                                  {t("Bật", "On")}
-                                </span>
-                              ) : <span className="text-muted">—</span>}
-                            </td>
+                            <td><ZeroTrustStatus enabled={item.zero_trust && isCloudflareDomain(item)} /></td>
                           )}
-                          {options.show("note") && <td className="text-muted" title={item.note || undefined}>
+                          {options.show(noteColumn) && <td className="text-muted" title={item.note || undefined}>
                             <span className="block truncate">{item.note || "—"}</span>
                           </td>}
                         </tr>
@@ -492,8 +525,11 @@ export function DomainDetailPanel({
   const address = domainAddress(item);
   return (
     <QuickPanel
-      label={address}
-      title={address}
+      label={domainHost(item)}
+      title={item.kind === "domain" ? <span className="flex items-start gap-1.5">
+        <span className="mt-1 inline-flex"><ProtocolIcon protocol={item.protocol} /></span>
+        <span className="min-w-0">{domainHost(item)}</span>
+      </span> : domainHost(item)}
       status={
         <>
           <span className="tag">{t(KIND_LABELS[item.kind][0], KIND_LABELS[item.kind][1])}</span>
@@ -529,6 +565,11 @@ export function DomainDetailPanel({
     >
       {item.kind !== "license" && <MonitorPanel item={item} editable={editable} canFiles={canFiles} />}
       <div className={item.kind !== "license" ? "border-t border-border pt-3" : undefined}>
+        {item.kind === "domain" && !item.name.startsWith("*.") && (
+          <Row label={t("Trang web", "Website")} mono>
+            <a className="link" href={address} target="_blank" rel="noopener noreferrer">{address}</a>
+          </Row>
+        )}
         {item.project_id && (
           <Row label={t("Dự án", "Project")}>
             <Link className="link" to={`/projects/${item.project_id}`}>
@@ -561,14 +602,9 @@ export function DomainDetailPanel({
           {item.provider || "—"}
         </Row>
         {item.kind === "domain" && (
-          <Row label="Proxy">
-            <span className={`tag gap-1 ${item.proxied ? "border-warn/35 bg-warn/12 font-medium text-warn" : "text-muted"}`}>
-              <Icon name={item.proxied ? "cloud" : "globe"} size={12} />
-              {proxyLabel(item.proxied)}
-            </span>
-          </Row>
+          <Row label="Proxy"><ProxyStatus proxied={item.proxied} /></Row>
         )}
-        {isCloudflareDomain(item) && <Row label="Zero Trust">{item.zero_trust ? t("Có", "Yes") : t("Không", "No")}</Row>}
+        {isCloudflareDomain(item) && <Row label="Zero Trust"><ZeroTrustStatus enabled={item.zero_trust} /></Row>}
         {item.kind !== "domain" && <>
           <Row label={t("Ngày hết hạn", "Expires on")}>{item.expires_on ? date(item.expires_on) : "—"}</Row>
           <Row label={t("Tự gia hạn", "Auto-renew")}>{item.auto_renew ? t("Có", "Yes") : t("Không", "No")}</Row>
@@ -805,6 +841,20 @@ export function DomainDialog({
   const [currency, setCurrency] = useState(record?.currency || "VND");
   const [expires, setExpires] = useState(record?.expires_on ?? "");
   const [watch, setWatch] = useState<"" | "tls" | "http">("");
+  const [name, setName] = useState(record?.name ?? "");
+  const [protocol, setProtocol] = useState<Scheme>(record?.protocol ?? "https");
+  const [port, setPort] = useState(record?.port?.toString() ?? "");
+  const [path, setPath] = useState(record?.path ?? "");
+  const applyUrl = (url: NonNullable<ReturnType<typeof splitDomainUrl>>) => {
+    setName(url.name);
+    setProtocol(url.protocol);
+    if (url.port !== undefined) setPort(url.port);
+    if (url.path !== undefined) setPath(url.path);
+  };
+  const changeProtocol = (next: Scheme) => {
+    if (port === "" || Number(port) === Number(DEFAULT_PORT[protocol])) setPort(DEFAULT_PORT[next]);
+    setProtocol(next);
+  };
   const left = daysUntil(expires);
   const addYear = () => {
     const [y, m, d] = (expires || isoToday()).split("-");
@@ -822,7 +872,7 @@ export function DomainDialog({
         : kind === "domain" ? t("Thêm tên miền", "Add domain")
           : kind === "ssl" ? t("Thêm chứng chỉ SSL", "Add SSL certificate") : t("Thêm bản quyền", "Add license")}
       wide
-      draft={[kind, expires, watch]}
+      draft={[kind, expires, watch, name, protocol, port, path]}
       onClose={onClose}
     >
       <Form
@@ -832,21 +882,23 @@ export function DomainDialog({
           if (!canEditShared && !projectId) throw new Error(t("Hãy chọn dự án.", "Select a project."));
           const text = (k: string) => values[k]?.trim() ?? "";
           const digits = costText.replace(/\D/g, "");
-          const rawPort = text("port");
+          const url = kind === "domain" ? splitDomainUrl(text("name")) : null;
+          const rawPort = url?.port ?? text("port");
           const parsedPort = kind === "domain" && rawPort ? Number(rawPort) : null;
           if (parsedPort !== null && (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535)) {
             throw new Error(t("Cổng phải nằm trong khoảng 1–65535.", "Port must be between 1 and 65535."));
           }
           const body: DomainInput = {
             kind,
-            name: text("name"),
+            name: url?.name ?? text("name"),
             project_id: projectId || null,
             server_id: serverId || null,
             record_type: kind === "domain" ? recordType : "",
             proxied: kind === "domain" && proxied,
             zero_trust: cloudflareDomain && zeroTrust,
+            protocol: kind === "domain" ? url?.protocol ?? protocol : undefined,
             port: parsedPort,
-            path: kind === "domain" ? text("path") : "",
+            path: kind === "domain" ? url?.path ?? text("path") : "",
             target: text("target"),
             provider: provider.trim(),
             expires_on: kind === "domain" ? record?.expires_on ?? null : expires || null,
@@ -861,7 +913,7 @@ export function DomainDialog({
             : await api<DomainRow>("POST", "/domains", body);
           const failed = pending.length ? await uploadDomainFiles(saved.id, pending) : [];
           // The record is saved by now, so a failure here must not look like a failed save.
-          const unwatched = kind !== "license" && !!watch && await startMonitor(saved.id, watch, parsedPort).then(() => false, () => true);
+          const unwatched = kind !== "license" && !!watch && await startMonitor(saved.id, watch, body.protocol ?? "https").then(() => false, () => true);
           await refresh();
           if (unwatched) toast(t(`Đã lưu ${body.name}. Chưa bật được giám sát, hãy bật trong chi tiết.`, `Saved ${body.name}. Monitoring could not be turned on, use the details panel.`));
           else toast(failed.length ? t(`Đã lưu bản ghi. Không tải được ${failed.join(", ")}`, `Record saved. Upload failed for ${failed.join(", ")}`) : t(`Đã lưu ${body.name}`, `Saved ${body.name}`));
@@ -885,16 +937,37 @@ export function DomainDialog({
           ))}
         </div>
 
-        <div className={kind === "domain" ? "grid grid-cols-[minmax(0,1fr)_110px_180px] gap-3 max-[640px]:grid-cols-[110px_minmax(0,1fr)] max-[640px]:[&>:first-child]:col-span-2" : "grid"}>
+        <div className={kind === "domain" ? "grid grid-cols-[96px_minmax(0,1fr)_82px_135px] gap-3 max-[640px]:grid-cols-[96px_minmax(0,1fr)]" : "grid"}>
+          {kind === "domain" && (
+            <div className="form-field">
+              <label htmlFor="domain-protocol">{t("Giao thức", "Protocol")}</label>
+              <select id="domain-protocol" className="input mono" name="protocol" value={protocol} onChange={(e) => changeProtocol(e.target.value as Scheme)}>
+                <option value="https">HTTPS</option>
+                <option value="http">HTTP</option>
+              </select>
+            </div>
+          )}
           <Field
             label={kind === "domain" ? t("Tên miền", "Domain name") : kind === "ssl" ? t("Tên chứng chỉ", "Certificate name") : t("Tên bản quyền", "License name")}
             name="name"
             className={kind === "license" ? "" : "mono"}
-            defaultValue={record?.name}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
             placeholder={kind === "license" ? "VMware vSphere Enterprise" : kind === "ssl" ? "*.company.vn" : "api.company.vn"}
             required
             autoFocus
             data-autofocus
+            onBlur={(e) => {
+              const url = kind === "domain" && splitDomainUrl(e.currentTarget.value);
+              if (url) applyUrl(url);
+            }}
+            onPaste={(e) => {
+              const url = kind === "domain" && splitDomainUrl(e.clipboardData.getData("text"));
+              if (url) {
+                e.preventDefault();
+                applyUrl(url);
+              }
+            }}
           />
           {kind === "domain" && (
             <>
@@ -905,14 +978,16 @@ export function DomainDialog({
                 min={1}
                 max={65535}
                 className="mono"
-                defaultValue={record?.port ?? ""}
-                placeholder="443"
+                value={port}
+                onChange={(e) => setPort(e.target.value)}
+                placeholder={DEFAULT_PORT[protocol]}
               />
               <Field
                 label={t("Đường dẫn con", "Subpath")}
                 name="path"
                 className="mono"
-                defaultValue={record?.path ?? ""}
+                value={path}
+                onChange={(e) => setPath(e.target.value)}
                 placeholder="/api/v1"
               />
             </>
@@ -1058,6 +1133,9 @@ export function DomainDialog({
                 {label}
               </label>
             ))}
+            {kind === "domain" && protocol === "http" && (
+              <small className="w-full text-muted">{t("Hãy chọn Trang web để kiểm tra HTTP. TLS cần máy chủ hỗ trợ HTTPS trên cổng đã chọn.", "Choose Website to check HTTP. TLS requires an HTTPS-capable server on the selected port.")}</small>
+            )}
           </div>
         )}
 

@@ -68,7 +68,7 @@ async function show(node: React.ReactNode, monitor?: Partial<Monitor>, reply: (c
   const has = (name: string) => !!box.querySelector(`[name="${name}"]`);
   return { box, calls, click, type, has };
 }
-const row = (more: Partial<DomainRow> = {}) => ({ id: "d1", kind: "domain", name: "site.test", project_id: null, port: null, path: "", monitoring: true, ...more }) as DomainRow;
+const row = (more: Partial<DomainRow> = {}) => ({ id: "d1", kind: "domain", name: "site.test", project_id: null, protocol: "https", port: null, path: "", monitoring: true, ...more }) as DomainRow;
 const panel = (monitor: Partial<Monitor> = {}, canFiles = true, reply?: (call: Call) => Response) =>
   show(<MonitorPanel item={row()} editable canFiles={canFiles} />, monitor, reply);
 
@@ -178,16 +178,29 @@ test("records that need attention sort first", () => {
   expect([1, 5, 2, 0, 3].map((n) => ranked[n]!)).toEqual(ranked.filter((n) => n !== null).sort((a, b) => a - b));
 });
 
+test("website settings start with the domain protocol and retain a saved scheme", async () => {
+  const item = row({ protocol: "http", port: 8080 });
+  const fresh = await show(<MonitorPanel item={item} editable canFiles />, { check_type: "tls", web: null, login_set: false });
+  await fresh.click("Settings");
+  await fresh.click("Website");
+  expect(fresh.box.querySelector<HTMLSelectElement>('[name="scheme"]')?.value).toBe("http");
+
+  const saved = await show(<MonitorPanel item={item} editable canFiles />, { check_type: "http", web: { ...web, login: null }, login_set: false });
+  await saved.click("Settings");
+  expect(saved.box.querySelector<HTMLSelectElement>('[name="scheme"]')?.value).toBe("https");
+});
+
 test("the add dialog can turn monitoring on after saving", async () => {
   const close = vi.fn();
-  const { box, calls, click } = await show(<DomainDialog record={null} onClose={close} />, undefined,
+  const { box, calls, click, type } = await show(<DomainDialog record={null} onClose={close} />, undefined,
     (call) => Response.json(call.url === "" ? { id: "new" } : {}));
-  const field = (name: string) => box.querySelector<HTMLInputElement>(`dialog [name="${name}"]`)!;
-  field("name").value = "shop.test";
-  field("port").value = "80";
+  await type("name", "shop.test");
+  await type("protocol", "http");
+  await type("port", "8080");
   await click("Website");
   await act(async () => { box.querySelector("dialog form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
   expect(calls.map((c) => c.method + c.url)).toEqual(["POST", "PUT/new/monitor"]);
+  expect(calls[0]!.body).toMatchObject({ protocol: "http", port: 8080 });
   expect(calls[1]!.body).toMatchObject({ enabled: true, check_type: "http", web: { scheme: "http", login: null } });
   expect(close).toHaveBeenCalledOnce();
 });
